@@ -115,6 +115,34 @@ fn both_solve_coordinates_preserve_order_and_phase_of_complex_loads() {
 }
 
 #[test]
+fn a_real_operator_keeps_each_channel_of_mixed_complex_loads() {
+    let real = Coo::from_triplets(
+        2,
+        2,
+        vec![0, 0, 1, 1],
+        vec![0, 1, 0, 1],
+        vec![2.0, 1.0, 3.0, 4.0],
+    )
+    .unwrap()
+    .to_csr()
+    .unwrap();
+    let matrix = DynamicStiffness::assemble_real(2, 0.0, &[&real]).unwrap();
+    // The real factor sees ordered real-only, mixed, and imaginary-only loads in one call.
+    let loads = [
+        [c64::new(4.0, 0.0), c64::new(11.0, 0.0)],
+        [c64::new(2.0, 0.0), c64::new(3.0, -5.0)],
+        [c64::new(0.0, 1.0), c64::new(0.0, 9.0)],
+    ];
+    for coordinates in [SolveCoordinates::Complex, SolveCoordinates::RealBlock] {
+        let answer = matrix.solve_columns(&loads, coordinates).unwrap();
+        assert_eq!(answer.len(), 3);
+        close(&answer[0], &[c64::new(1.0, 0.0), c64::new(2.0, 0.0)]);
+        close(&answer[1], &[c64::new(1.0, 1.0), c64::new(0.0, -2.0)]);
+        close(&answer[2], &[c64::new(0.0, -1.0), c64::new(0.0, 3.0)]);
+    }
+}
+
+#[test]
 fn operator_shapes_and_load_shapes_are_checked_before_solving() {
     let wrong_shape = Coo::<f64>::new(1, 2).to_csr().unwrap();
     assert!(DynamicStiffness::assemble_real(2, 0.0, &[&wrong_shape]).is_err());
