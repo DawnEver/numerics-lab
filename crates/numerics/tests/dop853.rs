@@ -1,0 +1,83 @@
+//! A unit circular orbit has an exact endpoint and an exact solution inside each step.
+
+use std::convert::Infallible;
+
+use numerics::integrators::dop853::{advance, Trial};
+
+fn oscillator(_time: f64, y: &[f64]) -> Result<Vec<f64>, Infallible> {
+    Ok(vec![-y[1], y[0]])
+}
+
+fn orbit_error(state: &[f64], time: f64) -> f64 {
+    (state[0] - time.cos()).hypot(state[1] - time.sin())
+}
+
+fn endpoint_error(steps: u32) -> f64 {
+    let bound = 3.0;
+    let width = bound / f64::from(steps);
+    let mut time = 0.0;
+    let mut state = vec![1.0, 0.0];
+    let mut rate = vec![0.0, 1.0];
+    for _ in 0..steps {
+        let accepted = advance(
+            Trial {
+                time,
+                bound,
+                proposed_width: width,
+                max_width: width,
+                state: &state,
+                initial_rate: &rate,
+                relative: &[1.0; 2],
+                absolute: &[1.0; 2],
+            },
+            oscillator,
+        )
+        .unwrap()
+        .unwrap();
+        time = accepted.time;
+        state = accepted.state;
+        rate = accepted.end_rate;
+    }
+    assert!((time - bound).abs() < f64::EPSILON);
+    orbit_error(&state, time)
+}
+
+#[test]
+fn the_endpoint_has_global_order_eight() {
+    let coarse = endpoint_error(4);
+    let fine = endpoint_error(8);
+    let order = (coarse / fine).log2();
+    assert!(
+        (7.7..8.3).contains(&order),
+        "errors {coarse:e}, {fine:e}, order {order}"
+    );
+}
+
+#[test]
+fn the_controller_rejects_a_wide_trial_and_dense_output_stays_on_the_orbit() {
+    let accepted = advance(
+        Trial {
+            time: 0.0,
+            bound: 2.0,
+            proposed_width: 2.0,
+            max_width: 2.0,
+            state: &[1.0, 0.0],
+            initial_rate: &[0.0, 1.0],
+            relative: &[1e-10; 2],
+            absolute: &[1e-12; 2],
+        },
+        oscillator,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(accepted.time < 2.0);
+    assert!(orbit_error(&accepted.state, accepted.time) < 1e-9);
+    let dense = accepted.dense_output(oscillator).unwrap();
+    for fraction in [0.13, 0.37, 0.81] {
+        let time = accepted.time * fraction;
+        assert!(orbit_error(&dense.at(time).unwrap(), time) < 1e-8);
+    }
+    assert_eq!(dense.at(0.0).unwrap(), [1.0, 0.0]);
+    assert_eq!(dense.at(accepted.time).unwrap(), accepted.state);
+    assert!(dense.at(2.0).is_err());
+}
