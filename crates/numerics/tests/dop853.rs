@@ -81,3 +81,35 @@ fn the_controller_rejects_a_wide_trial_and_dense_output_stays_on_the_orbit() {
     assert_eq!(dense.at(accepted.time).unwrap(), accepted.state);
     assert!(dense.at(2.0).is_err());
 }
+
+#[test]
+fn a_backward_step_reuses_the_initial_rate_and_defers_dense_stages() {
+    let start = 0.5_f64;
+    let state = [start.cos(), start.sin()];
+    let mut evaluations = 0;
+    let mut rhs = |time, values: &[f64]| {
+        evaluations += 1;
+        oscillator(time, values)
+    };
+    let step = advance(
+        Trial {
+            time: start,
+            bound: 0.0,
+            proposed_width: start,
+            max_width: start,
+            state: &state,
+            initial_rate: &[-state[1], state[0]],
+            relative: &[1.0; 2],
+            absolute: &[1.0; 2],
+        },
+        &mut rhs,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(step.time.to_bits(), 0.0_f64.to_bits());
+    assert!(step.width < 0.0);
+    assert!(orbit_error(&step.state, 0.0) < 1e-8);
+    let dense = step.dense_output(rhs).unwrap();
+    assert_eq!(evaluations, 15); // 12 rates for the accepted step, then three extras.
+    assert!(orbit_error(&dense.at(0.25).unwrap(), 0.25) < 1e-7);
+}

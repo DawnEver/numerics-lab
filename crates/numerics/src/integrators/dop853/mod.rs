@@ -1,0 +1,313 @@
+//! Dormand–Prince 8(5,3) for an explicit first-order ODE.
+//!
+//! The caller supplies the initial rate; the accepted endpoint rate can seed
+//! the next step. Dense output is optional because it needs three extra rates.
+//! The implicit affine-weights interface does not own an RHS and is separate.
+
+mod tableau;
+
+use tableau::{Row, A, C, DEFECT_5, DENSE, END_RATE, ESTIMATE_3};
+
+/// A malformed request, or a failure reported by the RHS.
+#[derive(Debug)]
+pub enum Dop853Error<E> {
+    /// The inputs cannot define a finite integration step.
+    Invalid(&'static str),
+    /// The user's ODE returned an error.
+    Rhs(E),
+}
+
+/// An adaptive step from `time` towards `bound`.
+///
+/// Widths are positive magnitudes, including when marching backwards. The
+/// relative and absolute tolerances are supplied per state component.
+pub struct Trial<'a> {
+    pub time: f64,
+    pub bound: f64,
+    pub proposed_width: f64,
+    pub max_width: f64,
+    pub state: &'a [f64],
+    pub initial_rate: &'a [f64],
+    pub relative: &'a [f64],
+    pub absolute: &'a [f64],
+}
+
+/// The accepted state, the next width proposal, and the data for dense output.
+#[derive(Debug)]
+pub struct Accepted {
+    pub time: f64,
+    pub width: f64,
+    pub next_width: f64,
+    pub state: Vec<f64>,
+    pub end_rate: Vec<f64>,
+    start: f64,
+    initial: Vec<f64>,
+    rates: Vec<Vec<f64>>,
+}
+
+/// Continuous extension of one accepted step.
+#[derive(Debug)]
+pub struct DenseOutput {
+    start: f64,
+    end: f64,
+    initial: Vec<f64>,
+    endpoint: Vec<f64>,
+    coefficients: Vec<[f64; 7]>,
+}
+
+fn finite(items: &[f64]) -> bool {
+    items.iter().all(|item| item.is_finite())
+}
+
+fn validate<E>(trial: &Trial<'_>) -> Result<(), Dop853Error<E>> {
+    let n = trial.state.len();
+    if n == 0
+        || [trial.initial_rate, trial.relative, trial.absolute]
+            .iter()
+            .any(|values| values.len() != n)
+    {
+        return Err(Dop853Error::Invalid(
+            "misaligned or empty state, rate, or tolerances",
+        ));
+    }
+    if !trial.time.is_finite()
+        || !(trial.bound - trial.time).is_finite()
+        || !trial.proposed_width.is_finite()
+        || trial.proposed_width <= 0.0
+        || !trial.max_width.is_finite()
+        || trial.max_width <= 0.0
+    {
+        return Err(Dop853Error::Invalid(
+            "non-finite clock span or nonpositive step width",
+        ));
+    }
+    if !finite(trial.state)
+        || !finite(trial.initial_rate)
+        || !finite(trial.relative)
+        || !finite(trial.absolute)
+        || trial.relative.iter().any(|&value| value < 0.0)
+        || trial.absolute.iter().any(|&value| value <= 0.0)
+    {
+        return Err(Dop853Error::Invalid(
+            "non-finite state or rate, or invalid tolerances",
+        ));
+    }
+    Ok(())
+}
+
+fn evaluate_rate<E>(
+    rhs: &mut impl FnMut(f64, &[f64]) -> Result<Vec<f64>, E>,
+    time: f64,
+    values: &[f64],
+) -> Result<Vec<f64>, Dop853Error<E>> {
+    if !finite(values) {
+        return Err(Dop853Error::Invalid("non-finite Runge–Kutta stage state"));
+    }
+    let values_rate = rhs(time, values).map_err(Dop853Error::Rhs)?;
+    if values_rate.len() != values.len() || !finite(&values_rate) {
+        return Err(Dop853Error::Invalid(
+            "RHS returned a misaligned or non-finite rate",
+        ));
+    }
+    Ok(values_rate)
+}
+
+fn weighted(row: Row, rates: &[Vec<f64>], component: usize) -> f64 {
+    row.iter()
+        .map(|&(stage, coefficient)| coefficient * rates[stage][component])
+        .sum()
+}
+
+fn stage_state(initial: &[f64], width: f64, row: Row, rates: &[Vec<f64>]) -> Vec<f64> {
+    initial
+        .iter()
+        .enumerate()
+        .map(|(i, &value)| value + width * weighted(row, rates, i))
+        .collect()
+}
+
+fn trial_rates<E>(
+    trial: &Trial<'_>,
+    end: f64,
+    width: f64,
+    rhs: &mut impl FnMut(f64, &[f64]) -> Result<Vec<f64>, E>,
+) -> Result<Vec<Vec<f64>>, Dop853Error<E>> {
+    let mut rates = Vec::with_capacity(END_RATE + 1);
+    rates.push(trial.initial_rate.to_vec());
+    for (&row, &abscissa) in A[1..END_RATE].iter().zip(&C[1..END_RATE]) {
+        let state = stage_state(trial.state, width, row, &rates);
+        let time = if abscissa >= 1.0 {
+            end
+        } else {
+            trial.time + abscissa * width
+        };
+        rates.push(evaluate_rate(rhs, time, &state)?);
+    }
+    Ok(rates)
+}
+
+#[allow(clippy::cast_precision_loss)] // A state vector cannot practically have 2^53 components.
+fn scaled_defect(trial: &Trial<'_>, state: &[f64], rates: &[Vec<f64>], width: f64) -> f64 {
+    let (mut fifth, mut third) = (0.0_f64, 0.0_f64);
+    for (i, (&before, &after)) in trial.state.iter().zip(state).enumerate() {
+        let scale = trial.absolute[i] + trial.relative[i] * before.abs().max(after.abs());
+        let defect_5 = weighted(DEFECT_5, rates, i) / scale;
+        let defect_3 = (weighted(A[END_RATE], rates, i) - weighted(ESTIMATE_3, rates, i)) / scale;
+        fifth = fifth.hypot(defect_5);
+        third = third.hypot(defect_3);
+    }
+    if fifth == 0.0 {
+        return 0.0;
+    }
+    // Blend the embedded defects with the published 8(5,3) normalization.
+    let correction = fifth / fifth.hypot(0.1 * third);
+    width * (fifth / (state.len() as f64).sqrt()) * correction
+}
+
+/// Take one accepted step, retrying any rejected widths. Returns `None` at
+/// the bound, without calling the RHS.
+///
+/// # Errors
+///
+/// A malformed request, a clock that cannot represent a smaller trial, or
+/// an RHS failure is reported without advancing the caller's state.
+pub fn advance<E>(
+    trial: Trial<'_>,
+    mut rhs: impl FnMut(f64, &[f64]) -> Result<Vec<f64>, E>,
+) -> Result<Option<Accepted>, Dop853Error<E>> {
+    validate(&trial)?;
+    let span = trial.bound - trial.time;
+    if span == 0.0 {
+        return Ok(None);
+    }
+    let mut width = trial.proposed_width.min(trial.max_width).min(span.abs());
+    let mut rejected = false;
+    loop {
+        let end = if width >= span.abs() {
+            trial.bound
+        } else {
+            trial.time + width.copysign(span)
+        };
+        let actual = end - trial.time;
+        if actual == 0.0 {
+            return Err(Dop853Error::Invalid(
+                "the clock cannot represent a smaller DOP853 step",
+            ));
+        }
+        let mut rates = trial_rates(&trial, end, actual, &mut rhs)?;
+        let state = stage_state(trial.state, actual, A[END_RATE], &rates);
+        let error = scaled_defect(&trial, &state, &rates, actual.abs());
+        let factor = if error.is_finite() {
+            (0.9 * error.powf(-1.0 / 8.0)).clamp(1.0 / 3.0, 6.0)
+        } else {
+            1.0 / 3.0
+        };
+        if error <= 1.0 {
+            let end_rate = evaluate_rate(&mut rhs, end, &state)?;
+            rates.push(end_rate.clone());
+            let factor = if rejected { factor.min(1.0) } else { factor };
+            return Ok(Some(Accepted {
+                time: end,
+                width: actual,
+                next_width: (actual.abs() * factor).min(trial.max_width),
+                state,
+                end_rate,
+                start: trial.time,
+                initial: trial.state.to_vec(),
+                rates,
+            }));
+        }
+        let next = actual.abs() * factor;
+        // At sub-ULP widths the rounded endpoint could otherwise repeat.
+        if next >= width {
+            return Err(Dop853Error::Invalid(
+                "a rejected step cannot be reduced on this clock",
+            ));
+        }
+        width = next;
+        rejected = true;
+    }
+}
+
+impl Accepted {
+    /// Evaluate the three additional stages for seventh-order dense output.
+    ///
+    /// # Errors
+    ///
+    /// The supplied RHS can fail or return a malformed rate.
+    pub fn dense_output<E>(
+        &self,
+        mut rhs: impl FnMut(f64, &[f64]) -> Result<Vec<f64>, E>,
+    ) -> Result<DenseOutput, Dop853Error<E>> {
+        let mut rates = self.rates.clone();
+        for (&row, &abscissa) in A.iter().zip(&C).skip(END_RATE + 1) {
+            let state = stage_state(&self.initial, self.width, row, &rates);
+            let time = self.start + abscissa * self.width;
+            rates.push(evaluate_rate(&mut rhs, time, &state)?);
+        }
+        let coefficients = self
+            .state
+            .iter()
+            .zip(&self.initial)
+            .enumerate()
+            .map(|(i, (&last, &first))| {
+                let change = last - first;
+                let tangent = self.width * rates[0][i];
+                [
+                    change,
+                    tangent - change,
+                    2.0 * change - self.width * rates[END_RATE][i] - tangent,
+                    self.width * weighted(DENSE[0], &rates, i),
+                    self.width * weighted(DENSE[1], &rates, i),
+                    self.width * weighted(DENSE[2], &rates, i),
+                    self.width * weighted(DENSE[3], &rates, i),
+                ]
+            })
+            .collect();
+        Ok(DenseOutput {
+            start: self.start,
+            end: self.time,
+            initial: self.initial.clone(),
+            endpoint: self.state.clone(),
+            coefficients,
+        })
+    }
+}
+
+impl DenseOutput {
+    /// Read a state at an absolute time covered by this step.
+    ///
+    /// # Errors
+    ///
+    /// A non-finite query or extrapolation outside the step is refused.
+    pub fn at(&self, time: f64) -> Result<Vec<f64>, &'static str> {
+        let offset = time - self.start;
+        let span = self.end - self.start;
+        if offset == 0.0 {
+            return Ok(self.initial.clone());
+        }
+        let fraction = offset / span;
+        if !(0.0..=1.0).contains(&fraction) {
+            return Err("dense output requires a time within the accepted DOP853 step");
+        }
+        if (time - self.end) == 0.0 {
+            return Ok(self.endpoint.clone());
+        }
+        let state =
+            self.initial
+                .iter()
+                .zip(&self.coefficients)
+                .map(|(&value, coefficients)| {
+                    let increment = coefficients.iter().rev().enumerate().fold(
+                        0.0,
+                        |result, (i, coefficient)| {
+                            let factor = if i % 2 == 0 { fraction } else { 1.0 - fraction };
+                            (result + coefficient) * factor
+                        },
+                    );
+                    value + increment
+                })
+                .collect();
+        Ok(state)
+    }
+}
