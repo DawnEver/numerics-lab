@@ -5,7 +5,7 @@ use numerics::nonlinear::finite_storage::{
 };
 use numerics::sparse::{Coo, Csr};
 
-fn matrix(rows: usize, cols: usize, entries: &[(usize, usize, f64)]) -> Csr<f64> {
+fn matrix(rows: usize, cols: usize, entries: &[(u32, u32, f64)]) -> Csr<f64> {
     Coo::from_triplets(
         rows,
         cols,
@@ -145,4 +145,39 @@ fn two_stored_rows_project_a_nonsymmetric_storage_jacobian() {
     })
     .unwrap();
     close(&right, &[0.5, 2.0, 0.5]);
+}
+
+#[test]
+fn full_rank_storage_has_no_algebraic_condition_at_the_jump() {
+    // 3 x' + x + 1000 = 0 fixes the right rate, not the right state.
+    // Continuity of 3x is the sole state condition.
+    let rows = StorageRows {
+        algebraic_rows: matrix(0, 1, &[]),
+        stored_rows: vec![0],
+    };
+    let right = right_state(&[2.0], &rows, options(), |state| StorageEvaluation {
+        storage: vec![3.0 * state[0]],
+        storage_jacobian: matrix(1, 1, &[(0, 0, 3.0)]),
+        residual: vec![state[0] + 1000.0],
+        residual_jacobian: matrix(1, 1, &[(0, 0, 1.0)]),
+    })
+    .unwrap();
+    assert_eq!(right, [2.0]);
+}
+
+#[test]
+fn zero_rank_storage_allows_the_algebraic_coordinate_to_jump() {
+    // The right state is the unique root of 2x-6, with nothing to preserve.
+    let rows = StorageRows {
+        algebraic_rows: matrix(1, 1, &[(0, 0, 1.0)]),
+        stored_rows: vec![],
+    };
+    let right = right_state(&[-4.0], &rows, options(), |state| StorageEvaluation {
+        storage: vec![0.0],
+        storage_jacobian: matrix(1, 1, &[]),
+        residual: vec![2.0 * state[0] - 6.0],
+        residual_jacobian: matrix(1, 1, &[(0, 0, 2.0)]),
+    })
+    .unwrap();
+    close(&right, &[3.0]);
 }
