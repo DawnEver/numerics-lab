@@ -33,10 +33,13 @@
 //! to SuperLU's.
 
 pub mod amg;
+pub mod bordered_schur;
 pub mod condense;
 pub mod constrained;
 pub mod direct;
+pub mod gram;
 pub mod krylov;
+pub mod least_squares;
 pub mod nnls;
 pub mod precond;
 
