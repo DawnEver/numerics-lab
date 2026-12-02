@@ -9,7 +9,7 @@ fn state_with(us: Vec<Vec<f64>>, t: f64, h: Option<f64>) -> IntegratorState {
         t,
         v: None,
         a: None,
-        h,
+        steps: h.into_iter().collect(),
     }
 }
 
@@ -89,11 +89,11 @@ fn the_variable_form_refuses_a_non_positive_spacing() {
 #[test]
 fn an_advance_records_the_spacing_it_took() {
     let start = Bdf2.start(vec![1.0], 0.0, None, None).unwrap();
-    assert_eq!(start.h, None);
+    assert!(start.steps.is_empty());
     let one = Bdf2.advance(&start, vec![2.0], 0.1, 0.1).unwrap();
-    assert_eq!(one.h, Some(0.1));
+    assert_eq!(one.steps, vec![0.1]);
     let two = Bdf1.advance(&one, vec![3.0], 0.25, 0.35).unwrap();
-    assert_eq!(two.h, Some(0.25));
+    assert_eq!(two.steps, vec![0.25]);
 }
 
 // --- checkpoint / rollback -----------------------------------------------------------------
@@ -105,11 +105,11 @@ fn a_checkpoint_survives_the_history_moving_underneath_it() {
     // The march moves on...
     state.us.push(vec![9.0, 9.0]);
     state.t = 0.1;
-    state.h = Some(0.2);
+    state.steps = vec![0.2];
     let restored = cp.restore();
     assert_eq!(restored.us, vec![vec![1.0, 2.0]]);
     assert_eq!(restored.t, 0.0);
-    assert_eq!(restored.h, Some(0.1));
+    assert_eq!(restored.steps, vec![0.1]);
     assert_eq!(cp.n_points(), 7);
 }
 
@@ -118,9 +118,9 @@ fn a_checkpoint_carries_the_previous_spacing_because_bdf2_reads_it() {
     // A rollback that lost the spacing would restore the right numbers against the wrong
     // spacing, which the variable form would then silently apply. The spacing is IN the state.
     let none = state_with(vec![vec![1.0], vec![2.0]], 0.3, None);
-    assert_eq!(Checkpoint::take(&none, 0).restore().h, None);
+    assert!(Checkpoint::take(&none, 0).restore().steps.is_empty());
     let spaced = state_with(vec![vec![1.0], vec![2.0]], 0.3, Some(0.25));
-    assert_eq!(Checkpoint::take(&spaced, 0).restore().h, Some(0.25));
+    assert_eq!(Checkpoint::take(&spaced, 0).restore().steps, vec![0.25]);
 }
 
 #[test]
@@ -130,7 +130,7 @@ fn a_second_order_checkpoint_round_trips_v_and_a() {
         t: 0.0,
         v: Some(vec![0.5]),
         a: Some(vec![-0.25]),
-        h: None,
+        steps: Vec::new(),
     };
     let restored = Checkpoint::take(&state, 0).restore();
     assert_eq!(restored.v, Some(vec![0.5]));
@@ -322,13 +322,13 @@ fn the_restart_drops_the_derivative_history_and_keeps_the_state() {
         t: 0.7,
         v: None,
         a: None,
-        h: Some(0.05),
+        steps: vec![0.05],
     };
     let after = restart_at_event(&Bdf2, &before, 0.75).unwrap();
     assert_eq!(after.us, vec![vec![2.0]], "the older state must be dropped");
     assert_eq!(after.t, 0.75);
-    assert_eq!(
-        after.h, None,
+    assert!(
+        after.steps.is_empty(),
         "a restart carries no spacing: the history it describes is gone"
     );
     // ...and the proof that it is BDF1: Bdf2's own prepare bootstraps on a one-state history.
@@ -346,7 +346,7 @@ fn a_second_order_restart_preserves_continuous_state() {
         t: 0.2,
         v: Some(vec![0.5, 0.25]),
         a: Some(vec![-0.1, 0.0]),
-        h: Some(0.05),
+        steps: vec![0.05],
     };
     let after = restart_at_event(&integ, &before, 0.25).unwrap();
     assert_eq!(after.v, before.v);

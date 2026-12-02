@@ -1,4 +1,4 @@
-use numerics::integrators::{get_integrator, IntegratorState, TimeIntegrator};
+use numerics::integrators::{get_integrator, IntegratorError, IntegratorState, TimeIntegrator};
 use numerics::marching::{restart_at_event, Checkpoint};
 
 fn bdf(order: u8) -> Box<dyn TimeIntegrator> {
@@ -11,7 +11,7 @@ fn bdf(order: u8) -> Box<dyn TimeIntegrator> {
 
 fn monomials(time: f64, order: u8) -> Vec<f64> {
     (0..=order)
-        .map(|degree| time.powi(i32::from(degree)))
+        .map(|degree| (-time).powi(i32::from(degree)))
         .collect()
 }
 
@@ -40,7 +40,7 @@ fn bdf3_through_bdf5_differentiate_uneven_history_to_the_available_order() {
                     0.0
                 } else {
                     let power = i32::try_from(degree).unwrap();
-                    f64::from(power) * next.powi(power - 1)
+                    -f64::from(power) * (-next).powi(power - 1)
                 };
                 let got = form.weights.alpha1.re * value + history;
                 assert!(
@@ -126,4 +126,35 @@ fn bdf5_restores_accepted_spacing_and_restarts_without_pre_event_history() {
     let trial = 0.25;
     let derivative = first.weights.alpha1.re * trial + first.h_dot[0];
     assert!((derivative - (trial - latest) / dt).abs() < 1e-12);
+}
+
+#[test]
+fn high_order_bdf_refuses_nonfinite_missing_or_unrepresentable_step_history() {
+    let method = bdf(5);
+    let start = method.start(vec![-1.0], 0.0, None, None).unwrap();
+    for dt in [0.0, -0.25, f64::INFINITY, f64::NAN] {
+        assert!(matches!(
+            method.prepare(&start, dt, dt),
+            Err(IntegratorError::NonPositiveStep { .. })
+        ));
+    }
+    let too_short = f64::from_bits(1);
+    assert!(matches!(
+        method.prepare(&start, too_short, too_short),
+        Err(IntegratorError::DegenerateBdfGrid { .. })
+    ));
+    let prior = f64::EPSILON / 4.0;
+    let mut history = method.advance(&start, vec![-2.0], prior, prior).unwrap();
+    assert!(matches!(
+        method.prepare(&history, 1.0, 1.0),
+        Err(IntegratorError::DegenerateBdfGrid { .. })
+    ));
+    history.steps.clear();
+    assert_eq!(
+        method.prepare(&history, 1.0, 1.0),
+        Err(IntegratorError::MissingBdfHistory {
+            needed: 1,
+            available: 0,
+        })
+    );
 }
