@@ -1,0 +1,148 @@
+//! Analytic witnesses for a consistent right state at unchanged finite storage.
+
+use numerics::nonlinear::finite_storage::{
+    right_state, RightStateOptions, StorageEvaluation, StorageRows,
+};
+use numerics::sparse::{Coo, Csr};
+
+fn matrix(rows: usize, cols: usize, entries: &[(usize, usize, f64)]) -> Csr<f64> {
+    Coo::from_triplets(
+        rows,
+        cols,
+        entries.iter().map(|&(i, _, _)| i).collect(),
+        entries.iter().map(|&(_, j, _)| j).collect(),
+        entries.iter().map(|&(_, _, value)| value).collect(),
+    )
+    .unwrap()
+    .to_csr()
+    .unwrap()
+}
+
+fn options() -> RightStateOptions {
+    RightStateOptions {
+        max_iterations: 30,
+        tolerance: 1e-11,
+    }
+}
+
+fn close(actual: &[f64], expected: &[f64]) {
+    assert_eq!(actual.len(), expected.len());
+    for (&value, &reference) in actual.iter().zip(expected) {
+        assert!((value - reference).abs() < 1e-9, "{value} != {reference}");
+    }
+}
+
+fn duplicated_storage_rows() -> StorageRows {
+    StorageRows {
+        algebraic_rows: matrix(1, 2, &[(0, 0, -1.0), (0, 1, 1.0)]),
+        stored_rows: vec![0],
+    }
+}
+
+fn square_storage(state: &[f64], second_row_quadratic: bool) -> StorageEvaluation {
+    let (x, y) = (state[0], state[1]);
+    let q = x * x + y;
+    let (dq, derivative) = if second_row_quadratic {
+        (y * y, 2.0 * y)
+    } else {
+        (0.0, 0.0)
+    };
+    StorageEvaluation {
+        storage: vec![q, q + dq],
+        storage_jacobian: matrix(
+            2,
+            2,
+            &[
+                (0, 0, 2.0 * x),
+                (0, 1, 1.0),
+                (1, 0, 2.0 * x),
+                (1, 1, 1.0 + derivative),
+            ],
+        ),
+        residual: vec![0.0, y - 3.0],
+        residual_jacobian: matrix(2, 2, &[(1, 1, 1.0)]),
+    }
+}
+
+#[test]
+fn projection_preserves_finite_storage_not_the_seed_tangent() {
+    // y=3 and x²+y=4, reached on the positive branch. A frozen seed
+    // tangent instead predicts x=1.25 and fails to preserve the storage.
+    let right = right_state(
+        &[2.0, 0.0],
+        &duplicated_storage_rows(),
+        options(),
+        |state| square_storage(state, false),
+    )
+    .unwrap();
+    close(&right, &[1.0, 3.0]);
+    close(&square_storage(&right, false).storage, &[4.0, 4.0]);
+}
+
+#[test]
+fn a_left_nullspace_valid_only_at_the_seed_is_not_coordinate_authority() {
+    // The left nullspace [-1,1] holds for y=0. The constraint moves y to 3;
+    // the extra y² in Q₂ makes that same row invalid beyond the seed.
+    let refused = right_state(
+        &[2.0, 0.0],
+        &duplicated_storage_rows(),
+        options(),
+        |state| square_storage(state, true),
+    )
+    .unwrap_err();
+    assert!(refused.to_string().contains("left nullspace"), "{refused}");
+}
+
+#[test]
+fn an_exact_seed_does_not_fix_an_undetermined_algebraic_state() {
+    // Q=(x²,x²) fixes x=2 locally. A zero algebraic residual provides
+    // no information about y, even though this seed solves the equations.
+    let refused = right_state(
+        &[2.0, 0.0],
+        &duplicated_storage_rows(),
+        options(),
+        |state| {
+            let x = state[0];
+            StorageEvaluation {
+                storage: vec![x * x, x * x],
+                storage_jacobian: matrix(2, 2, &[(0, 0, 2.0 * x), (1, 0, 2.0 * x)]),
+                residual: vec![0.0; 2],
+                residual_jacobian: matrix(2, 2, &[]),
+            }
+        },
+    )
+    .unwrap_err();
+    assert!(refused.to_string().contains("rate authority"), "{refused}");
+}
+
+#[test]
+fn two_stored_rows_project_a_nonsymmetric_storage_jacobian() {
+    // Q=(x+z,y,2(x+z)+3y); the declared left null row is not a right
+    // null row. The right-state constraint z=0.5 gives x=0.5, y=2.
+    let rows = StorageRows {
+        algebraic_rows: matrix(1, 3, &[(0, 0, -2.0), (0, 1, -3.0), (0, 2, 1.0)]),
+        stored_rows: vec![1, 0],
+    };
+    let right = right_state(&[1.0, 2.0, 0.0], &rows, options(), |state| {
+        let (x, y, z) = (state[0], state[1], state[2]);
+        StorageEvaluation {
+            storage: vec![x + z, y, 2.0 * (x + z) + 3.0 * y],
+            storage_jacobian: matrix(
+                3,
+                3,
+                &[
+                    (0, 0, 1.0),
+                    (0, 2, 1.0),
+                    (1, 1, 1.0),
+                    (2, 0, 2.0),
+                    (2, 1, 3.0),
+                    (2, 2, 2.0),
+                ],
+            ),
+            residual: vec![0.0, 0.0, z - 0.5],
+            residual_jacobian: matrix(3, 3, &[(2, 2, 1.0)]),
+        }
+    })
+    .unwrap();
+    close(&right, &[0.5, 2.0, 0.5]);
+}
