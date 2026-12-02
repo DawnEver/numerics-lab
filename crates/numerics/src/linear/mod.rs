@@ -33,6 +33,7 @@
 //! to SuperLU's.
 
 pub mod amg;
+pub mod bordered_schur;
 pub mod condense;
 pub mod constrained;
 pub mod direct;
