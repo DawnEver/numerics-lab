@@ -39,6 +39,8 @@ pub mod direct;
 pub mod krylov;
 pub mod nnls;
 pub mod precond;
+pub mod refinement;
+pub mod reusable_direct;
 
 #[cfg(test)]
 mod tests;
