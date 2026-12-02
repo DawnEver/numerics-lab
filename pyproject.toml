@@ -8,7 +8,7 @@ name = "numerics-lab"
 dynamic = ["version"]
 description = "Equation-solving numerics: linear and nonlinear solves, time integration (Python + Rust)."
 readme = "README.md"
-requires-python = ">=3.13"
+requires-python = ">=3.14,<3.15"
 license = "MIT"
 authors = [{ name = "Mingyang Bao" }]
 # Runtime numerics depend only on numpy and scipy's linalg/sparse/special (plan ruling R1).
@@ -157,7 +157,6 @@ pruned_paths = ['.claude/worktrees']
 
 # The lint and format rules carried over unchanged from the repo where this code was written.
 [tool.ruff]
-target-version = "py313"
 line-length = 120
 unsafe-fixes = true
 src = ["python", "tests"]
