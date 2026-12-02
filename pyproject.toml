@@ -123,38 +123,6 @@ entry = []
 # none, "*" for anything). Undeclared is refused. NO-BACKUP-COPIES: nothing under output/ or scratch/ is ever a
 # clone, worktree, exported tree, bundle or patch, whatever a row says. Formats (R3): TOML declarations, JSONL
 # machine records, CSV tables, NPZ arrays, Markdown reports, PNG figures; vendor-native only at an adapter boundary.
-[tool.dev_lab.placement]
-# A worktree is a real second tree, judged by the run inside it.
-pruned_paths = ['.claude/worktrees']
-
-[tool.dev_lab.placement.layout]
-'.' = ['.md', '.toml', '.lock', '.gitattributes', '.gitignore', 'license', 'makefile']
-'.claude' = ['.json']
-'.claude/hooks' = ['.js', '.json']
-'.claude/memory' = ['.md']
-'.claude/rules' = ['.md']
-'.claude/tasks' = ['.md']
-'.codex' = []
-'.codex/rules' = ['.rules']
-'.github' = []
-'.github/workflows' = ['.yml']
-'crates' = ['.toml', '.rs']
-'crates/*/tests/fixtures' = ['.json']
-'crates/*/tests/goldens' = ['.json']
-'docs-src' = ['.md']
-'output' = []
-'output/forge' = []
-'output/forge/*' = ['.json', '.tmp']
-'output/logs' = []
-'output/logs/[0-9][0-9]/[0-9][0-9]/[0-9][0-9]/*' = ['.log', '.jsonl', '.json', '.gz', '.coverage', '.txt', '.csv', '.md', '.npz', '.png']
-'output/runcache' = ['.jsonl']
-'python' = ['.py']
-'scratch' = ['*']
-'scripts' = ['.py']
-'src' = []
-'tests' = ['.py']
-'tests/unit' = ['.py', '.npz']
-
 # The lint and format rules carried over unchanged from the repo where this code was written.
 [tool.ruff]
 line-length = 120
