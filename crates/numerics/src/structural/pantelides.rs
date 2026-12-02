@@ -167,9 +167,8 @@ pub fn pantelides(
                     bound: n_eq,
                 });
             }
-            let colored_vars: Vec<usize> = (0..s.var_color.len())
-                .filter(|&j| s.var_color[j])
-                .collect();
+            let colored_vars: Vec<usize> =
+                (0..s.var_color.len()).filter(|&j| s.var_color[j]).collect();
             let colored_eqs: Vec<usize> =
                 (0..s.eq_color.len()).filter(|&l| s.eq_color[l]).collect();
             for &j in &colored_vars {

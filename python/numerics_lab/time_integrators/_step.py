@@ -172,7 +172,7 @@ def _zero_rate_source(problem, form, u):
     zero = np.zeros_like(np.asarray(form.u_dot(u), dtype=float))
     try:
         return np.asarray(problem.residual(u_arg, zero, zero, form.t_eval), dtype=float).ravel()
-    except (ValueError, ArithmeticError):
+    except ValueError, ArithmeticError:
         return None
 
 
@@ -203,7 +203,7 @@ def _noise_judged(problem, form, u, bars, operands, resolution: float, *, source
             if state_jacobian is not None
             else problem.jacobian(u_arg, zero, zero, form.t_eval, DerivativeWeights(1, 0, 0))
         )
-    except (ValueError, ArithmeticError):
+    except ValueError, ArithmeticError:
         return bars  # Unknowable homogeneity keeps every row's own bar.
     magnitude = abs(jacobian) if sp.issparse(jacobian) else np.abs(np.asarray(jacobian, dtype=float))
     state_terms = np.asarray(magnitude @ np.abs(u_arg)).ravel()
@@ -229,7 +229,7 @@ def _unseen_term_floor(problem, form, u, source):
             continue
         try:
             tangent = problem.jacobian(u_arg, u_dot, u_ddot, t, weights)
-        except (ValueError, ArithmeticError):
+        except ValueError, ArithmeticError:
             # A constitutive law may refuse the zero-rate point. The extra floor is then UNKNOWABLE, which this
             # function answers ``False`` -- Newton iterates on; it never crashes on a diagnostic read.
             return None
