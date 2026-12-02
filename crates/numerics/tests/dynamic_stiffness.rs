@@ -72,6 +72,23 @@ fn scattered_contributions_share_one_canonical_pattern_even_when_they_cancel() {
 }
 
 #[test]
+fn empty_derivative_operators_do_not_renumber_higher_orders() {
+    let matrix = DynamicStiffness::assemble(
+        1,
+        2.0,
+        [
+            vec![(0, 0, c64::new(3.0, 0.0))],
+            vec![],
+            vec![],
+            vec![(0, 0, c64::new(2.0, -1.0))],
+        ],
+    )
+    .unwrap();
+    // K + (2i)^3 A3 = 3 - 8i(2 - i) = -5 - 16i.
+    assert_eq!(matrix.matrix().values(), [c64::new(-5.0, -16.0)]);
+}
+
+#[test]
 fn both_solve_coordinates_preserve_order_and_phase_of_complex_loads() {
     let matrix = DynamicStiffness::assemble(
         2,
@@ -103,8 +120,18 @@ fn operator_shapes_and_load_shapes_are_checked_before_solving() {
     assert!(DynamicStiffness::assemble_real(2, 0.0, &[&wrong_shape]).is_err());
     let entries = [[(0, 0, c64::new(1.0, 0.0))]];
     assert!(DynamicStiffness::assemble(1, -1.0, entries).is_err());
+    assert!(DynamicStiffness::assemble(1, f64::NAN, entries).is_err());
     let matrix = DynamicStiffness::assemble(1, 0.0, entries).unwrap();
     assert!(matrix
         .solve_columns(&[[c64::new(0.0, 0.0); 2]], SolveCoordinates::Complex)
         .is_err());
+    assert!(matrix
+        .solve_columns(&[[c64::new(0.0, f64::INFINITY)]], SolveCoordinates::Complex)
+        .is_err());
+}
+
+#[test]
+fn overflow_during_coalescing_is_refused_even_with_finite_entries() {
+    let doubled = [[(0, 0, c64::new(f64::MAX, 0.0)); 2]];
+    assert!(DynamicStiffness::assemble(1, 0.0, doubled).is_err());
 }
