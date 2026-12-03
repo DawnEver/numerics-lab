@@ -322,9 +322,46 @@ pub fn dft2_bins(
 /// # Errors
 /// Refuses empty axes, overflowing shapes, out-of-range bins and nonfinite modes or output samples.
 pub fn synthesize_fourier_2d(
-    (time_count, space_count): (usize, usize),
+    shape: (usize, usize),
     modes: &[(usize, usize, [f64; 2])],
 ) -> Result<Vec<[f64; 2]>, DftError> {
+    let (mut samples, scale) = synthesize_scaled(shape, modes)?;
+    for sample in &mut samples {
+        *sample = restore_scale(*sample, scale)?;
+    }
+    Ok(samples)
+}
+
+/// The real part of the same time-major Fourier series as [`synthesize_fourier_2d`].
+///
+/// Discarded quadrature values need not fit in `f64`. This does not double
+/// amplitudes or infer conjugate partners.
+///
+/// # Errors
+/// Refuses empty axes, overflowing shapes, out-of-range bins, nonfinite modes,
+/// or unrepresentable real output samples.
+pub fn synthesize_real_fourier_2d(
+    shape: (usize, usize),
+    modes: &[(usize, usize, [f64; 2])],
+) -> Result<Vec<f64>, DftError> {
+    let (samples, scale) = synthesize_scaled(shape, modes)?;
+    let mut real = Vec::new();
+    real.try_reserve_exact(samples.len())
+        .map_err(|_| DftError::ShapeOverflow)?;
+    for [re, _] in samples {
+        let value = re * scale;
+        if !value.is_finite() {
+            return Err(DftError::NonfiniteOutput);
+        }
+        real.push(value);
+    }
+    Ok(real)
+}
+
+fn synthesize_scaled(
+    (time_count, space_count): (usize, usize),
+    modes: &[(usize, usize, [f64; 2])],
+) -> Result<(Vec<[f64; 2]>, f64), DftError> {
     check_axis("time", time_count, modes.iter().map(|mode| mode.0))?;
     check_axis("space", space_count, modes.iter().map(|mode| mode.1))?;
     let count = time_count
@@ -337,7 +374,7 @@ pub fn synthesize_fourier_2d(
         .map_err(|_| DftError::ShapeOverflow)?;
     samples.resize(count, [0.0; 2]);
     if modes.is_empty() {
-        return Ok(samples);
+        return Ok((samples, scale));
     }
     let mut corrections = Vec::new();
     corrections
@@ -367,10 +404,7 @@ pub fn synthesize_fourier_2d(
         }
     }
     for (sample, correction) in samples.iter_mut().zip(corrections) {
-        *sample = restore_scale(
-            [sample[0] + correction[0], sample[1] + correction[1]],
-            scale,
-        )?;
+        *sample = [sample[0] + correction[0], sample[1] + correction[1]];
     }
-    Ok(samples)
+    Ok((samples, scale))
 }

@@ -8,7 +8,9 @@
 mod fourier;
 
 use fourier::forward_bin;
-pub use fourier::{dft2_bins, dft_bins, synthesize_fourier_2d, DftError};
+pub use fourier::{
+    DftError, dft_bins, dft2_bins, synthesize_fourier_2d, synthesize_real_fourier_2d,
+};
 
 /// `X_k = sum_j x_j e^{-i 2 pi j k / N}` for `k` in `bins`, as `[re, im]`.
 fn dft(series: &[f64], bins: std::ops::RangeInclusive<usize>) -> Vec<[f64; 2]> {
