@@ -1,6 +1,17 @@
 //! Raw coefficients survive a large intermediate provided the requested result is representable.
 
-use numerics::spectral::{dft2_bins, dft_bins, synthesize_fourier_2d, DftError};
+use numerics::spectral::{DftError, dft_bins, dft2_bins, synthesize_fourier_2d};
+
+#[test]
+fn selected_dc_keeps_a_small_sample_between_canceling_terms() {
+    let large = 2_f64.powi(60);
+    let samples = [[large, -large], [1., -2.], [-large, large]];
+    assert_eq!(dft_bins(&samples, &[0]).unwrap(), [[1., -2.]]);
+    assert_eq!(
+        dft2_bins(&[large, 1., -large], (3, 1), &[0], &[0]).unwrap(),
+        [[1., 0.]]
+    );
+}
 
 #[test]
 fn separable_passes_do_not_overflow_before_the_final_cancellation() {
