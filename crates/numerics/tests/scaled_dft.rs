@@ -14,6 +14,16 @@ fn selected_dc_keeps_a_small_sample_between_canceling_terms() {
 }
 
 #[test]
+fn one_dimensional_cancellation_keeps_a_sample_below_the_scaled_range() {
+    let large = 1e308;
+    let small = 1e-100;
+    // The signed terms cancel without overflow in the raw sum. The small
+    // sample is representable in input/output units but not after scaling.
+    let samples = [[large, -large], [small, -small], [-large, large]];
+    assert_eq!(dft_bins(&samples, &[0]).unwrap(), [[small, -small]]);
+}
+
+#[test]
 fn synthesis_retains_a_small_mode_between_canceling_contributions() {
     let large = 2_f64.powi(60);
     let modes = [
