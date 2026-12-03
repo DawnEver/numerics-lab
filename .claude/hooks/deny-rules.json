@@ -10,14 +10,14 @@
     "name": "BACKGROUND-SHELL-IS-BOUNDED",
     "pattern": "^(?![ \\t]*(?:[A-Za-z_]\\w*=\\S*[ \\t]+)*timeout[ \\t]+(?:-\\S+[ \\t]+)*\\d)",
     "matches": "line",
-    "reason": "BACKGROUND-SHELL-IS-BOUNDED: a background shell outlives its purpose and its session; the reaper stops one at 50m unless the user granted more.\nStart the line with timeout 50m <command> (compound: timeout 50m bash -c '<line>'; one that forks with & runs through the tree door: timeout 50m {python} -m lab_commons.launch -- bash -c '<line>', since timeout ends only its own child). Longer: ask the user for the code; once they approve, {python} -m dev_lab.ops.consent grant <request.json> --code <code> (a longer bound names the request).\ndetails: docs-src/dev/refusals.md#background-shell-is-bounded (dev-lab)",
+    "reason": "BACKGROUND-SHELL-IS-BOUNDED: a background shell outlives its purpose and its session; the reaper stops one at 50m unless the user granted more.\nStart the line with timeout 50m <command> (compound: timeout 50m bash -c '<line>'; forking with &: via lab_commons.launch, see refusals.md). Longer: ask the user to approve it; after the approval, given its code, run {python} -m dev_lab.ops.consent grant <request.json> --code <code>.\ndetails: docs-src/dev/refusals.md#background-shell-is-bounded (dev-lab)",
     "when": "background"
   },
   {
     "name": "SLEEP-POLL",
     "pattern": "(?=[^\\n]*\\b(?:sleep|Start-Sleep)\\b)(?=[^\\n]*(?:dev_lab\\.dev\\.forge(?![\\w])|\\bgh\\s+(?:pr|issue|api|run)\\b|\\btea\\s|/api/v1/repos/|api\\.github\\.com/))",
     "matches": "line",
-    "reason": "SLEEP-POLL: polling the forge with sleep (D319) spends a read per lap, hears an event a lap late, and wakes nobody when the turn ends.\nWait on the one machine hearer instead, as a bounded background command: {python} -m dev_lab.dev.forgefeed await --session <id> --timeout 25m (it prints every new comment on each changed thread and moves your read receipt).\ndetails: docs-src/dev/refusals.md#sleep-poll (dev-lab)"
+    "reason": "SLEEP-POLL: polling the forge with sleep (D319) spends a read per lap, hears an event a lap late, and wakes nobody when the turn ends.\nWait on the one machine hearer instead, as a bounded background command: {python} -m dev_lab.dev.forgefeed await --session <id> --timeout \"25 min\" (it prints every new comment on each changed thread and moves your read receipt).\ndetails: docs-src/dev/refusals.md#sleep-poll (dev-lab)"
   },
   {
     "name": "TRACKED-CITES-NO-EPHEMERAL",
@@ -159,6 +159,12 @@
     "pattern": "(?:\\S*python[\\w.]*\\s+-m\\s+dev_lab\\.dev\\.netverb\\b[^;&|\\n]*?\\s--\\s+)?(?:\\S*[/\\\\])?uv(?:\\.[eE][xX][eE])?(?:\\s+-\\S+(?:\\s+[^-\\s]\\S*)?)*?\\s+sync\\b",
     "matches": "command",
     "reason": "ENVIRONMENT-THROUGH-DEP: a bare uv sync builds a checkout environment with no declared extras and no published prefix.\nBuild the environment through its door: {python} -m dev_lab.dev.dep --bootstrap <checkout> (a new tree), or {python} -m dev_lab.dev.dep --root <checkout> --sync [--extra X].\ndetails: docs-src/dev/refusals.md#environment-through-dep (dev-lab)"
+  },
+  {
+    "name": "BOXED-CARGO",
+    "pattern": "(?:\\S*[/\\\\])?cargo(?:\\.[eE][xX][eE])?(?:\\s+\\+\\S+)?\\s+(?:test|build|clippy|bench|run)\\b",
+    "matches": "command",
+    "reason": "BOXED-CARGO: a bare cargo build compiles on every core and memory it finds, outside the box ledger every verify on the machine queues through.\nRun it in the box at its learned cost: {python} -m dev_lab.dev.cargobox -- cargo <command> [args...] (or measure through {python} -m dev_lab.dev.verify -- <paths>); cargo fmt stays open.\ndetails: docs-src/dev/refusals.md#boxed-cargo (dev-lab)"
   },
   {
     "name": "WORKTREE-BASE-IS-EXPLICIT",
