@@ -6,7 +6,7 @@
 
 mod tableau;
 
-use tableau::{A, C, DEFECT_5, DENSE, END_RATE, ESTIMATE_3, Row};
+use tableau::{Row, A, C, DEFECT_5, DENSE, END_RATE, ESTIMATE_3};
 
 /// A malformed request, or a failure reported by the RHS.
 #[derive(Debug)]

@@ -2,7 +2,7 @@
 
 use std::convert::Infallible;
 
-use numerics::integrators::dop853::{Trial, advance};
+use numerics::integrators::dop853::{advance, Trial};
 
 fn oscillator(_time: f64, y: &[f64]) -> Result<Vec<f64>, Infallible> {
     Ok(vec![-y[1], y[0]])
