@@ -138,14 +138,28 @@ pub(super) fn forward_bin(
     samples: impl IntoIterator<Item = [f64; 2]>,
 ) -> [f64; 2] {
     let mut phase = Phase::new(count, bin);
-    let (mut real, mut imaginary) = (0.0, 0.0);
+    let mut sum = [0.0_f64; 2];
+    let mut correction = [0.0; 2];
     for sample in samples {
         let (sine, cosine) = phase.next();
-        let [re, im] = rotate(sample, (-sine, cosine));
-        real += re;
-        imaginary += im;
+        let rotated = rotate(sample, (-sine, cosine));
+        for i in 0..2 {
+            let term = rotated[i];
+            let previous = sum[i];
+            let next = previous + term;
+            // Neumaier compensation retains a small bin after larger terms cancel.
+            // The unscaled legacy callers still propagate nonfinite sums.
+            if next.is_finite() {
+                correction[i] += if previous.abs() >= term.abs() {
+                    (previous - next) + term
+                } else {
+                    (term - next) + previous
+                };
+            }
+            sum[i] = next;
+        }
     }
-    [real, imaginary]
+    [sum[0] + correction[0], sum[1] + correction[1]]
 }
 
 fn restore_scale(coefficient: [f64; 2], scale: f64) -> Result<[f64; 2], DftError> {
