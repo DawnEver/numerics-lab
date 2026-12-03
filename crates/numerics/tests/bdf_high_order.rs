@@ -174,6 +174,24 @@ fn an_unrepresentable_history_offset_names_the_component() {
 }
 
 #[test]
+fn nonfinite_samples_never_enter_an_accepted_high_order_history() {
+    for order in 3..=5 {
+        let method = bdf(order);
+        let start = method.start(vec![0.0, 1.0], 0.0, None, None).unwrap();
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let seed = method.start(vec![0.0, invalid], 0.0, None, None);
+            let step = method.advance(&start, vec![0.0, invalid], 1.0, 1.0);
+            for refused in [seed, step] {
+                assert!(matches!(
+                    refused,
+                    Err(IntegratorError::NonfiniteBdfHistory { component: 1 })
+                ));
+            }
+        }
+    }
+}
+
+#[test]
 fn high_order_bdf_refuses_nonfinite_missing_or_unrepresentable_step_history() {
     let method = bdf(5);
     let start = method.start(vec![-1.0], 0.0, None, None).unwrap();

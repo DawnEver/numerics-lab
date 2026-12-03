@@ -59,6 +59,7 @@ impl TimeIntegrator for HighOrderBdf {
         _v0: Option<Vec<f64>>,
         _a0: Option<Vec<f64>>,
     ) -> Result<IntegratorState, IntegratorError> {
+        check_sample(&u0)?;
         Ok(start_first_order(u0, t0))
     }
 
@@ -107,6 +108,7 @@ impl TimeIntegrator for HighOrderBdf {
     ) -> Result<IntegratorState, IntegratorError> {
         check_dt(dt)?;
         check_len(state.last_u(), &u_new)?;
+        check_sample(&u_new)?;
         let capacity = usize::from(self.order());
         Ok(IntegratorState {
             us: tail(&state.us, capacity - 1)
@@ -124,6 +126,13 @@ impl TimeIntegrator for HighOrderBdf {
                 .collect(),
         })
     }
+}
+
+fn check_sample(sample: &[f64]) -> Result<(), IntegratorError> {
+    if let Some(component) = sample.iter().position(|value| !value.is_finite()) {
+        return Err(IntegratorError::NonfiniteBdfHistory { component });
+    }
+    Ok(())
 }
 
 fn tail<T>(items: &[T], count: usize) -> &[T] {

@@ -73,7 +73,7 @@ impl fmt::Display for IntegratorError {
             }
             Self::NonfiniteBdfHistory { component } => write!(
                 f,
-                "BDF cannot represent the history offset for component {component}; use finite history and a representable affine offset"
+                "BDF history for component {component} needs finite samples and a representable affine offset"
             ),
             Self::UnknownKind { kind, known } => {
                 write!(f, "unknown integrator {kind:?}; known: {known}")
