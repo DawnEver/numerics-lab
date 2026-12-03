@@ -66,6 +66,14 @@ fn only_the_finished_synthesis_has_to_fit_in_f64() {
         synthesize_fourier_2d((1, 1), &[positive, positive]),
         Err(DftError::NonfiniteOutput)
     );
+    assert_eq!(
+        synthesize_real_fourier_2d((1, 1), &[positive, positive, negative, negative]).unwrap(),
+        [0.]
+    );
+    assert_eq!(
+        synthesize_real_fourier_2d((1, 1), &[positive, positive]),
+        Err(DftError::NonfiniteOutput)
+    );
 }
 
 #[test]
