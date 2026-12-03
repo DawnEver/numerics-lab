@@ -660,7 +660,14 @@ impl<S: NonlinearSystem> IterationStrategy<S> for NewtonKrylovStrategy {
                 converged = true;
             }
             system.on_iteration(i, &st, err, 1.0, increment);
-            state = Some(st);
+            // The next pass usually assembles the accepted iterate. At the
+            // limit there is no next pass, but the returned state must still
+            // describe the returned x (including a one-step linear solve).
+            state = Some(if ran == opts.max_iter {
+                system.assemble(&x)?
+            } else {
+                st
+            });
         }
         Ok(IterationResult {
             x,
