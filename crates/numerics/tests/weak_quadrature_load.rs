@@ -50,6 +50,22 @@ fn batched_scalar_load_keeps_cell_samples_weights_and_sources_distinct() {
 }
 
 #[test]
+fn batched_scatter_integrates_a_cell_before_adding_it_to_shared_dofs() {
+    // Cell totals are 1e16 and -1e16. Interleaving the second cell's two point
+    // contributions directly into the global row instead gives (1e16 - 1e16) + 1.
+    let load = batched_value_load(
+        1,
+        [2, 2, 1],
+        |_, _| 0,
+        |_, _, _| 1.0,
+        |e, q| [[1.0e16, 0.0], [-1.0e16, 1.0]][e][q],
+        |_| 1.0,
+    )
+    .unwrap();
+    assert_eq!(load, [0.0]);
+}
+
+#[test]
 fn batched_vector_load_pairs_the_physical_axes_before_scatter() {
     let load = batched_vector_pairing_load(
         4,
