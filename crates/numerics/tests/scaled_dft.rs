@@ -24,6 +24,24 @@ fn one_dimensional_cancellation_keeps_a_sample_below_the_scaled_range() {
 }
 
 #[test]
+fn two_dimensional_temporal_cancellation_preserves_the_small_spatial_mode() {
+    let large = 8e307;
+    let small = 1e-100;
+    let field = [large, 0., small, 0., -large, 0.];
+    assert_eq!(
+        dft2_bins(&field, (3, 2), &[0], &[0, 1]).unwrap(),
+        [[small, 0.]; 2],
+    );
+    // When the unscaled spatial pass really overflows, the normalized pass
+    // must still recover a finite answer despite the heterogeneous input.
+    let overflowing = [1e308, 1e308, small, 0., -small, 0., -1e308, -1e308];
+    assert_eq!(
+        dft2_bins(&overflowing, (4, 2), &[0], &[0]).unwrap(),
+        [[0., 0.]]
+    );
+}
+
+#[test]
 fn synthesis_retains_a_small_mode_between_canceling_contributions() {
     let large = 2_f64.powi(60);
     let modes = [
