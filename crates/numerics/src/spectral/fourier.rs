@@ -185,7 +185,21 @@ pub fn dft_bins(samples: &[[f64; 2]], bins: &[usize]) -> Result<Vec<[f64; 2]>, D
     coefficients
         .try_reserve_exact(bins.len())
         .map_err(|_| DftError::ShapeOverflow)?;
+    // If global scaling would erase a nonzero component, prefer a finite
+    // unscaled projection. Keep the scaled route when the raw sum overflows.
+    let loses_sample = scale > 1.0
+        && samples
+            .iter()
+            .flatten()
+            .any(|&part| part != 0.0 && part / scale == 0.0);
     for &bin in bins {
+        if loses_sample {
+            let raw = forward_bin(samples.len(), bin, samples.iter().copied());
+            if raw.iter().all(|part| part.is_finite()) {
+                coefficients.push(raw);
+                continue;
+            }
+        }
         let normalized = samples.iter().map(|sample| sample.map(|part| part / scale));
         coefficients.push(restore_scale(
             forward_bin(samples.len(), bin, normalized),
