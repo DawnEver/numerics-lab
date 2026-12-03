@@ -7,9 +7,10 @@ use super::{NonlinearError, NonlinearSystem, RawState, StateOf};
 ///
 /// Declared as data so the scope claim in [`TimeBudgetedSystem`] is checkable instead of merely
 /// asserted.
-pub const BUDGETED_CALLS: [&str; 6] = [
+pub const BUDGETED_CALLS: [&str; 7] = [
     "assemble",
     "factorize",
+    "solve_krylov_tangent",
     "solve_linear",
     "solve_system",
     "solve_secant",
@@ -29,7 +30,7 @@ pub const BUDGETED_CALLS: [&str; 6] = [
 /// can attribute, instead of as a missing summary nobody can attribute to anything.
 ///
 /// THE BUDGETED SET IS EVERY EXPENSIVE ENTRY POINT, not just the two the Picard default happens to
-/// use: `assemble`, `solve_linear`, `solve_system`, `solve_secant` and `tangent`. Leaving the
+/// use, including both opaque and Krylov tangent solves. Leaving the
 /// Newton-family calls unbudgeted would put a hole in the guard exactly where a caller who
 /// switched strategy would not think to look, and a scope claim with an unbudgeted path in it is
 /// the "declaration that lies" shape. [`BUDGETED_CALLS`] names the set so a test can hold this
@@ -153,6 +154,15 @@ impl<S: NonlinearSystem, C: Fn() -> f64> NonlinearSystem for TimeBudgetedSystem<
     ) -> Result<Vec<f64>, NonlinearError> {
         self.check("solve_system")?;
         self.inner.solve_system(matrix, rhs)
+    }
+
+    fn solve_krylov_tangent(
+        &mut self,
+        matrix: &Self::Matrix,
+        rhs: &[f64],
+    ) -> Result<Vec<f64>, NonlinearError> {
+        self.check("solve_krylov_tangent")?;
+        self.inner.solve_krylov_tangent(matrix, rhs)
     }
 
     fn factorize(

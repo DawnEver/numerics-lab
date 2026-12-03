@@ -116,6 +116,37 @@ fn optional_ilu_reduces_inner_steps_without_changing_the_newton_root() {
 }
 
 #[test]
+fn sparse_ilu_drops_fill_but_the_true_residual_still_converges_faster() {
+    // Elimination creates fill at (1,2) and (2,1); ILU(0) cannot store either entry.
+    let tangent = Coo::from_triplets(
+        3,
+        3,
+        vec![0, 0, 0, 1, 1, 2, 2],
+        vec![0, 1, 2, 0, 1, 0, 2],
+        vec![4.0, 1.0, 1.0, 1.0, 3.0, 1.0, 2.0],
+    )
+    .unwrap()
+    .to_csr()
+    .unwrap();
+    let rhs = [0.0, 2.0, 5.0];
+    let root = [-1.0, 1.0, 3.0];
+    // det[b, A b, A² b] = 57, so the plain solve needs all three steps.
+    // For ILU(0), P differs from A only in the two off-diagonals below row 0.
+    // P⁻¹ b and P⁻¹ A preserve 4x0+x1+x2=0, a two-dimensional subspace;
+    // P⁻¹ b is not collinear with the root, so one step cannot suffice.
+    for (preconditioner, steps) in [(None, 3), (Some("ilu"), 2)] {
+        let outcome = solve_sparse_newton_tangent(&tangent, &rhs, preconditioner).unwrap();
+        assert_eq!(outcome.x.len(), root.len());
+        for (&value, expected) in outcome.x.iter().zip(root) {
+            assert!((value - expected).abs() < 1e-12);
+        }
+        let image = tangent.matvec(&outcome.x).unwrap();
+        assert!(image.iter().zip(rhs).all(|(y, b)| (y - b).abs() < 1e-12));
+        assert_eq!(outcome.iterations, steps);
+    }
+}
+
+#[test]
 fn selection_is_checked_and_value_changes_rebuild_ilu_even_on_the_same_pattern() {
     let a = matrix(3.0);
     let first = solve_sparse_newton_tangent(&a, &[6.0, 8.0], Some("ilu")).unwrap();
@@ -143,7 +174,35 @@ fn an_expired_budget_refuses_before_starting_the_krylov_step() {
     let mut budgeted = with_time_budget(equation, 1.0, || clock.get());
     assert!(matches!(
         NewtonKrylovStrategy::default().solve(&mut budgeted, &SolveOptions::new(2)),
-        Err(NonlinearError::BudgetExceeded { .. })
+        Err(NonlinearError::BudgetExceeded {
+            at: "solve_krylov_tangent",
+            ..
+        })
     ));
     assert!(budgeted.unwrapped().inner_iterations.is_empty());
+}
+
+#[test]
+fn incomplete_ilu_does_not_replace_the_unpreconditioned_residual() {
+    // Eliminating (2,0) would generate a (2,1) fill entry. ILU(0) drops it,
+    // so the first preconditioned direction is not the exact solution.
+    let a = Coo::from_triplets(
+        3,
+        3,
+        vec![0, 0, 1, 1, 2, 2],
+        vec![0, 1, 1, 2, 0, 2],
+        vec![4.0, 1.0, 3.0, 1.0, 1.0, 2.0],
+    )
+    .unwrap()
+    .to_csr()
+    .unwrap();
+    let rhs = [6.0, 9.0, 7.0];
+    let result = solve_sparse_newton_tangent(&a, &rhs, Some("ilu")).unwrap();
+    assert!(result.iterations > 1);
+    for (got, exact) in result.x.iter().zip([1.0, 2.0, 3.0]) {
+        assert!((got - exact).abs() < 1e-12);
+    }
+    for (got, exact) in a.matvec(&result.x).unwrap().iter().zip(rhs) {
+        assert!((got - exact).abs() < 1e-12);
+    }
 }
