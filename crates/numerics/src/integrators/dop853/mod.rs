@@ -118,11 +118,36 @@ fn weighted(row: Row, rates: &[Vec<f64>], component: usize) -> f64 {
         .sum()
 }
 
+fn weighted_step(row: Row, rates: &[Vec<f64>], component: usize, width: f64) -> f64 {
+    let increment = width * weighted(row, rates, component);
+    if increment.is_finite() {
+        return increment;
+    }
+    // The tableau sum can overflow before the step width or cancellation restores its
+    // magnitude. Scale the rates, not the tableau. The usual arithmetic stays unchanged.
+    let rate_scale = row
+        .iter()
+        .map(|&(stage, _)| rates[stage][component].abs())
+        .fold(0.0, f64::max);
+    if rate_scale == 0.0 {
+        return 0.0;
+    }
+    let normalized = row
+        .iter()
+        .map(|&(stage, coefficient)| coefficient * (rates[stage][component] / rate_scale))
+        .sum::<f64>();
+    if width.abs() <= 1.0 {
+        normalized * (width * rate_scale)
+    } else {
+        (normalized * rate_scale) * width
+    }
+}
+
 fn stage_state(initial: &[f64], width: f64, row: Row, rates: &[Vec<f64>]) -> Vec<f64> {
     initial
         .iter()
         .enumerate()
-        .map(|(i, &value)| value + width * weighted(row, rates, i))
+        .map(|(i, &value)| value + weighted_step(row, rates, i, width))
         .collect()
 }
 
@@ -234,7 +259,8 @@ impl Accepted {
     ///
     /// # Errors
     ///
-    /// The supplied RHS can fail or return a malformed rate.
+    /// The supplied RHS can fail or return a malformed rate, or the extension's
+    /// coefficients cannot be stored finitely.
     pub fn dense_output<E>(
         &self,
         mut rhs: impl FnMut(f64, &[f64]) -> Result<Vec<f64>, E>,
@@ -253,17 +279,29 @@ impl Accepted {
             .map(|(i, (&last, &first))| {
                 let change = last - first;
                 let tangent = self.width * rates[0][i];
-                [
+                let end_tangent = self.width * rates[END_RATE][i];
+                let curvature = 2.0 * change - end_tangent - tangent;
+                let coefficients = [
                     change,
                     tangent - change,
-                    2.0 * change - self.width * rates[END_RATE][i] - tangent,
-                    self.width * weighted(DENSE[0], &rates, i),
-                    self.width * weighted(DENSE[1], &rates, i),
-                    self.width * weighted(DENSE[2], &rates, i),
-                    self.width * weighted(DENSE[3], &rates, i),
-                ]
+                    if curvature.is_finite() {
+                        curvature
+                    } else {
+                        (change - end_tangent) + (change - tangent)
+                    },
+                    weighted_step(DENSE[0], &rates, i, self.width),
+                    weighted_step(DENSE[1], &rates, i, self.width),
+                    weighted_step(DENSE[2], &rates, i, self.width),
+                    weighted_step(DENSE[3], &rates, i, self.width),
+                ];
+                if !finite(&coefficients) {
+                    return Err(Dop853Error::Invalid(
+                        "non-finite DOP853 dense extension coefficient",
+                    ));
+                }
+                Ok(coefficients)
             })
-            .collect();
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(DenseOutput {
             start: self.start,
             end: self.time,
@@ -279,7 +317,7 @@ impl DenseOutput {
     ///
     /// # Errors
     ///
-    /// A non-finite query or extrapolation outside the step is refused.
+    /// A non-finite query, extrapolation outside the step, or non-finite state is refused.
     pub fn at(&self, time: f64) -> Result<Vec<f64>, &'static str> {
         let offset = time - self.start;
         let span = self.end - self.start;
@@ -293,7 +331,7 @@ impl DenseOutput {
         if (time - self.end) == 0.0 {
             return Ok(self.endpoint.clone());
         }
-        let state =
+        let state: Vec<f64> =
             self.initial
                 .iter()
                 .zip(&self.coefficients)
@@ -302,12 +340,20 @@ impl DenseOutput {
                         0.0,
                         |result, (i, coefficient)| {
                             let factor = if i % 2 == 0 { fraction } else { 1.0 - fraction };
-                            (result + coefficient) * factor
+                            let combined = result + coefficient;
+                            if combined.is_finite() {
+                                combined * factor
+                            } else {
+                                result.mul_add(factor, coefficient * factor)
+                            }
                         },
                     );
                     value + increment
                 })
                 .collect();
+        if !finite(&state) {
+            return Err("non-finite state from the DOP853 dense extension");
+        }
         Ok(state)
     }
 }
