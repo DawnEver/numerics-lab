@@ -6,7 +6,7 @@
 
 mod tableau;
 
-use tableau::{Row, A, C, DEFECT_5, DENSE, END_RATE, ESTIMATE_3};
+use tableau::{A, C, DEFECT_5, DENSE, END_RATE, ESTIMATE_3, Row};
 
 /// A malformed request, or a failure reported by the RHS.
 #[derive(Debug)]
@@ -156,11 +156,14 @@ fn trial_rates<E>(
     end: f64,
     width: f64,
     rhs: &mut impl FnMut(f64, &[f64]) -> Result<Vec<f64>, E>,
-) -> Result<Vec<Vec<f64>>, Dop853Error<E>> {
+) -> Result<Option<Vec<Vec<f64>>>, Dop853Error<E>> {
     let mut rates = Vec::with_capacity(END_RATE + 1);
     rates.push(trial.initial_rate.to_vec());
     for (&row, &abscissa) in A[1..END_RATE].iter().zip(&C[1..END_RATE]) {
         let state = stage_state(trial.state, width, row, &rates);
+        if !finite(&state) {
+            return Ok(None);
+        }
         let time = if abscissa >= 1.0 {
             end
         } else {
@@ -168,7 +171,7 @@ fn trial_rates<E>(
         };
         rates.push(evaluate_rate(rhs, time, &state)?);
     }
-    Ok(rates)
+    Ok(Some(rates))
 }
 
 #[allow(clippy::cast_precision_loss)] // A state vector cannot practically have 2^53 components.
@@ -219,28 +222,32 @@ pub fn advance<E>(
                 "the clock cannot represent a smaller DOP853 step",
             ));
         }
-        let mut rates = trial_rates(&trial, end, actual, &mut rhs)?;
-        let state = stage_state(trial.state, actual, A[END_RATE], &rates);
-        let error = scaled_defect(&trial, &state, &rates, actual.abs());
-        let factor = if error.is_finite() {
-            (0.9 * error.powf(-1.0 / 8.0)).clamp(1.0 / 3.0, 6.0)
-        } else {
-            1.0 / 3.0
-        };
-        if error <= 1.0 {
-            let end_rate = evaluate_rate(&mut rhs, end, &state)?;
-            rates.push(end_rate.clone());
-            let factor = if rejected { factor.min(1.0) } else { factor };
-            return Ok(Some(Accepted {
-                time: end,
-                width: actual,
-                next_width: (actual.abs() * factor).min(trial.max_width),
-                state,
-                end_rate,
-                start: trial.time,
-                initial: trial.state.to_vec(),
-                rates,
-            }));
+        let mut factor = 1.0 / 3.0;
+        // A trial state outside f64's range is a rejected width, not an RHS
+        // error. User errors and malformed rates still propagate unchanged.
+        if let Some(mut rates) = trial_rates(&trial, end, actual, &mut rhs)? {
+            let state = stage_state(trial.state, actual, A[END_RATE], &rates);
+            if finite(&state) {
+                let error = scaled_defect(&trial, &state, &rates, actual.abs());
+                if error.is_finite() {
+                    factor = (0.9 * error.powf(-1.0 / 8.0)).clamp(1.0 / 3.0, 6.0);
+                }
+                if error <= 1.0 {
+                    let end_rate = evaluate_rate(&mut rhs, end, &state)?;
+                    rates.push(end_rate.clone());
+                    let factor = if rejected { factor.min(1.0) } else { factor };
+                    return Ok(Some(Accepted {
+                        time: end,
+                        width: actual,
+                        next_width: (actual.abs() * factor).min(trial.max_width),
+                        state,
+                        end_rate,
+                        start: trial.time,
+                        initial: trial.state.to_vec(),
+                        rates,
+                    }));
+                }
+            }
         }
         let next = actual.abs() * factor;
         // At sub-ULP widths the rounded endpoint could otherwise repeat.
