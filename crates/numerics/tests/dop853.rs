@@ -83,6 +83,41 @@ fn the_controller_rejects_a_wide_trial_and_dense_output_stays_on_the_orbit() {
 }
 
 #[test]
+fn large_finite_constant_rate_stays_finite_inside_the_step() {
+    const RATE: f64 = 1e306;
+    const WIDTH: f64 = 0.01;
+    let constant = |_: f64, _: &[f64]| Ok::<_, Infallible>(vec![RATE]);
+    let accepted = advance(
+        Trial {
+            time: 0.0,
+            bound: WIDTH,
+            proposed_width: WIDTH,
+            max_width: WIDTH,
+            state: &[0.0],
+            initial_rate: &[RATE],
+            relative: &[0.0],
+            absolute: &[1e299],
+        },
+        constant,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(accepted.time.to_bits(), WIDTH.to_bits());
+    assert!((accepted.state[0] / (RATE * WIDTH) - 1.0).abs() < 1e-12);
+
+    let dense = accepted.dense_output(constant).unwrap();
+    for time in [WIDTH / 4.0, WIDTH / 2.0, 3.0 * WIDTH / 4.0] {
+        let value = dense.at(time).unwrap()[0];
+        assert!(
+            value.is_finite(),
+            "finite trajectory y'=constant returned {value}"
+        );
+        assert!((value / (RATE * time) - 1.0).abs() < 1e-12);
+    }
+    assert_eq!(dense.at(WIDTH).unwrap(), accepted.state);
+}
+
+#[test]
 fn a_backward_step_reuses_the_initial_rate_and_defers_dense_stages() {
     let start = 0.5_f64;
     let state = [start.cos(), start.sin()];
