@@ -1,0 +1,273 @@
+//! Discrete Fourier projection and synthesis on uniform grids.
+
+#![allow(clippy::cast_precision_loss)] // phase residues are bounded by in-memory sample counts
+
+use std::f64::consts::TAU;
+use std::fmt;
+
+/// Refusals from a Fourier transform or synthesis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DftError {
+    /// A sampled axis has length zero.
+    EmptyAxis(&'static str),
+    /// The provided field length differs from its declared grid size.
+    Shape { expected: usize, got: usize },
+    /// The caller requested an index outside a sampled axis; no implicit aliasing.
+    Bin {
+        axis: &'static str,
+        index: usize,
+        length: usize,
+    },
+    /// A scalar or complex component of an input sample or Fourier mode is not finite.
+    NonfiniteInput { index: usize },
+    /// An output coefficient or synthesized sample does not fit in the representation.
+    NonfiniteOutput,
+    /// The input or output shape exceeds the index or allocation range.
+    ShapeOverflow,
+}
+
+impl fmt::Display for DftError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::EmptyAxis(axis) => write!(formatter, "DFT needs a nonempty {axis} axis"),
+            Self::Shape { expected, got } => {
+                write!(formatter, "DFT grid expects {expected} samples, got {got}")
+            }
+            Self::Bin {
+                axis,
+                index,
+                length,
+            } => write!(formatter, "DFT {axis} bin {index} is outside 0..{length}"),
+            Self::NonfiniteInput { index } => {
+                write!(formatter, "DFT input {index} is not finite")
+            }
+            Self::NonfiniteOutput => formatter.write_str("DFT result is not finite"),
+            Self::ShapeOverflow => formatter
+                .write_str("DFT grid or result shape exceeds the index or allocation range"),
+        }
+    }
+}
+
+impl std::error::Error for DftError {}
+
+fn check_axis(
+    axis: &'static str,
+    count: usize,
+    bins: impl IntoIterator<Item = usize>,
+) -> Result<(), DftError> {
+    if count == 0 {
+        return Err(DftError::EmptyAxis(axis));
+    }
+    if let Some(index) = bins.into_iter().find(|&bin| bin >= count) {
+        return Err(DftError::Bin {
+            axis,
+            index,
+            length: count,
+        });
+    }
+    Ok(())
+}
+
+fn sample_scale(samples: impl IntoIterator<Item = [f64; 2]>) -> Result<f64, DftError> {
+    let mut scale = 0.0_f64;
+    for (index, [real, imaginary]) in samples.into_iter().enumerate() {
+        if !real.is_finite() || !imaginary.is_finite() {
+            return Err(DftError::NonfiniteInput { index });
+        }
+        scale = scale.max(real.abs()).max(imaginary.abs());
+    }
+    Ok(if scale == 0.0 { 1.0 } else { scale })
+}
+
+/// Positive root without a growing angle or an overflowing index product.
+struct Phase {
+    count: usize,
+    bin: usize,
+    residue: usize,
+}
+
+impl Phase {
+    fn new(count: usize, bin: usize) -> Self {
+        Self {
+            count,
+            bin,
+            residue: 0,
+        }
+    }
+
+    fn next(&mut self) -> (f64, f64) {
+        let phase = TAU * self.residue as f64 / self.count as f64;
+        let wrap_at = self.count - self.bin;
+        self.residue = if self.residue >= wrap_at {
+            self.residue - wrap_at
+        } else {
+            self.residue + self.bin
+        };
+        phase.sin_cos()
+    }
+}
+
+fn rotate([real, imaginary]: [f64; 2], (sine, cosine): (f64, f64)) -> [f64; 2] {
+    [
+        real * cosine - imaginary * sine,
+        imaginary * cosine + real * sine,
+    ]
+}
+
+/// Same forward sum for real and complex samples. Callers validate `bin < count`.
+pub(super) fn forward_bin(
+    count: usize,
+    bin: usize,
+    samples: impl IntoIterator<Item = [f64; 2]>,
+) -> [f64; 2] {
+    let mut phase = Phase::new(count, bin);
+    let (mut real, mut imaginary) = (0.0, 0.0);
+    for sample in samples {
+        let (sine, cosine) = phase.next();
+        let [re, im] = rotate(sample, (-sine, cosine));
+        real += re;
+        imaginary += im;
+    }
+    [real, imaginary]
+}
+
+fn restore_scale(coefficient: [f64; 2], scale: f64) -> Result<[f64; 2], DftError> {
+    let raw = coefficient.map(|part| part * scale);
+    if raw.iter().all(|part| part.is_finite()) {
+        Ok(raw)
+    } else {
+        Err(DftError::NonfiniteOutput)
+    }
+}
+
+/// Selected bins of `sum_j x_j exp(-i 2 pi j k/N)`, in caller order (including repetitions).
+///
+/// # Errors
+/// Refuses an empty series, out-of-range bin, nonfinite sample or unrepresentable raw coefficient.
+pub fn dft_bins(samples: &[[f64; 2]], bins: &[usize]) -> Result<Vec<[f64; 2]>, DftError> {
+    check_axis("sample", samples.len(), bins.iter().copied())?;
+    let scale = sample_scale(samples.iter().copied())?;
+    let mut coefficients = Vec::new();
+    coefficients
+        .try_reserve_exact(bins.len())
+        .map_err(|_| DftError::ShapeOverflow)?;
+    for &bin in bins {
+        let normalized = samples.iter().map(|sample| sample.map(|part| part / scale));
+        coefficients.push(restore_scale(
+            forward_bin(samples.len(), bin, normalized),
+            scale,
+        )?);
+    }
+    Ok(coefficients)
+}
+
+/// Selected forward DFT of a row-major real `time × space` grid. The row-major result uses
+/// the requested temporal and spatial bin order. Coefficients are unnormalized; peak, phase,
+/// and sector policies belong to the consumer.
+///
+/// # Errors
+/// Refuses empty axes, mismatched/overflowing shapes, invalid bins or nonfinite data/coefficient.
+pub fn dft2_bins(
+    field: &[f64],
+    (time_count, space_count): (usize, usize),
+    time_bins: &[usize],
+    space_bins: &[usize],
+) -> Result<Vec<[f64; 2]>, DftError> {
+    check_axis("time", time_count, time_bins.iter().copied())?;
+    check_axis("space", space_count, space_bins.iter().copied())?;
+    let expected = time_count
+        .checked_mul(space_count)
+        .ok_or(DftError::ShapeOverflow)?;
+    if expected != field.len() {
+        return Err(DftError::Shape {
+            expected,
+            got: field.len(),
+        });
+    }
+    // Scale only after both passes: a spatial intermediate may exceed f64 even though the
+    // requested 2-D coefficient fits after temporal cancellation.
+    let scale = sample_scale(field.iter().map(|&sample| [sample, 0.0]))?;
+    let count = time_bins
+        .len()
+        .checked_mul(space_bins.len())
+        .ok_or(DftError::ShapeOverflow)?;
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    let mut coefficients = Vec::new();
+    coefficients
+        .try_reserve_exact(count)
+        .map_err(|_| DftError::ShapeOverflow)?;
+    coefficients.resize(count, [0.0; 2]);
+    let mut spatial = Vec::new();
+    spatial
+        .try_reserve_exact(time_count)
+        .map_err(|_| DftError::ShapeOverflow)?;
+    for (column, &space_bin) in space_bins.iter().enumerate() {
+        spatial.clear();
+        spatial.extend(field.chunks_exact(space_count).map(|row| {
+            forward_bin(
+                space_count,
+                space_bin,
+                row.iter().map(|&sample| [sample / scale, 0.0]),
+            )
+        }));
+        for (row, &time_bin) in time_bins.iter().enumerate() {
+            let normalized = forward_bin(time_count, time_bin, spatial.iter().copied());
+            coefficients[row * space_bins.len() + column] = restore_scale(normalized, scale)?;
+        }
+    }
+    Ok(coefficients)
+}
+
+/// Synthesize a time-major open grid from sparse `(time_bin, space_bin, [re, im])` Fourier-series modes.
+///
+/// Each mode contributes its coefficient times the positive complex phase on both axes. The coefficients
+/// are already normalized: divide raw forward bins by the grid sample count before passing them here.
+/// This function does not infer conjugate partners, double amplitudes or wrap out-of-range bin indices.
+///
+/// # Errors
+/// Refuses empty axes, overflowing shapes, out-of-range bins and nonfinite modes or output samples.
+pub fn synthesize_fourier_2d(
+    (time_count, space_count): (usize, usize),
+    modes: &[(usize, usize, [f64; 2])],
+) -> Result<Vec<[f64; 2]>, DftError> {
+    check_axis("time", time_count, modes.iter().map(|mode| mode.0))?;
+    check_axis("space", space_count, modes.iter().map(|mode| mode.1))?;
+    let count = time_count
+        .checked_mul(space_count)
+        .ok_or(DftError::ShapeOverflow)?;
+    let scale = sample_scale(modes.iter().map(|mode| mode.2))?;
+    let mut samples = Vec::new();
+    samples
+        .try_reserve_exact(count)
+        .map_err(|_| DftError::ShapeOverflow)?;
+    samples.resize(count, [0.0; 2]);
+    if modes.is_empty() {
+        return Ok(samples);
+    }
+    let mut space_phases = Vec::new();
+    space_phases
+        .try_reserve_exact(space_count)
+        .map_err(|_| DftError::ShapeOverflow)?;
+    for &(time_bin, space_bin, mode) in modes {
+        let mut space_phase = Phase::new(space_count, space_bin);
+        space_phases.clear();
+        space_phases.extend((0..space_count).map(|_| space_phase.next()));
+        let mut time_phase = Phase::new(time_count, time_bin);
+        let normalized = mode.map(|component| component / scale);
+        // Reuse the spatial roots across all time samples: no sin_cos per mode per grid cell.
+        for row in samples.chunks_exact_mut(space_count) {
+            let at_time = rotate(normalized, time_phase.next());
+            for (sample, &phase) in row.iter_mut().zip(&space_phases) {
+                let [real, imaginary] = rotate(at_time, phase);
+                sample[0] += real;
+                sample[1] += imaginary;
+            }
+        }
+    }
+    for sample in &mut samples {
+        *sample = restore_scale(*sample, scale)?;
+    }
+    Ok(samples)
+}

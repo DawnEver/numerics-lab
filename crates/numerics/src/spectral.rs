@@ -1,27 +1,20 @@
-//! The one-sided peak-amplitude spectrum of a uniformly sampled open period, and its Fourier
-//! interpolation onto a finer uniform grid. Numerics only: which grid, which bins are priced and the closing sample
-//! are the caller's policy (motronics-studio-v1 core loss, D385 adopting D349/D356).
+//! Fourier projection, peak spectra and synthesis on uniform grids. Sample windows, sector policy,
+//! and conversion of coefficients to physical amplitudes belong to the caller.
 //!
-//! Both are direct DFTs (O(N^2) and O(N M)); an FFT is a later, separately measured option.
+//! These are direct transforms; an FFT is a later, separately measured option.
 
 #![allow(clippy::cast_precision_loss)] // sample and grid counts are far below 2^52
 
-use std::f64::consts::TAU;
+mod fourier;
+
+use fourier::forward_bin;
+pub use fourier::{dft2_bins, dft_bins, synthesize_fourier_2d, DftError};
 
 /// `X_k = sum_j x_j e^{-i 2 pi j k / N}` for `k` in `bins`, as `[re, im]`.
 fn dft(series: &[f64], bins: std::ops::RangeInclusive<usize>) -> Vec<[f64; 2]> {
     let count = series.len();
-    let n_f = count as f64;
-    bins.map(|k| {
-        let (mut re, mut im) = (0.0, 0.0);
-        for (j, &value) in series.iter().enumerate() {
-            let phase = TAU * ((j * k) % count) as f64 / n_f;
-            re += value * phase.cos();
-            im -= value * phase.sin();
-        }
-        [re, im]
-    })
-    .collect()
+    bins.map(|bin| forward_bin(count, bin, series.iter().map(|&sample| [sample, 0.0])))
+        .collect()
 }
 
 /// The peak amplitudes of harmonics `1..=N/2` of a uniformly sampled open-period series (index 0 is harmonic 1;
@@ -100,15 +93,9 @@ pub fn fourier_resample(series: &[f64], grid: usize) -> Result<Vec<f64>, Resampl
     }
     Ok((0..grid)
         .map(|m| {
-            let re: f64 = padded
-                .iter()
-                .enumerate()
-                .map(|(k, &[p_re, p_im])| {
-                    let phase = TAU * ((k * m) % grid) as f64 / grid as f64;
-                    p_re * phase.cos() - p_im * phase.sin()
-                })
-                .sum();
-            re / count as f64
+            // The opposite wrapped bin gives the positive phase on the padded part of the spectrum.
+            let inverse_bin = if m == 0 { 0 } else { grid - m };
+            forward_bin(grid, inverse_bin, padded.iter().copied())[0] / count as f64
         })
         .collect::<Vec<_>>())
 }
@@ -116,6 +103,7 @@ pub fn fourier_resample(series: &[f64], grid: usize) -> Result<Vec<f64>, Resampl
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::f64::consts::TAU;
 
     /// DFT and trigonometric round-off on a value of order 1 T.
     const ABS_T: f64 = 1e-12;
