@@ -3,8 +3,8 @@
 use std::cell::Cell;
 
 use numerics::nonlinear::{
-    solve_sparse_newton_tangent, with_time_budget, AssembledState, IterationStrategy,
-    NewtonKrylovStrategy, NonlinearError, NonlinearSystem, SolveOptions, StateOf,
+    AssembledState, IterationStrategy, NewtonKrylovStrategy, NonlinearError, NonlinearSystem,
+    SolveOptions, StateOf, solve_sparse_newton_tangent, with_time_budget,
 };
 use numerics::sparse::{Coo, Csr};
 
@@ -39,10 +39,10 @@ impl NonlinearSystem for SparseEquation<'_> {
         vec![0.0; 2]
     }
 
-    fn assemble(&mut self, _x: &[f64]) -> Result<StateOf<Self>, NonlinearError> {
+    fn assemble(&mut self, x: &[f64]) -> Result<StateOf<Self>, NonlinearError> {
         Ok(AssembledState {
             system_matrix: Some(matrix(3.0)),
-            total_energy: 0.0,
+            total_energy: x.iter().map(|value| value * value).sum(),
             state_change: 0.0,
             payload: None,
         })
@@ -87,12 +87,28 @@ fn check_root(a: &Csr, x: &[f64], b: [f64; 2]) {
     assert_eq!(x.len(), 2);
     assert!((x[0] - 1.0).abs() < 1e-12);
     assert!((x[1] - 2.0).abs() < 1e-12);
-    assert!(a
-        .matvec(x)
-        .unwrap()
-        .iter()
-        .zip(b)
-        .all(|(y, b)| (y - b).abs() < 1e-12));
+    assert!(
+        a.matvec(x)
+            .unwrap()
+            .iter()
+            .zip(b)
+            .all(|(y, b)| (y - b).abs() < 1e-12)
+    );
+}
+
+#[test]
+fn last_allowed_newton_step_returns_state_at_the_accepted_root() {
+    let mut equation = SparseEquation {
+        preconditioner: Some("ilu"),
+        expire_after_tangent: None,
+        inner_iterations: Vec::new(),
+    };
+    let result = NewtonKrylovStrategy::default()
+        .solve(&mut equation, &SolveOptions::new(1))
+        .unwrap();
+    assert!(result.converged);
+    check_root(&matrix(3.0), &result.x, [6., 8.]);
+    assert!((result.state.unwrap().total_energy - 5.).abs() < 1e-12);
 }
 
 #[test]
