@@ -176,20 +176,39 @@ fn trial_rates<E>(
 
 #[allow(clippy::cast_precision_loss)] // A state vector cannot practically have 2^53 components.
 fn scaled_defect(trial: &Trial<'_>, state: &[f64], rates: &[Vec<f64>], width: f64) -> f64 {
-    let (mut fifth, mut third) = (0.0_f64, 0.0_f64);
-    for (i, (&before, &after)) in trial.state.iter().zip(state).enumerate() {
-        let scale = trial.absolute[i] + trial.relative[i] * before.abs().max(after.abs());
-        let defect_5 = weighted(DEFECT_5, rates, i) / scale;
-        let defect_3 = (weighted(A[END_RATE], rates, i) - weighted(ESTIMATE_3, rates, i)) / scale;
-        fifth = fifth.hypot(defect_5);
-        third = third.hypot(defect_3);
+    let estimate = |with_width| {
+        let (mut fifth, mut third) = (0.0_f64, 0.0_f64);
+        for (i, (&before, &after)) in trial.state.iter().zip(state).enumerate() {
+            let scale = trial.absolute[i] + trial.relative[i] * before.abs().max(after.abs());
+            let reduce = |row| {
+                if with_width {
+                    weighted_step(row, rates, i, width)
+                } else {
+                    weighted(row, rates, i)
+                }
+            };
+            let defect_5 = reduce(DEFECT_5) / scale;
+            let defect_3 = (reduce(A[END_RATE]) - reduce(ESTIMATE_3)) / scale;
+            fifth = fifth.hypot(defect_5);
+            third = third.hypot(defect_3);
+        }
+        if !fifth.is_finite() || !third.is_finite() {
+            return f64::INFINITY;
+        }
+        if fifth == 0.0 {
+            return 0.0;
+        }
+        // Blend the embedded defects with the published 8(5,3) normalization.
+        let correction = fifth / fifth.hypot(0.1 * third);
+        let outer_width = if with_width { 1.0 } else { width };
+        outer_width * (fifth / (state.len() as f64).sqrt()) * correction
+    };
+    let ordinary = estimate(false);
+    if ordinary.is_finite() {
+        ordinary
+    } else {
+        estimate(true)
     }
-    if fifth == 0.0 {
-        return 0.0;
-    }
-    // Blend the embedded defects with the published 8(5,3) normalization.
-    let correction = fifth / fifth.hypot(0.1 * third);
-    width * (fifth / (state.len() as f64).sqrt()) * correction
 }
 
 /// Take one accepted step, retrying any rejected widths. Returns `None` at
