@@ -84,6 +84,11 @@ impl TimeIntegrator for HighOrderBdf {
                 *offset += weight * value;
             }
         }
+        for (component, offset) in h_dot.iter_mut().enumerate() {
+            if !offset.is_finite() {
+                *offset = finite_history_offset(&weights[1..=order], &state.us, component)?;
+            }
+        }
         Ok(StepForm {
             weights: DerivativeWeights::real(1.0, weights[0], 0.0),
             h_u: vec![0.0; latest.len()],
@@ -123,6 +128,87 @@ impl TimeIntegrator for HighOrderBdf {
 
 fn tail<T>(items: &[T], count: usize) -> &[T] {
     &items[items.len().saturating_sub(count)..]
+}
+
+fn power_of_two(exponent: i32) -> f64 {
+    if exponent < -1074 {
+        0.0
+    } else if exponent < -1022 {
+        f64::from_bits(1 << (exponent + 1074))
+    } else {
+        debug_assert!(exponent <= 1023);
+        f64::from_bits(u64::try_from(exponent + 1023).expect("normal exponent") << 52)
+    }
+}
+
+// A finite nonzero input as fraction * 2^exponent, with 1 <= |fraction| < 2.
+fn binary_parts(value: f64) -> (f64, i32) {
+    let (value, adjustment) = if value.abs() < f64::MIN_POSITIVE {
+        (value * power_of_two(52), -52)
+    } else {
+        (value, 0)
+    };
+    let bits = value.to_bits();
+    let exponent_bits = 0x7ff_u64 << 52;
+    let exponent = i32::try_from((bits & exponent_bits) >> 52).expect("binary exponent");
+    let fraction = f64::from_bits((bits & !exponent_bits) | (1023_u64 << 52));
+    (fraction, exponent - 1023 + adjustment)
+}
+
+// Only the exceptional path: hold terms outside the f64 exponent range until the leading terms
+// combine. Distinct exponents avoid erasing a small survivor before oversized terms cancel.
+fn finite_history_offset(
+    weights: &[f64],
+    history: &[Vec<f64>],
+    component: usize,
+) -> Result<f64, IntegratorError> {
+    let refusal = IntegratorError::NonfiniteBdfHistory { component };
+    let mut terms = [(0.0, 0); MAX_ORDER];
+    for ((term, &weight), old) in terms.iter_mut().zip(weights).zip(history.iter().rev()) {
+        let value = old[component];
+        if !value.is_finite() {
+            return Err(refusal);
+        }
+        if value != 0.0 {
+            let (value, value_exponent) = binary_parts(value);
+            let (weight, weight_exponent) = binary_parts(weight);
+            let (fraction, adjustment) = binary_parts(value * weight);
+            *term = (fraction, value_exponent + weight_exponent + adjustment);
+        }
+    }
+    terms.sort_unstable_by_key(|term| std::cmp::Reverse(term.1));
+    let (mut sum, mut exponent) = (0.0, 0);
+    for (term, term_exponent) in terms.into_iter().filter(|(term, _)| *term != 0.0) {
+        if sum == 0.0 {
+            (sum, exponent) = (term, term_exponent);
+            continue;
+        }
+        let common = exponent.max(term_exponent);
+        let combined =
+            sum * power_of_two(exponent - common) + term * power_of_two(term_exponent - common);
+        if combined == 0.0 {
+            sum = 0.0;
+        } else {
+            let (fraction, adjustment) = binary_parts(combined);
+            (sum, exponent) = (fraction, common + adjustment);
+        }
+    }
+    if sum == 0.0 {
+        return Ok(sum);
+    }
+    if exponent > 1023 {
+        return Err(refusal);
+    }
+    let offset = if exponent < -1074 {
+        (sum * power_of_two(exponent + 1074)) * f64::from_bits(1)
+    } else {
+        sum * power_of_two(exponent)
+    };
+    if offset.is_finite() {
+        Ok(offset)
+    } else {
+        Err(refusal)
+    }
 }
 
 /// Differentiate the Lagrange interpolant at its newest node. Normalizing by `dt` avoids

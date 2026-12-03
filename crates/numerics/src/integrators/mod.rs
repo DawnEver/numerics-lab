@@ -35,6 +35,8 @@ pub enum IntegratorError {
     MissingBdfHistory { needed: usize, available: usize },
     /// The BDF grid cannot be distinguished or its coefficients cannot be represented.
     DegenerateBdfGrid { dt: f64 },
+    /// The accepted history contains nonfinite data or its affine offset is not finite.
+    NonfiniteBdfHistory { component: usize },
     /// An unknown integrator name.
     UnknownKind { kind: String, known: &'static str },
     /// Vectors of disagreeing length.
@@ -69,6 +71,10 @@ impl fmt::Display for IntegratorError {
                      choose wider or less disparate step widths"
                 )
             }
+            Self::NonfiniteBdfHistory { component } => write!(
+                f,
+                "BDF cannot represent the history offset for component {component}; use finite history and a representable affine offset"
+            ),
             Self::UnknownKind { kind, known } => {
                 write!(f, "unknown integrator {kind:?}; known: {known}")
             }
