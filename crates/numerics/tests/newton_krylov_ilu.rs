@@ -3,8 +3,8 @@
 use std::cell::Cell;
 
 use numerics::nonlinear::{
-    AssembledState, IterationStrategy, NewtonKrylovStrategy, NonlinearError, NonlinearSystem,
-    SolveOptions, StateOf, solve_sparse_newton_tangent, with_time_budget,
+    solve_sparse_newton_tangent, with_time_budget, AssembledState, IterationStrategy,
+    NewtonKrylovStrategy, NonlinearError, NonlinearSystem, SolveOptions, StateOf,
 };
 use numerics::sparse::{Coo, Csr};
 
@@ -87,13 +87,12 @@ fn check_root(a: &Csr, x: &[f64], b: [f64; 2]) {
     assert_eq!(x.len(), 2);
     assert!((x[0] - 1.0).abs() < 1e-12);
     assert!((x[1] - 2.0).abs() < 1e-12);
-    assert!(
-        a.matvec(x)
-            .unwrap()
-            .iter()
-            .zip(b)
-            .all(|(y, b)| (y - b).abs() < 1e-12)
-    );
+    assert!(a
+        .matvec(x)
+        .unwrap()
+        .iter()
+        .zip(b)
+        .all(|(y, b)| (y - b).abs() < 1e-12));
 }
 
 #[test]
