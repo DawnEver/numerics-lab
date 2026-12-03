@@ -118,6 +118,24 @@ fn rescaling_one_valid_null_row_cannot_hide_an_invalid_sibling() {
 }
 
 #[test]
+fn rescaling_one_coordinate_cannot_hide_a_nonzero_nullspace_product() {
+    let rows = StorageRows {
+        algebraic_rows: matrix(1, 2, &[(0, 1, 1.0)]),
+        stored_rows: vec![0],
+    };
+    for scale in [1.0, 2.0_f64.powi(40)] {
+        let evaluate = |state: &[f64]| StorageEvaluation {
+            storage: vec![scale * state[0], state[1]],
+            storage_jacobian: matrix(2, 2, &[(0, 0, scale), (1, 1, 1.0)]),
+            residual: vec![0.0, scale * state[1]],
+            residual_jacobian: matrix(2, 2, &[(1, 1, scale)]),
+        };
+        let error = right_state(&[0.0, 0.0], &rows, options(), evaluate).unwrap_err();
+        assert!(error.to_string().contains("left nullspace"), "{error}");
+    }
+}
+
+#[test]
 fn a_flattering_issued_tangent_does_not_hide_changed_finite_storage() {
     let refused = right_state(
         &[2.0, 0.0],

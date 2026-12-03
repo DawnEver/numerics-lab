@@ -140,9 +140,16 @@ fn check_left_nullspace(
     storage_tangent: &Csr,
     tolerance: f64,
 ) -> Result<(), NonlinearError> {
-    let tangent_scale = max_abs(storage_tangent.values());
-    if tangent_scale == 0.0 {
-        return Ok(());
+    // Coordinate units can vary independently. A large derivative in one
+    // column must not suppress a nonzero nullspace product in another.
+    let mut column_scales = vec![0.0_f64; storage_tangent.shape().1];
+    for (&column, &value) in storage_tangent
+        .indices()
+        .iter()
+        .zip(storage_tangent.values())
+    {
+        let scale = &mut column_scales[column as usize];
+        *scale = scale.max(value.abs());
     }
     let row_count = rows.shape().0;
     let mut projected = Coo::new(row_count, storage_tangent.shape().1);
@@ -157,9 +164,12 @@ fn check_left_nullspace(
         for (index, weight) in row(rows, source) {
             let normalized = weight / row_scale;
             for (column, value) in row(storage_tangent, index as usize) {
-                projected
-                    .push(destination, column, normalized * (value / tangent_scale))
-                    .map_err(sparse)?;
+                let scale = column_scales[column as usize];
+                if scale != 0.0 {
+                    projected
+                        .push(destination, column, normalized * (value / scale))
+                        .map_err(sparse)?;
+                }
             }
         }
     }
