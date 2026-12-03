@@ -14,6 +14,20 @@ fn selected_dc_keeps_a_small_sample_between_canceling_terms() {
 }
 
 #[test]
+fn synthesis_retains_a_small_mode_between_canceling_contributions() {
+    let large = 2_f64.powi(60);
+    let modes = [
+        (0, 0, [large, -large]),
+        (0, 0, [1., -2.]),
+        (0, 0, [-large, large]),
+    ];
+    assert_eq!(
+        synthesize_fourier_2d((2, 3), &modes).unwrap(),
+        [[1., -2.]; 6]
+    );
+}
+
+#[test]
 fn separable_passes_do_not_overflow_before_the_final_cancellation() {
     let large = 1e308;
     // The two raw spatial sums are outside f64, but the 2-D DC is exactly zero.
