@@ -1,6 +1,6 @@
 //! Fourier-series synthesis uses the positive phase on both axes.
 
-use numerics::spectral::{dft2_bins, synthesize_fourier_2d, DftError};
+use numerics::spectral::{DftError, dft2_bins, synthesize_fourier_2d, synthesize_real_fourier_2d};
 use std::f64::consts::TAU;
 
 const ABS_TOL: f64 = 1e-12; // Absolute tolerance on the dimensionless field.
@@ -65,5 +65,23 @@ fn only_the_finished_synthesis_has_to_fit_in_f64() {
     assert_eq!(
         synthesize_fourier_2d((1, 1), &[positive, positive]),
         Err(DftError::NonfiniteOutput)
+    );
+}
+
+#[test]
+fn real_synthesis_does_not_require_the_discarded_quadrature_to_fit() {
+    let modes = [(0, 0, [1., 1e308]), (0, 0, [0., 1e308])];
+    assert_eq!(
+        synthesize_fourier_2d((1, 4), &modes),
+        Err(DftError::NonfiniteOutput)
+    );
+    let real = synthesize_real_fourier_2d((1, 4), &modes).unwrap();
+    for value in real {
+        close([value, 0.], [1., 0.]);
+    }
+    let alternating = [(1, 1, [2., 0.])];
+    assert_eq!(
+        synthesize_real_fourier_2d((2, 2), &alternating).unwrap(),
+        [2., -2., -2., 2.]
     );
 }
