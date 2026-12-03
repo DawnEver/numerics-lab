@@ -85,3 +85,12 @@ fn real_synthesis_does_not_require_the_discarded_quadrature_to_fit() {
         [2., -2., -2., 2.]
     );
 }
+
+#[test]
+fn discarded_dc_quadrature_cannot_erase_a_tiny_real_output() {
+    let modes = [(0, 0, [1e-200, 1e308]), (0, 0, [0., 1e308])];
+    assert_eq!(
+        synthesize_real_fourier_2d((1, 4), &modes).unwrap(),
+        [1e-200; 4]
+    );
+}
