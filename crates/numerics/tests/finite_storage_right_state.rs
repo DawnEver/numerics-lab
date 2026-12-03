@@ -94,6 +94,47 @@ fn a_left_nullspace_valid_only_at_the_seed_is_not_coordinate_authority() {
 }
 
 #[test]
+fn rescaling_one_valid_null_row_cannot_hide_an_invalid_sibling() {
+    // Q=(x,0,0), r=(0,y/scale,z). Whichever scale is used, the projected
+    // rate tangent and exact-root seed are identical, so only the null
+    // space predicate can legitimately distinguish the dirty projector.
+    for scale in [1.0, 2.0_f64.powi(40)] {
+        let eval = |state: &[f64]| StorageEvaluation {
+            storage: vec![state[0], 0.0, 0.0],
+            storage_jacobian: matrix(3, 3, &[(0, 0, 1.0)]),
+            residual: vec![0.0, state[1] / scale, state[2]],
+            residual_jacobian: matrix(3, 3, &[(1, 1, 1.0 / scale), (2, 2, 1.0)]),
+        };
+        let mut rows = StorageRows {
+            algebraic_rows: matrix(2, 3, &[(0, 1, scale), (1, 2, 1.0)]),
+            stored_rows: vec![0],
+        };
+        let seed = [2.0, 0.0, 0.0];
+        close(&right_state(&seed, &rows, options(), eval).unwrap(), &seed);
+        rows.algebraic_rows = matrix(2, 3, &[(0, 1, scale), (1, 0, 1.0), (1, 2, 1.0)]);
+        let error = right_state(&seed, &rows, options(), eval).unwrap_err();
+        assert!(error.to_string().contains("left nullspace"), "{error}");
+    }
+}
+
+#[test]
+fn a_flattering_issued_tangent_does_not_hide_changed_finite_storage() {
+    let refused = right_state(
+        &[2.0, 0.0],
+        &duplicated_storage_rows(),
+        options(),
+        |state| {
+            // The stale tangent claims that Q2-Q1 is fixed. The actual Q2 value disagrees.
+            let mut evaluation = square_storage(state, false);
+            evaluation.storage[1] += state[1].powi(2);
+            evaluation
+        },
+    )
+    .unwrap_err();
+    assert!(refused.to_string().contains("finite-storage"), "{refused}");
+}
+
+#[test]
 fn an_exact_seed_does_not_fix_an_undetermined_algebraic_state() {
     // Q=(x²,x²) fixes x=2 locally. A zero algebraic residual provides
     // no information about y, even though this seed solves the equations.
