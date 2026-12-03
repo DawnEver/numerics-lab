@@ -75,6 +75,28 @@ fn nyquist_is_returned_as_a_raw_coefficient_not_a_doubled_peak() {
 }
 
 #[test]
+fn repeated_and_reordered_axes_keep_the_requested_cartesian_layout() {
+    // The impulse at (1, 1) on a 2 x 4 grid contributes (-1)^t * (-i)^x.
+    let field = [0., 0., 0., 0., 0., 1., 0., 0.];
+    let bins = dft2_bins(&field, (2, 4), &[1, 0, 1], &[3, 1, 3]).unwrap();
+    let expected = [
+        [0., -1.],
+        [0., 1.],
+        [0., -1.],
+        [0., 1.],
+        [0., -1.],
+        [0., 1.],
+        [0., -1.],
+        [0., 1.],
+        [0., -1.],
+    ];
+    assert_eq!(bins.len(), expected.len());
+    for (actual, expected) in bins.into_iter().zip(expected) {
+        close(actual, expected);
+    }
+}
+
+#[test]
 fn bad_axes_aliases_and_nonfinite_inputs_are_refused() {
     assert!(dft_bins(&[], &[0]).is_err());
     assert!(dft_bins(&[[1., 0.]], &[1]).is_err());
