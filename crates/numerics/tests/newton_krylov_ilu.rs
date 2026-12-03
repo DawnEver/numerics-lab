@@ -125,6 +125,10 @@ fn optional_ilu_reduces_inner_steps_without_changing_the_newton_root() {
             .solve(&mut budgeted, &SolveOptions::new(2))
             .unwrap();
         assert!(result.converged);
+        assert_eq!(
+            result.iterations, 1,
+            "assembling the accepted state is not a Newton step"
+        );
         check_root(&matrix(3.0), &result.x, [6.0, 8.0]);
         assert_eq!(budgeted.unwrapped().inner_iterations, [expected_iterations]);
     }

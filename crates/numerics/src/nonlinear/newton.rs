@@ -633,12 +633,12 @@ impl<S: NonlinearSystem> IterationStrategy<S> for NewtonKrylovStrategy {
         let mut ran = 0;
         let mut watch = StagnationWatch::new(rtol);
         for i in 0..opts.max_iter {
-            ran = i + 1;
             let st = system.assemble(&x)?;
             if converged {
                 state = Some(st);
                 break;
             }
+            ran = i + 1;
             let err = energy_error_pct(st.total_energy, last_energy);
             last_energy = Some(st.total_energy);
             let x_prev = x.clone();
