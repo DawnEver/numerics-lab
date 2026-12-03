@@ -237,7 +237,17 @@ pub fn dft2_bins(
     spatial
         .try_reserve_exact(time_count)
         .map_err(|_| DftError::ShapeOverflow)?;
-    for (column, &space_bin) in space_bins.iter().enumerate() {
+    // A repeated request is still a separate output cell, but needs neither
+    // another spatial pass nor another temporal projection of the same column.
+    let mut columns_by_bin = std::collections::BTreeMap::<_, Vec<_>>::new();
+    for (column, &bin) in space_bins.iter().enumerate() {
+        columns_by_bin.entry(bin).or_default().push(column);
+    }
+    let mut rows_by_bin = std::collections::BTreeMap::<_, Vec<_>>::new();
+    for (row, &bin) in time_bins.iter().enumerate() {
+        rows_by_bin.entry(bin).or_default().push(row);
+    }
+    for (space_bin, columns) in columns_by_bin {
         spatial.clear();
         spatial.extend(field.chunks_exact(space_count).map(|row| {
             forward_bin(
@@ -246,9 +256,14 @@ pub fn dft2_bins(
                 row.iter().map(|&sample| [sample / scale, 0.0]),
             )
         }));
-        for (row, &time_bin) in time_bins.iter().enumerate() {
+        for (&time_bin, rows) in &rows_by_bin {
             let normalized = forward_bin(time_count, time_bin, spatial.iter().copied());
-            coefficients[row * space_bins.len() + column] = restore_scale(normalized, scale)?;
+            let raw = restore_scale(normalized, scale)?;
+            for &row in rows {
+                for &column in &columns {
+                    coefficients[row * space_bins.len() + column] = raw;
+                }
+            }
         }
     }
     Ok(coefficients)
