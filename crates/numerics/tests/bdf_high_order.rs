@@ -129,6 +129,51 @@ fn bdf5_restores_accepted_spacing_and_restarts_without_pre_event_history() {
 }
 
 #[test]
+fn bdf5_keeps_a_representable_history_offset_when_individual_products_overflow() {
+    let method = bdf(5);
+    let values = vec![1e308, -1e308, 0.0];
+    let mut state = method.start(values.clone(), 0.0, None, None).unwrap();
+    for time in [2.0, 4.0, 6.0, 8.0] {
+        state = method.advance(&state, values.clone(), 2.0, time).unwrap();
+    }
+    assert_eq!(state.us.len(), 5);
+    let form = method.prepare(&state, 2.0, 10.0).unwrap();
+    let alpha = form.weights.alpha1.re;
+    assert!((alpha - 137.0 / 120.0).abs() < 1e-14);
+    for (index, (&history, value)) in form.h_dot.iter().zip(values).enumerate() {
+        assert!(history.is_finite(), "component {index}: {history}");
+        let derivative = alpha * value + history;
+        assert!(
+            derivative.abs() <= 1e294,
+            "constant component {index} must have zero derivative, got {derivative}"
+        );
+    }
+}
+
+#[test]
+fn cancelling_oversized_history_terms_do_not_erase_a_small_term() {
+    let method = bdf(5);
+    let mut state = method.start(vec![1e-300], 0.0, None, None).unwrap();
+    for (time, value) in [(2.0, 0.0), (4.0, 0.0), (6.0, 1e308), (8.0, 1e308)] {
+        state = method.advance(&state, vec![value], 2.0, time).unwrap();
+    }
+    let history = method.prepare(&state, 2.0, 10.0).unwrap().h_dot[0];
+    // -5/2 and +5/2 cancel exactly, leaving only the oldest sample weighted by -1/10.
+    assert!((history / -1e-301 - 1.0).abs() < 1e-14, "{history}");
+}
+
+#[test]
+fn an_unrepresentable_history_offset_names_the_component() {
+    let method = bdf(5);
+    let mut state = method.start(vec![0.0], 0.0, None, None).unwrap();
+    for (time, value) in [(2.0, 0.0), (4.0, 0.0), (6.0, 0.0), (8.0, 1e308)] {
+        state = method.advance(&state, vec![value], 2.0, time).unwrap();
+    }
+    let error = method.prepare(&state, 2.0, 10.0).unwrap_err();
+    assert!(error.to_string().contains("component 0"), "{error}");
+}
+
+#[test]
 fn high_order_bdf_refuses_nonfinite_missing_or_unrepresentable_step_history() {
     let method = bdf(5);
     let start = method.start(vec![-1.0], 0.0, None, None).unwrap();
