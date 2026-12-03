@@ -96,14 +96,31 @@ impl Phase {
     }
 
     fn next(&mut self) -> (f64, f64) {
-        let phase = TAU * self.residue as f64 / self.count as f64;
+        let residue = self.residue;
         let wrap_at = self.count - self.bin;
-        self.residue = if self.residue >= wrap_at {
-            self.residue - wrap_at
+        self.residue = if residue >= wrap_at {
+            residue - wrap_at
         } else {
-            self.residue + self.bin
+            residue + self.bin
         };
-        phase.sin_cos()
+        // These exact grid roots need no trigonometric approximation. A tiny stray real or
+        // imaginary component is not harmless when rescaled by a large input amplitude.
+        if residue == 0 {
+            return (0.0, 1.0);
+        }
+        if self.count.is_multiple_of(2) && residue == self.count / 2 {
+            return (0.0, -1.0);
+        }
+        if self.count.is_multiple_of(4) {
+            let quarter = self.count / 4;
+            if residue == quarter {
+                return (1.0, 0.0);
+            }
+            if residue == self.count - quarter {
+                return (-1.0, 0.0);
+            }
+        }
+        (TAU * residue as f64 / self.count as f64).sin_cos()
     }
 }
 
