@@ -1,6 +1,6 @@
 //! Fourier-series synthesis uses the positive phase on both axes.
 
-use numerics::spectral::{DftError, dft2_bins, synthesize_fourier_2d, synthesize_real_fourier_2d};
+use numerics::spectral::{dft2_bins, synthesize_fourier_2d, synthesize_real_fourier_2d, DftError};
 use std::f64::consts::TAU;
 
 const ABS_TOL: f64 = 1e-12; // Absolute tolerance on the dimensionless field.

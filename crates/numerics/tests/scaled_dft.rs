@@ -1,6 +1,6 @@
 //! Raw coefficients survive a large intermediate provided the requested result is representable.
 
-use numerics::spectral::{DftError, dft_bins, dft2_bins, synthesize_fourier_2d};
+use numerics::spectral::{dft2_bins, dft_bins, synthesize_fourier_2d, DftError};
 
 #[test]
 fn selected_dc_keeps_a_small_sample_between_canceling_terms() {

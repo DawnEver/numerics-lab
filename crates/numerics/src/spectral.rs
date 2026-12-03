@@ -9,7 +9,7 @@ mod fourier;
 
 use fourier::forward_bin;
 pub use fourier::{
-    DftError, dft_bins, dft2_bins, synthesize_fourier_2d, synthesize_real_fourier_2d,
+    dft2_bins, dft_bins, synthesize_fourier_2d, synthesize_real_fourier_2d, DftError,
 };
 
 /// `X_k = sum_j x_j e^{-i 2 pi j k / N}` for `k` in `bins`, as `[re, im]`.
