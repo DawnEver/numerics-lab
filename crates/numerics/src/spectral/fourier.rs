@@ -131,6 +131,24 @@ fn rotate([real, imaginary]: [f64; 2], (sine, cosine): (f64, f64)) -> [f64; 2] {
     ]
 }
 
+/// Neumaier compensation retains a small term after larger terms cancel.
+fn accumulate(sum: &mut [f64; 2], correction: &mut [f64; 2], rotated: [f64; 2]) {
+    for i in 0..2 {
+        let term = rotated[i];
+        let previous = sum[i];
+        let next = previous + term;
+        // The unscaled legacy callers still propagate nonfinite sums.
+        if next.is_finite() {
+            correction[i] += if previous.abs() >= term.abs() {
+                (previous - next) + term
+            } else {
+                (term - next) + previous
+            };
+        }
+        sum[i] = next;
+    }
+}
+
 /// Same forward sum for real and complex samples. Callers validate `bin < count`.
 pub(super) fn forward_bin(
     count: usize,
@@ -142,22 +160,7 @@ pub(super) fn forward_bin(
     let mut correction = [0.0; 2];
     for sample in samples {
         let (sine, cosine) = phase.next();
-        let rotated = rotate(sample, (-sine, cosine));
-        for i in 0..2 {
-            let term = rotated[i];
-            let previous = sum[i];
-            let next = previous + term;
-            // Neumaier compensation retains a small bin after larger terms cancel.
-            // The unscaled legacy callers still propagate nonfinite sums.
-            if next.is_finite() {
-                correction[i] += if previous.abs() >= term.abs() {
-                    (previous - next) + term
-                } else {
-                    (term - next) + previous
-                };
-            }
-            sum[i] = next;
-        }
+        accumulate(&mut sum, &mut correction, rotate(sample, (-sine, cosine)));
     }
     [sum[0] + correction[0], sum[1] + correction[1]]
 }
@@ -277,6 +280,11 @@ pub fn synthesize_fourier_2d(
     if modes.is_empty() {
         return Ok(samples);
     }
+    let mut corrections = Vec::new();
+    corrections
+        .try_reserve_exact(count)
+        .map_err(|_| DftError::ShapeOverflow)?;
+    corrections.resize(count, [0.0; 2]);
     let mut space_phases = Vec::new();
     space_phases
         .try_reserve_exact(space_count)
@@ -288,17 +296,22 @@ pub fn synthesize_fourier_2d(
         let mut time_phase = Phase::new(time_count, time_bin);
         let normalized = mode.map(|component| component / scale);
         // Reuse the spatial roots across all time samples: no sin_cos per mode per grid cell.
-        for row in samples.chunks_exact_mut(space_count) {
+        for (row, corrections) in samples
+            .chunks_exact_mut(space_count)
+            .zip(corrections.chunks_exact_mut(space_count))
+        {
             let at_time = rotate(normalized, time_phase.next());
-            for (sample, &phase) in row.iter_mut().zip(&space_phases) {
-                let [real, imaginary] = rotate(at_time, phase);
-                sample[0] += real;
-                sample[1] += imaginary;
+            for ((sample, correction), &phase) in row.iter_mut().zip(corrections).zip(&space_phases)
+            {
+                accumulate(sample, correction, rotate(at_time, phase));
             }
         }
     }
-    for sample in &mut samples {
-        *sample = restore_scale(*sample, scale)?;
+    for (sample, correction) in samples.iter_mut().zip(corrections) {
+        *sample = restore_scale(
+            [sample[0] + correction[0], sample[1] + correction[1]],
+            scale,
+        )?;
     }
     Ok(samples)
 }
