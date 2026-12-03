@@ -2,10 +2,37 @@
 
 use std::convert::Infallible;
 
-use numerics::integrators::dop853::{advance, Trial};
+use numerics::integrators::dop853::{Trial, advance};
 
 fn oscillator(_time: f64, y: &[f64]) -> Result<Vec<f64>, Infallible> {
     Ok(vec![-y[1], y[0]])
+}
+
+#[test]
+fn a_nonrepresentable_trial_stage_retries_without_calling_the_rhs_on_it() {
+    let initial = f64::MAX * 0.9999;
+    let rate = 1e305;
+    let step = advance(
+        Trial {
+            time: 0.,
+            bound: 1.,
+            proposed_width: 1.,
+            max_width: 1.,
+            state: &[initial],
+            initial_rate: &[rate],
+            relative: &[1.],
+            absolute: &[1.],
+        },
+        |_, state| {
+            assert!(state[0].is_finite());
+            Ok::<_, Infallible>(vec![rate])
+        },
+    )
+    .unwrap()
+    .unwrap();
+    assert!(step.time > 0. && step.time < 1.);
+    assert!((step.state[0] / (initial + rate * step.time) - 1.).abs() < 2e-15);
+    assert!(step.next_width <= step.width);
 }
 
 fn orbit_error(state: &[f64], time: f64) -> f64 {
