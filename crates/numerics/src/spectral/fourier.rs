@@ -261,18 +261,48 @@ pub fn dft2_bins(
     for (row, &bin) in time_bins.iter().enumerate() {
         rows_by_bin.entry(bin).or_default().push(row);
     }
-    for (space_bin, columns) in columns_by_bin {
-        spatial.clear();
-        spatial.extend(field.chunks_exact(space_count).map(|row| {
+    let fill_spatial = |output: &mut Vec<[f64; 2]>, space_bin, divisor| {
+        output.clear();
+        output.extend(field.chunks_exact(space_count).map(|row| {
             forward_bin(
                 space_count,
                 space_bin,
-                row.iter().map(|&sample| [sample / scale, 0.0]),
+                row.iter().map(|&sample| [sample / divisor, 0.0]),
             )
         }));
+    };
+    let loses_sample = scale > 1.0 && field.iter().any(|&x| x != 0.0 && x / scale == 0.0);
+    let mut unscaled = Vec::new();
+    if loses_sample {
+        unscaled
+            .try_reserve_exact(time_count)
+            .map_err(|_| DftError::ShapeOverflow)?;
+    }
+    for (space_bin, columns) in columns_by_bin {
+        let raw_available = if loses_sample {
+            fill_spatial(&mut unscaled, space_bin, 1.);
+            unscaled.iter().flatten().all(|x| x.is_finite())
+        } else {
+            false
+        };
+        let mut scaled_ready = !raw_available;
+        if scaled_ready {
+            fill_spatial(&mut spatial, space_bin, scale);
+        }
         for (&time_bin, rows) in &rows_by_bin {
-            let normalized = forward_bin(time_count, time_bin, spatial.iter().copied());
-            let raw = restore_scale(normalized, scale)?;
+            let raw =
+                raw_available.then(|| forward_bin(time_count, time_bin, unscaled.iter().copied()));
+            let raw = if let Some(finite) = raw.filter(|value| value.iter().all(|x| x.is_finite()))
+            {
+                finite
+            } else {
+                if !scaled_ready {
+                    fill_spatial(&mut spatial, space_bin, scale);
+                    scaled_ready = true;
+                }
+                let normalized = forward_bin(time_count, time_bin, spatial.iter().copied());
+                restore_scale(normalized, scale)?
+            };
             for &row in rows {
                 for &column in &columns {
                     coefficients[row * space_bins.len() + column] = raw;
