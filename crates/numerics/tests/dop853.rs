@@ -35,6 +35,29 @@ fn a_nonrepresentable_trial_stage_retries_without_calling_the_rhs_on_it() {
     assert!(step.next_width <= step.width);
 }
 
+#[test]
+fn a_finite_step_is_not_rejected_only_because_an_unscaled_defect_overflows() {
+    let rate = 1e308;
+    let width = 0.01_f64;
+    let step = advance(
+        Trial {
+            time: 0.,
+            bound: width,
+            proposed_width: width,
+            max_width: width,
+            state: &[0.],
+            initial_rate: &[rate],
+            relative: &[0.],
+            absolute: &[1e300],
+        },
+        |_, _| Ok::<_, Infallible>(vec![rate]),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(step.time.to_bits(), width.to_bits());
+    assert!((step.state[0] / (rate * width) - 1.).abs() < 2e-15);
+}
+
 fn orbit_error(state: &[f64], time: f64) -> f64 {
     (state[0] - time.cos()).hypot(state[1] - time.sin())
 }
