@@ -325,7 +325,8 @@ pub fn synthesize_fourier_2d(
     shape: (usize, usize),
     modes: &[(usize, usize, [f64; 2])],
 ) -> Result<Vec<[f64; 2]>, DftError> {
-    let (mut samples, scale) = synthesize_scaled(shape, modes)?;
+    let (count, scale) = synthesis_parameters(shape, modes)?;
+    let mut samples = synthesize_with_scale(shape, count, modes, scale)?;
     for sample in &mut samples {
         *sample = restore_scale(*sample, scale)?;
     }
@@ -344,37 +345,56 @@ pub fn synthesize_real_fourier_2d(
     shape: (usize, usize),
     modes: &[(usize, usize, [f64; 2])],
 ) -> Result<Vec<f64>, DftError> {
-    let (samples, scale) = synthesize_scaled(shape, modes)?;
+    let (count, scale) = synthesis_parameters(shape, modes)?;
+    // Prefer the raw real projection: scaling against a large quadrature
+    // coefficient could round an otherwise representable real term to zero.
+    let mut samples = synthesize_with_scale(shape, count, modes, 1.0)?;
+    if samples.iter().any(|sample| !sample[0].is_finite()) {
+        let scaled = synthesize_with_scale(shape, count, modes, scale)?;
+        for (sample, [re, _]) in samples.iter_mut().zip(scaled) {
+            if !sample[0].is_finite() {
+                sample[0] = re * scale;
+            }
+        }
+    }
     let mut real = Vec::new();
     real.try_reserve_exact(samples.len())
         .map_err(|_| DftError::ShapeOverflow)?;
     for [re, _] in samples {
-        let value = re * scale;
-        if !value.is_finite() {
+        if !re.is_finite() {
             return Err(DftError::NonfiniteOutput);
         }
-        real.push(value);
+        real.push(re);
     }
     Ok(real)
 }
 
-fn synthesize_scaled(
+fn synthesis_parameters(
     (time_count, space_count): (usize, usize),
     modes: &[(usize, usize, [f64; 2])],
-) -> Result<(Vec<[f64; 2]>, f64), DftError> {
+) -> Result<(usize, f64), DftError> {
     check_axis("time", time_count, modes.iter().map(|mode| mode.0))?;
     check_axis("space", space_count, modes.iter().map(|mode| mode.1))?;
     let count = time_count
         .checked_mul(space_count)
         .ok_or(DftError::ShapeOverflow)?;
     let scale = sample_scale(modes.iter().map(|mode| mode.2))?;
+    Ok((count, scale))
+}
+
+fn synthesize_with_scale(
+    (time_count, space_count): (usize, usize),
+    count: usize,
+    modes: &[(usize, usize, [f64; 2])],
+    scale: f64,
+) -> Result<Vec<[f64; 2]>, DftError> {
     let mut samples = Vec::new();
     samples
         .try_reserve_exact(count)
         .map_err(|_| DftError::ShapeOverflow)?;
     samples.resize(count, [0.0; 2]);
     if modes.is_empty() {
-        return Ok((samples, scale));
+        return Ok(samples);
     }
     let mut corrections = Vec::new();
     corrections
@@ -406,5 +426,5 @@ fn synthesize_scaled(
     for (sample, correction) in samples.iter_mut().zip(corrections) {
         *sample = [sample[0] + correction[0], sample[1] + correction[1]];
     }
-    Ok((samples, scale))
+    Ok(samples)
 }
