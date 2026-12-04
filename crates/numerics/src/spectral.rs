@@ -97,6 +97,25 @@ pub fn fourier_resample(series: &[f64], grid: usize) -> Result<Vec<f64>, Resampl
     if grid < count {
         return Err(ResampleError::Decimation { count, grid });
     }
+    let mut result = resample_period(series, grid);
+    if result.iter().any(|value| !value.is_finite()) && series.iter().all(|value| value.is_finite())
+    {
+        // The open-period coefficient sum need not fit before division by count.
+        let scale = series.iter().map(|value| value.abs()).fold(0.0, f64::max);
+        if scale > 0.0 {
+            let normalized: Vec<_> = series.iter().map(|sample| sample / scale).collect();
+            for (value, reduced) in result.iter_mut().zip(resample_period(&normalized, grid)) {
+                if !value.is_finite() {
+                    *value = reduced * scale;
+                }
+            }
+        }
+    }
+    Ok(result)
+}
+
+fn resample_period(series: &[f64], grid: usize) -> Vec<f64> {
+    let count = series.len();
     let spectrum = dft(series, 0..=count / 2);
     let mut padded = vec![[0.0, 0.0]; grid];
     padded[0] = spectrum[0];
@@ -112,13 +131,13 @@ pub fn fourier_resample(series: &[f64], grid: usize) -> Result<Vec<f64>, Resampl
             padded[grid - i][1] - value[1],
         ];
     }
-    Ok((0..grid)
+    (0..grid)
         .map(|m| {
             // The opposite wrapped bin gives the positive phase on the padded part of the spectrum.
             let inverse_bin = if m == 0 { 0 } else { grid - m };
             forward_bin(grid, inverse_bin, padded.iter().copied())[0] / count as f64
         })
-        .collect::<Vec<_>>())
+        .collect()
 }
 
 #[cfg(test)]
@@ -128,6 +147,11 @@ mod tests {
 
     /// DFT and trigonometric round-off on a value of order 1 T.
     const ABS_T: f64 = 1e-12;
+
+    #[test]
+    fn normalizing_an_open_period_can_recover_an_overflowing_dc_coefficient() {
+        assert_eq!(fourier_resample(&[1e308, 1e308], 4), Ok(vec![1e308; 4]));
+    }
 
     #[test]
     fn unnormalized_overflow_does_not_erase_representable_peak_amplitudes() {
