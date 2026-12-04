@@ -32,8 +32,27 @@ pub fn peak_amplitudes(series: &[f64]) -> Vec<f64> {
         .into_iter()
         .enumerate()
         .map(|(offset, [re, im])| {
-            let scale = if 2 * (offset + 1) == count { 1.0 } else { 2.0 };
-            scale * f64::hypot(re, im) / n_f
+            let bin = offset + 1;
+            let one_sided = if 2 * bin == count { 1.0 } else { 2.0 };
+            let magnitude = f64::hypot(re, im);
+            let peak = one_sided * magnitude / n_f;
+            if peak.is_finite() {
+                return peak;
+            }
+            if magnitude.is_finite() {
+                return magnitude / n_f * one_sided;
+            }
+            // The unnormalized coefficient can overflow even though its peak fits.
+            let amplitude = series.iter().map(|value| value.abs()).fold(0.0, f64::max);
+            if !amplitude.is_finite() || amplitude == 0.0 {
+                return peak;
+            }
+            let [re, im] = forward_bin(
+                count,
+                bin,
+                series.iter().map(|&sample| [sample / amplitude, 0.0]),
+            );
+            (f64::hypot(re, im) / n_f * one_sided) * amplitude
         })
         .collect()
 }
@@ -109,6 +128,18 @@ mod tests {
 
     /// DFT and trigonometric round-off on a value of order 1 T.
     const ABS_T: f64 = 1e-12;
+
+    #[test]
+    fn unnormalized_overflow_does_not_erase_representable_peak_amplitudes() {
+        assert_eq!(peak_amplitudes(&[1e308, -1e308]), [1e308]);
+        assert_eq!(peak_amplitudes(&[1e308, 0.0, -1e308, 0.0]), [1e308, 0.0]);
+    }
+
+    #[test]
+    fn ordinary_peak_normalization_preserves_the_smallest_subnormal() {
+        let tiny = f64::from_bits(1);
+        assert_eq!(peak_amplitudes(&[tiny, 0.0, -tiny, 0.0]), [tiny, 0.0]);
+    }
 
     fn sampled(n: usize, wave: impl Fn(f64) -> f64) -> Vec<f64> {
         (0..n).map(|k| wave(TAU * k as f64 / n as f64)).collect()
