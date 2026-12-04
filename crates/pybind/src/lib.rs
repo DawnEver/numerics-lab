@@ -7,6 +7,7 @@
 
 mod amg;
 mod kernels;
+mod statistics;
 mod structural;
 
 use numerics::linear::direct::DirectFactorization;
@@ -348,6 +349,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     amg::register(m)?;
     kernels::register(m)?;
     kernels::register_lti(m)?;
+    statistics::register(m)?;
     structural::register(m)?;
     Ok(())
 }
