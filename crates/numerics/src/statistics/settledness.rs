@@ -342,10 +342,10 @@ mod tests {
     }
 
     /// `N` (odd) samples a period of `offset + amp cos(2 pi (t - c))`, `c = (N - 1) / 2N`: each cycle's
-    /// samples `k + j / N` are symmetric about its centre sample `j = (N - 1) / 2`, the cosine's peak, so
+    /// samples `k + j / N` are symmetric about its center sample `j = (N - 1) / 2`, the cosine's peak, so
     /// the cycle carries no linear trend; its trough falls midway between two samples, so the sampled
     /// ripple is `amp (1 + cos(pi / N))` exactly and the midpoint `offset + amp (1 - cos(pi / N)) / 2`.
-    fn centred_cosine(n: usize, periods: usize, offset: f64, amp: f64) -> (Vec<f64>, Vec<f64>) {
+    fn centered_cosine(n: usize, periods: usize, offset: f64, amp: f64) -> (Vec<f64>, Vec<f64>) {
         let c = (n - 1) as f64 / (2 * n) as f64;
         let t: Vec<f64> = (0..=periods * n).map(|i| i as f64 / n as f64).collect();
         let y = t
@@ -358,7 +358,7 @@ mod tests {
     #[test]
     fn a_pure_cosine_has_its_exact_envelope_and_no_drift() {
         let (n, amp) = (401, 2.0);
-        let (t, y) = centred_cosine(n, 10, 3.0, amp);
+        let (t, y) = centered_cosine(n, 10, 3.0, amp);
         let (ripple, drift) = cycle_envelope(&t, &y, 1.0).unwrap();
         let want = amp * (1.0 + (PI / n as f64).cos());
         assert!((ripple - want).abs() < 1e-12, "{ripple} vs {want}");
@@ -463,7 +463,7 @@ mod tests {
     #[test]
     fn a_sweep_of_a_cosine_reads_no_drift_and_of_a_decaying_offset_settles() {
         let n = 201;
-        let (t, sine) = centred_cosine(n, 40, 0.0, 1.0);
+        let (t, sine) = centered_cosine(n, 40, 0.0, 1.0);
         let rows = sweep_windows(&t, &sine, 1.0, 4.0, 2.0).unwrap();
         assert_eq!(rows.len(), 19);
         let want = 1.0 + (PI / n as f64).cos();
