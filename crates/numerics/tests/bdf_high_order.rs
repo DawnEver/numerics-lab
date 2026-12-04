@@ -192,6 +192,30 @@ fn nonfinite_samples_never_enter_an_accepted_high_order_history() {
 }
 
 #[test]
+fn nonfinite_clocks_never_enter_a_high_order_step_or_checkpoint() {
+    for order in 3..=5 {
+        let method = bdf(order);
+        let start = method.start(vec![1.0], 0.0, None, None).unwrap();
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut restored = start.clone();
+            restored.t = invalid;
+            for refused in [
+                method.start(vec![1.0], invalid, None, None).map(|_| ()),
+                method.prepare(&start, 1.0, invalid).map(|_| ()),
+                method.advance(&start, vec![2.0], 1.0, invalid).map(|_| ()),
+                method.prepare(&restored, 1.0, 1.0).map(|_| ()),
+                method.advance(&restored, vec![2.0], 1.0, 1.0).map(|_| ()),
+            ] {
+                assert!(matches!(
+                    refused,
+                    Err(IntegratorError::NonfiniteBdfTime { time }) if !time.is_finite()
+                ));
+            }
+        }
+    }
+}
+
+#[test]
 fn an_empty_restored_bdf_history_refuses_prepare_and_advance_without_panicking() {
     for order in 3..=5 {
         let method = bdf(order);
