@@ -26,6 +26,7 @@ use std::fmt;
 
 mod budget;
 mod convergence;
+pub mod finite_storage;
 mod local;
 mod newton;
 mod picard;
