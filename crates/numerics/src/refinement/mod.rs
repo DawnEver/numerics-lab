@@ -29,6 +29,7 @@ pub enum PointwiseConvergenceError {
     NonPositiveTolerance { tol: f64 },
     NonPositiveScale { scale: f64 },
     EveryPointDropped { n: usize },
+    UnrepresentableDeviation { index: usize },
 }
 
 impl fmt::Display for PointwiseConvergenceError {
@@ -57,6 +58,10 @@ impl fmt::Display for PointwiseConvergenceError {
                 f,
                 "every one of the {n} points deviates beyond the tolerance between the two \
                  refinements: nothing converged"
+            ),
+            Self::UnrepresentableDeviation { index } => write!(
+                f,
+                "point {index}: |refined - coarse| / scale is not representable as a finite f64                  even with the terms scaled first; pass a larger scale"
             ),
         }
     }
@@ -98,11 +103,12 @@ pub fn pointwise_convergence(
     if !(scale.is_finite() && scale > 0.0) {
         return Err(E::NonPositiveScale { scale });
     }
-    let deviation: Vec<f64> = coarse
+    let deviation = coarse
         .iter()
         .zip(refined)
-        .map(|(c, r)| (r - c).abs() / scale)
-        .collect();
+        .enumerate()
+        .map(|(index, (&c, &r))| deviation_at(c, r, scale, index))
+        .collect::<Result<Vec<f64>, _>>()?;
     let converged: Vec<bool> = deviation.iter().map(|&d| d <= tol).collect();
     let dropped: Vec<usize> = converged
         .iter()
@@ -118,6 +124,27 @@ pub fn pointwise_convergence(
         deviation,
         dropped,
     })
+}
+
+/// `|r - c| / scale` at point `index`: the direct form while the subtraction is finite; when it
+/// overflows (finite terms of opposite sign near the f64 limit), the terms are scaled first.
+fn deviation_at(
+    c: f64,
+    r: f64,
+    scale: f64,
+    index: usize,
+) -> Result<f64, PointwiseConvergenceError> {
+    let difference = r - c;
+    let deviation = if difference.is_finite() {
+        difference.abs() / scale
+    } else {
+        (r / scale - c / scale).abs()
+    };
+    if deviation.is_finite() {
+        Ok(deviation)
+    } else {
+        Err(PointwiseConvergenceError::UnrepresentableDeviation { index })
+    }
 }
 
 #[cfg(test)]

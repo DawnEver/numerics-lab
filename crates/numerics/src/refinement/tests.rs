@@ -134,3 +134,19 @@ fn a_non_positive_scale_is_refused_given_or_derived() {
     assert_eq!(err, E::NonPositiveScale { scale: 0.0 });
     assert!(err.to_string().contains("peak |refined|"));
 }
+
+#[test]
+fn a_subtraction_that_overflows_is_judged_with_its_terms_scaled_first() {
+    // coarse -1e308 and refined 1e308 differ by 2e308 (not an f64), but by exactly 2 scales of 1e308.
+    let r = pointwise_convergence(&[-1e308, 0.0], &[1e308, 0.0], 2.5, Some(1e308)).unwrap();
+    assert!((r.deviation[0] - 2.0).abs() < 1e-15);
+    assert_eq!(r.converged, vec![true, true]);
+    assert!(r.dropped.is_empty());
+}
+
+#[test]
+fn a_deviation_unrepresentable_even_scaled_is_refused_by_its_index() {
+    let err =
+        pointwise_convergence(&[0.0, -f64::MAX], &[0.0, f64::MAX], 1.0, Some(1e-300)).unwrap_err();
+    assert_eq!(err, E::UnrepresentableDeviation { index: 1 });
+}
