@@ -371,7 +371,7 @@ def direct_refinement_correction(matrix, rhs, x, *, factor=None) -> float | None
             warnings.simplefilter('error', MatrixRankWarning)
             lu = factor if factor is not None else splu(sp.csc_matrix(matrix))
             correction = np.asarray(lu.solve(residual_vec))
-    except (RuntimeError, MatrixRankWarning, ValueError):
+    except RuntimeError, MatrixRankWarning, ValueError:
         return None
     if not np.all(np.isfinite(correction)):
         return None
@@ -440,7 +440,7 @@ def _repair_one_column(matrix, rhs, x) -> tuple[np.ndarray, tuple[float, ...]]:
         with warnings.catch_warnings():
             warnings.simplefilter('error', MatrixRankWarning)
             factor = splu(sp.csc_matrix(matrix))
-    except (RuntimeError, MatrixRankWarning, ValueError):
+    except RuntimeError, MatrixRankWarning, ValueError:
         return np.asarray(x), ()
 
     def _step_and_move(vec):
@@ -520,7 +520,7 @@ def _factorize(matrix):
         with warnings.catch_warnings():
             warnings.simplefilter('error', MatrixRankWarning)
             return splu(sp.csc_matrix(matrix))
-    except (RuntimeError, MatrixRankWarning, ValueError):
+    except RuntimeError, MatrixRankWarning, ValueError:
         return None
 
 
@@ -551,7 +551,7 @@ def condition_estimate(matrix, *, factor=None) -> float | None:
     operator = LinearOperator((n, n), matvec=lu.solve, rmatvec=lambda v: lu.solve(v, 'T'))
     try:
         return float(onenormest(sp.csc_matrix(matrix)) * onenormest(operator))
-    except (ValueError, RuntimeError):
+    except ValueError, RuntimeError:
         return None
 
 

@@ -51,7 +51,6 @@ _MECHANISMS: Final = {
     'PR-REVIEW-IS-ONE-SHOT-ADVICE': (TestPath('pyproject.toml'),),
     # Adopted 2026-10-23 with the move to dev-lab: the PR-flow rows are the forge's own admission and carry
     # steps (dev_lab.dev.pradmit, dev_lab.dev.forgecarry) over the same declared integrator table.
-    'ONE-SESSION-ONE-PR': (TestPath('pyproject.toml'),),
     'NO-STACKED-PRS': (TestPath('pyproject.toml'),),
     'DOCS-ONLY-CARRIES': (TestPath('pyproject.toml'),),
     # Adopted 2026-11-03 with dev-lab integrate/main: three more PR-flow rows of the forge's own admission over
@@ -71,10 +70,10 @@ _MECHANISMS: Final = {
     'VERSION-TAG-NEEDS-APPROVAL': (TestPath('pyproject.toml'),),
     # Adopted 2026-11-24 with dev-lab cbecf58a: the same milestonebase pre-push row refuses a non-version tag.
     'ONLY-VERSION-TAGS': (TestPath('pyproject.toml'),),
-    # Adopted 2026-11-26 with the adopt-dev-lab-1126 relock: verify's family checks read pyproject's
-    # [tool.dev_lab.placement.layout] (the tree and its formats) and [tool.dev_lab.env] (no read outside an entry).
-    'DECLARED-LAYOUT': (TestPath('pyproject.toml'),),
-    'ONE-FORMAT-PER-NEED': (TestPath('pyproject.toml'),),
+    # Adopted 2026-11-26 with the adopt-dev-lab-1126 relock: verify's family checks read layout.toml's [layout]
+    # (the tree and its formats) and pyproject's [tool.dev_lab.env] (no read outside an entry).
+    'DECLARED-LAYOUT': (TestPath('layout.toml'),),
+    'ONE-FORMAT-PER-NEED': (TestPath('layout.toml'),),
     'ENV-IS-READ-ONCE': (TestPath('pyproject.toml'),),
     # Adopted 2026-10-26 with dev-lab c9eaa7f: the agent guard ships in every family repo; the rendered
     # `.claude/hooks/deny-rules.json` refuses these, each by its own rule, and the test pins it live.
@@ -158,6 +157,17 @@ _ABSENT: Final = frozenset({
     # Gained with the dev-lab f7e18361 relock: no evidence-reference scan runs here yet, and four test docstrings
     # still cite an ignored path (dev_lab.dev.famtests.evidencerefs names them); adopting it moves that evidence.
     'EVIDENCE-OUTLIVES-OUTPUT',
+    # Gained 2026-12-01 with the py314 relock, none with a mechanism in this tree yet: forge- and host-side policy
+    # (break-glass evidence, the reviewer, evidence at head, tests on Actions, one owner per branch, one login
+    # poller, one PR per task), no synced share folder declared, and no worktree-nesting scan wired here
+    # (dev_lab.dev.famtests.worktreeplace offers one).
+    'BREAK-GLASS-NEEDS-EVIDENCE', 'D323-REVIEWER', 'EVIDENCE-AT-HEAD', 'GITHUB-TESTS-ON-ACTIONS',
+    'ONE-BRANCH-ONE-OWNER', 'ONE-LOGIN-POLLER', 'ONE-PR-PER-TASK', 'SHARE-FOLDER-HOLDS-DATA',
+    'WORKTREES-DO-NOT-NEST',
+    # Gained with dev-lab 865e22da. These concern task-ledger planning, allocation and
+    # closure; this lab has no local mechanism that enforces their ledger semantics.
+    'CLOSE-ON-VERIFIED-ORIGIN', 'INTEGRATOR-PLANS-AND-DECIDES', 'ONE-TASK-ONE-OWNER-FAN-OUT',
+    'PRIOR-DECISIONS-FIRST',
 })  # fmt: skip
 
 #: The size of the absent set at adoption (2026-10-18: 47; 2026-10-23: 50, the three rules the registry gained
@@ -171,7 +181,9 @@ _ABSENT: Final = frozenset({
 #: Raised to 56 on 2026-11-26: the adopt-dev-lab-1126 relock added the eleven rules named in the set's last
 #: block, none with a mechanism in this tree.
 #: Raised to 57 on 2026-11-26: the dev-lab f7e18361 relock added EVIDENCE-OUTLIVES-OUTPUT, not yet scanned here.
-_ABSENT_CEILING: Final = 57
+#: Raised to 66 on 2026-12-01: the py314 relock added the nine rules named in the set's last block.
+#: Raised to 70 for the four named task-ledger rules gained with 865e22da; not for existing rules.
+_ABSENT_CEILING: Final = 70
 
 
 def test_every_rule_is_enforced_or_declared_absent() -> None:

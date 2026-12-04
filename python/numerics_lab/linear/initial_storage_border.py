@@ -709,7 +709,7 @@ def _eliminated_share(block, left, bars, residual):
     try:
         normalized, _ = normalize_sparse_rows(transposed, np.zeros(transposed.shape[0]))
         factor = splu(normalized.tocsc())
-    except (RuntimeError, ValueError):
+    except RuntimeError, ValueError:
         return None
 
     def correction(defect):
@@ -784,7 +784,7 @@ def _driven_allowance_image(block, left, bound, needed):
     try:
         normalized, _ = normalize_sparse_rows(transposed, np.zeros(transposed.shape[0]))
         factor = splu(normalized.tocsc())
-    except (RuntimeError, ValueError):
+    except RuntimeError, ValueError:
         return image
 
     def correction(defect):
