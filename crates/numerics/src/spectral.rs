@@ -1,4 +1,4 @@
-//! Fourier projection, peak spectra and synthesis on uniform grids. Sample windows, sector policy,
+//! Fourier projection, peak spectra, synthesis and sampled waveform reductions. Sample windows, sector policy,
 //! and conversion of coefficients to physical amplitudes belong to the caller.
 //!
 //! These are direct transforms; an FFT is a later, separately measured option.
@@ -17,6 +17,65 @@ fn dft(series: &[f64], bins: std::ops::RangeInclusive<usize>) -> Vec<[f64; 2]> {
     let count = series.len();
     bins.map(|bin| forward_bin(count, bin, series.iter().map(|&sample| [sample, 0.0])))
         .collect()
+}
+
+/// Why a sampled waveform cannot define a time-weighted mean.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowMeanError {
+    /// Supply matching times and values with at least two samples.
+    Shape,
+    /// The time grid must be finite, strictly increasing and have a finite span.
+    TimeGrid,
+    /// Every sample value must be finite.
+    NonfiniteSample,
+}
+
+impl std::fmt::Display for WindowMeanError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Shape => "time-weighted mean needs at least two matching times and samples",
+            Self::TimeGrid => "supply strictly increasing finite times with a finite window span",
+            Self::NonfiniteSample => "supply finite waveform samples for the time-weighted mean",
+        })
+    }
+}
+
+impl std::error::Error for WindowMeanError {}
+
+/// Mean of a piecewise-linear waveform over its closed sample window.
+///
+/// The caller chooses the window and supplies its endpoint samples. Each segment contributes its
+/// trapezoidal mean in proportion to elapsed time; sample density is not a weight.
+///
+/// # Errors
+/// Refuses mismatched or short arrays, a malformed time grid, or a nonfinite sample.
+pub fn time_weighted_mean(times: &[f64], samples: &[f64]) -> Result<f64, WindowMeanError> {
+    if times.len() != samples.len() || times.len() < 2 {
+        return Err(WindowMeanError::Shape);
+    }
+    let start = times[0];
+    if !(times[times.len() - 1] - start).is_finite()
+        || times
+            .windows(2)
+            .any(|pair| pair[1] <= pair[0] || !pair[1].is_finite())
+    {
+        return Err(WindowMeanError::TimeGrid);
+    }
+    if samples.iter().any(|sample| !sample.is_finite()) {
+        return Err(WindowMeanError::NonfiniteSample);
+    }
+    let mut mean = samples[0].midpoint(samples[1]);
+    for (time, value) in times.windows(2).zip(samples.windows(2)).skip(1) {
+        let width = (time[1] - time[0]) / (time[1] - start);
+        let segment = value[0].midpoint(value[1]);
+        // Same-sign endpoints have a finite difference; opposite signs have a finite sum.
+        mean = if mean.is_sign_positive() == segment.is_sign_positive() {
+            (segment - mean).mul_add(width, mean)
+        } else {
+            mean * ((time[0] - start) / (time[1] - start)) + segment * width
+        };
+    }
+    Ok(mean)
 }
 
 /// The peak amplitudes of harmonics `1..=N/2` of a uniformly sampled open-period series (index 0 is harmonic 1;
@@ -171,6 +230,49 @@ mod tests {
 
     /// DFT and trigonometric round-off on a value of order 1 T.
     const ABS_T: f64 = 1e-12;
+
+    #[test]
+    fn a_sampled_window_weights_elapsed_time_not_the_number_of_points() {
+        let times = [10.0, 10.25, 14.0];
+        let samples = [2.0, 2.25, 6.0];
+        assert_eq!(time_weighted_mean(&times, &samples), Ok(4.0));
+        assert_eq!(time_weighted_mean(&[10.0, 14.0], &[2.0, 6.0]), Ok(4.0));
+    }
+
+    #[test]
+    fn a_window_mean_does_not_require_a_representable_integral() {
+        assert_eq!(
+            time_weighted_mean(&[0.0, 2.0, 4.0], &[f64::MAX; 3]),
+            Ok(f64::MAX)
+        );
+        assert_eq!(
+            time_weighted_mean(&[0.0, 1.0, 2.0], &[f64::MAX, 0.0, -f64::MAX]),
+            Ok(0.0)
+        );
+    }
+
+    #[test]
+    fn ambiguous_window_axes_and_missing_samples_are_refused() {
+        assert_eq!(
+            time_weighted_mean(&[0.0, 1.0], &[0.0]),
+            Err(WindowMeanError::Shape)
+        );
+        for times in [
+            [0.0, 0.0],
+            [2.0, 1.0],
+            [0.0, f64::NAN],
+            [-f64::MAX, f64::MAX],
+        ] {
+            assert_eq!(
+                time_weighted_mean(&times, &[0.0, 1.0]),
+                Err(WindowMeanError::TimeGrid)
+            );
+        }
+        assert_eq!(
+            time_weighted_mean(&[0.0, 1.0], &[0.0, f64::INFINITY]),
+            Err(WindowMeanError::NonfiniteSample)
+        );
+    }
 
     #[test]
     fn normalizing_an_open_period_can_recover_an_overflowing_dc_coefficient() {
