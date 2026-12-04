@@ -70,8 +70,7 @@ impl TimeIntegrator for HighOrderBdf {
         dt: f64,
         t_new: f64,
     ) -> Result<StepForm, IntegratorError> {
-        check_time(state.t)?;
-        check_time(t_new)?;
+        check_step_clock(state.t, dt, t_new)?;
         let latest = state.us.last().ok_or(IntegratorError::EmptyBdfHistory)?;
         let order = usize::from(self.order()).min(state.us.len());
         let needed = order - 1;
@@ -109,9 +108,7 @@ impl TimeIntegrator for HighOrderBdf {
         dt: f64,
         t_new: f64,
     ) -> Result<IntegratorState, IntegratorError> {
-        check_dt(dt)?;
-        check_time(state.t)?;
-        check_time(t_new)?;
+        check_step_clock(state.t, dt, t_new)?;
         let latest = state.us.last().ok_or(IntegratorError::EmptyBdfHistory)?;
         check_len(latest, &u_new)?;
         check_sample(&u_new)?;
@@ -137,6 +134,16 @@ impl TimeIntegrator for HighOrderBdf {
 fn check_time(time: f64) -> Result<(), IntegratorError> {
     if !time.is_finite() {
         return Err(IntegratorError::NonfiniteBdfTime { time });
+    }
+    Ok(())
+}
+
+fn check_step_clock(previous: f64, dt: f64, next: f64) -> Result<(), IntegratorError> {
+    check_time(previous)?;
+    check_time(next)?;
+    check_dt(dt)?;
+    if next <= previous {
+        return Err(IntegratorError::NonIncreasingBdfTime { previous, next });
     }
     Ok(())
 }

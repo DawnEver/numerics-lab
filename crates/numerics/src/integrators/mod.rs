@@ -35,6 +35,8 @@ pub enum IntegratorError {
     EmptyBdfHistory,
     /// A BDF clock or requested evaluation time is not finite.
     NonfiniteBdfTime { time: f64 },
+    /// A positive step width was paired with a non-increasing absolute clock.
+    NonIncreasingBdfTime { previous: f64, next: f64 },
     /// Insufficient accepted step widths for the states in the BDF history.
     MissingBdfHistory { needed: usize, available: usize },
     /// The BDF grid cannot be distinguished or its coefficients cannot be represented.
@@ -70,6 +72,10 @@ impl fmt::Display for IntegratorError {
             Self::NonfiniteBdfTime { time } => {
                 write!(f, "BDF time {time} is not finite; start or restore at a finite time and request a finite step end")
             }
+            Self::NonIncreasingBdfTime { previous, next } => write!(
+                f,
+                "BDF step end {next} must exceed accepted time {previous}; use strictly increasing representable times"
+            ),
             Self::MissingBdfHistory { needed, available } => write!(
                 f,
                 "BDF needs {needed} accepted step widths for this history, got {available}; \

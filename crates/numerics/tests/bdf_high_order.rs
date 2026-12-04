@@ -216,6 +216,23 @@ fn nonfinite_clocks_never_enter_a_high_order_step_or_checkpoint() {
 }
 
 #[test]
+fn a_positive_step_width_cannot_leave_the_absolute_clock_unchanged_or_earlier() {
+    for order in 3..=5 {
+        let method = bdf(order);
+        let previous = 1.0e20;
+        let start = method.start(vec![1.0], previous, None, None).unwrap();
+        for next in [previous + 1.0, 0.0] {
+            let expected = IntegratorError::NonIncreasingBdfTime { previous, next };
+            assert_eq!(method.prepare(&start, 1.0, next).unwrap_err(), expected);
+            assert_eq!(
+                method.advance(&start, vec![2.0], 1.0, next).unwrap_err(),
+                expected
+            );
+        }
+    }
+}
+
+#[test]
 fn an_empty_restored_bdf_history_refuses_prepare_and_advance_without_panicking() {
     for order in 3..=5 {
         let method = bdf(order);
@@ -238,7 +255,7 @@ fn high_order_bdf_refuses_nonfinite_missing_or_unrepresentable_step_history() {
     let start = method.start(vec![-1.0], 0.0, None, None).unwrap();
     for dt in [0.0, -0.25, f64::INFINITY, f64::NAN] {
         assert!(matches!(
-            method.prepare(&start, dt, dt),
+            method.prepare(&start, dt, 1.0),
             Err(IntegratorError::NonPositiveStep { .. })
         ));
     }
