@@ -164,6 +164,10 @@ _ABSENT: Final = frozenset({
     'BREAK-GLASS-NEEDS-EVIDENCE', 'D323-REVIEWER', 'EVIDENCE-AT-HEAD', 'GITHUB-TESTS-ON-ACTIONS',
     'ONE-BRANCH-ONE-OWNER', 'ONE-LOGIN-POLLER', 'ONE-PR-PER-TASK', 'SHARE-FOLDER-HOLDS-DATA',
     'WORKTREES-DO-NOT-NEST',
+    # Gained with dev-lab 865e22da. These concern task-ledger planning, allocation and
+    # closure; this lab has no local mechanism that enforces their ledger semantics.
+    'CLOSE-ON-VERIFIED-ORIGIN', 'INTEGRATOR-PLANS-AND-DECIDES', 'ONE-TASK-ONE-OWNER-FAN-OUT',
+    'PRIOR-DECISIONS-FIRST',
 })  # fmt: skip
 
 #: The size of the absent set at adoption (2026-10-18: 47; 2026-10-23: 50, the three rules the registry gained
@@ -178,7 +182,8 @@ _ABSENT: Final = frozenset({
 #: block, none with a mechanism in this tree.
 #: Raised to 57 on 2026-11-26: the dev-lab f7e18361 relock added EVIDENCE-OUTLIVES-OUTPUT, not yet scanned here.
 #: Raised to 66 on 2026-12-01: the py314 relock added the nine rules named in the set's last block.
-_ABSENT_CEILING: Final = 66
+#: Raised to 70 for the four named task-ledger rules gained with 865e22da; not for existing rules.
+_ABSENT_CEILING: Final = 70
 
 
 def test_every_rule_is_enforced_or_declared_absent() -> None:
