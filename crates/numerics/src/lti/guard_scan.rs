@@ -229,7 +229,7 @@ pub struct AffineGuards {
 
 impl AffineGuards {
     /// `system` `n x n` and `guards` `count x n`, both row-major; `state` of length `n`; `evidence` one certificate
-    /// per guard; `start` [s].
+    /// per guard; `start` in seconds.
     pub fn new(
         system: Vec<f64>,
         state: Vec<f64>,
@@ -264,7 +264,7 @@ impl AffineGuards {
         })
     }
 
-    /// Select the GRID-LATTICE propagation for reads on `grid` (the scan's grid, increasing, in [s]): along each
+    /// Select the GRID-LATTICE propagation for reads on `grid` (the scan's grid, increasing, in seconds): along each
     /// uniform run of steps the state advances `y_{k+1} = E_h y_k` with ONE `E_h = expm(M h)` per run, computed
     /// lazily; a step change starts a new run, a lone step and every off-grid read (a Brent iterate) stay the exact
     /// per-step `expm(M (t - start)) y0`. Reads agree with the per-step path to the round-off of the run's matvecs;

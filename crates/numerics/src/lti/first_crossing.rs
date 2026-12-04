@@ -316,7 +316,7 @@ fn polished(
 pub struct Segment<'a> {
     /// `augmented(topo, exo)`, `n x n` [1/s].
     pub system: &'a Dense,
-    /// The lattice ([`lattice`]) over `[0, span]` [s].
+    /// The lattice ([`lattice`]) over `[0, span]` in seconds.
     pub grid: &'a [f64],
     /// The augmented start state `[xi, w]`.
     pub za: &'a [f64],
