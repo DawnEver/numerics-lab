@@ -29,7 +29,7 @@ fn pchip_edge_slope(h0: f64, h1: f64, d0: f64, d1: f64) -> f64 {
 ///
 /// Interior: the weighted harmonic mean `(w1 + w2) / (w1/d0 + w2/d1)` with `w1 = 2h_k + h_{k-1}`
 /// and `w2 = h_k + 2h_{k-1}`, zeroed wherever the two adjacent secants disagree in sign or
-/// either is zero. Ends: [`pchip_edge_slope`]. `n == 2` degrades to the single secant, as scipy
+/// either is zero. Ends: `pchip_edge_slope`. `n == 2` degrades to the single secant, as scipy
 /// does.
 ///
 /// The association is the PYTHON's -- `(w1 + w2) / (w1/d0 + w2/d1)` -- not scipy's
