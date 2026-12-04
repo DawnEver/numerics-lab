@@ -17,6 +17,8 @@ pub mod linear;
 pub mod lti;
 pub mod marching;
 pub mod nonlinear;
+pub mod quadrature;
 pub mod sparse;
+pub mod spline;
 pub mod structural;
 pub mod weights;
