@@ -9,7 +9,7 @@ dynamic = ["version"]
 description = "Equation-solving numerics: linear and nonlinear solves, time integration (Python + Rust)."
 readme = "README.md"
 # family CPython 3.14 pin (learn-lab #75, optimi-lab #238)
-requires-python = ">=3.14,<3.15"
+requires-python = "==3.14.*"
 license = "MIT"
 authors = [{ name = "Mingyang Bao" }]
 # Runtime numerics depend only on numpy and scipy's linalg/sparse/special (plan ruling R1).
