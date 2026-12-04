@@ -73,12 +73,7 @@ impl TimeIntegrator for HighOrderBdf {
         check_step_clock(state.t, dt, t_new)?;
         let latest = state.us.last().ok_or(IntegratorError::EmptyBdfHistory)?;
         let order = usize::from(self.order()).min(state.us.len());
-        let needed = order - 1;
-        let available = state.steps.len();
-        if available < needed {
-            return Err(IntegratorError::MissingBdfHistory { needed, available });
-        }
-        let prior = tail(&state.steps, needed);
+        let prior = history_steps(state, order)?;
         let weights = coefficients(dt, prior)?;
         let mut h_dot = vec![0.0; latest.len()];
         for (weight, old) in weights[1..=order].iter().zip(state.us.iter().rev()) {
@@ -113,16 +108,21 @@ impl TimeIntegrator for HighOrderBdf {
         check_len(latest, &u_new)?;
         check_sample(&u_new)?;
         let capacity = usize::from(self.order());
+        let prior = history_steps(state, capacity.min(state.us.len()))?;
+        let retained = tail(&state.us, capacity - 1);
+        for old in retained {
+            check_len(latest, old)?;
+            check_sample(old)?;
+        }
+        for &step in prior {
+            check_dt(step)?;
+        }
         Ok(IntegratorState {
-            us: tail(&state.us, capacity - 1)
-                .iter()
-                .cloned()
-                .chain(iter::once(u_new))
-                .collect(),
+            us: retained.iter().cloned().chain(iter::once(u_new)).collect(),
             t: t_new,
             v: None,
             a: None,
-            steps: tail(&state.steps, capacity - 2)
+            steps: tail(prior, capacity - 2)
                 .iter()
                 .copied()
                 .chain(iter::once(dt))
@@ -136,6 +136,15 @@ fn check_time(time: f64) -> Result<(), IntegratorError> {
         return Err(IntegratorError::NonfiniteBdfTime { time });
     }
     Ok(())
+}
+
+fn history_steps(state: &IntegratorState, order: usize) -> Result<&[f64], IntegratorError> {
+    let needed = order - 1;
+    let available = state.steps.len();
+    if available < needed {
+        return Err(IntegratorError::MissingBdfHistory { needed, available });
+    }
+    Ok(tail(&state.steps, needed))
 }
 
 fn check_step_clock(previous: f64, dt: f64, next: f64) -> Result<(), IntegratorError> {

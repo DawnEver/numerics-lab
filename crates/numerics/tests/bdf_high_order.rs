@@ -271,11 +271,32 @@ fn high_order_bdf_refuses_nonfinite_missing_or_unrepresentable_step_history() {
         Err(IntegratorError::DegenerateBdfGrid { .. })
     ));
     history.steps.clear();
+    let expected = IntegratorError::MissingBdfHistory {
+        needed: 1,
+        available: 0,
+    };
+    assert_eq!(method.prepare(&history, 1.0, 1.0).unwrap_err(), expected);
     assert_eq!(
-        method.prepare(&history, 1.0, 1.0),
-        Err(IntegratorError::MissingBdfHistory {
-            needed: 1,
-            available: 0,
-        })
+        method.advance(&history, vec![-3.0], 1.0, 1.0).unwrap_err(),
+        expected
     );
+}
+
+#[test]
+fn a_malformed_restored_sample_or_width_cannot_be_committed_to_the_next_checkpoint() {
+    let method = bdf(5);
+    let start = method.start(vec![1.0], 0.0, None, None).unwrap();
+    let state = method.advance(&start, vec![2.0], 1.0, 1.0).unwrap();
+    let mut corrupt = state.clone();
+    corrupt.us[0][0] = f64::NAN;
+    assert!(matches!(
+        method.advance(&corrupt, vec![3.0], 1.0, 2.0),
+        Err(IntegratorError::NonfiniteBdfHistory { component: 0 })
+    ));
+    corrupt = state;
+    corrupt.steps[0] = f64::INFINITY;
+    assert!(matches!(
+        method.advance(&corrupt, vec![3.0], 1.0, 2.0),
+        Err(IntegratorError::NonPositiveStep { .. })
+    ));
 }
