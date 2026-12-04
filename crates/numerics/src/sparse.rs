@@ -31,6 +31,8 @@ use std::ops::{Add, AddAssign, Div, Mul, Neg, Sub, SubAssign};
 /// consumes the values without a conversion.
 pub use faer::c64;
 
+pub mod pattern;
+
 /// What a sparse entry may be: `f64` or [`c64`].
 ///
 /// ONE matrix type serves both scalar types, so assembly, compression, the product and the direct solve

@@ -26,6 +26,7 @@ use std::fmt;
 
 mod budget;
 mod convergence;
+pub mod forward_jacobian;
 mod local;
 mod newton;
 mod picard;
