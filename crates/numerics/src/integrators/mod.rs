@@ -22,6 +22,8 @@
 use crate::weights::{DerivativeWeights, NEWMARK_BETA, NEWMARK_GAMMA};
 use std::fmt;
 
+pub mod dop853;
+
 /// Every way an integrator can refuse.
 #[derive(Debug, Clone, PartialEq)]
 pub enum IntegratorError {
