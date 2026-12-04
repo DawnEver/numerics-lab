@@ -198,3 +198,225 @@ fn a_mismatched_initial_velocity_is_refused_rather_than_broadcast() {
         Err(IntegratorError::ShapeMismatch { .. })
     ));
 }
+
+// ---- Dormand-Prince 5(4): explicit adaptive trial, judged against analytic solutions ----
+
+mod dormand_prince {
+    use crate::integrators::dormand_prince::{advance, dense_at, Accepted, Trial, STAGES};
+
+    fn decay(t: f64, y: &[f64]) -> Result<Vec<f64>, ()> {
+        let _ = t;
+        Ok(vec![-y[0]])
+    }
+
+    fn oscillator(_t: f64, y: &[f64]) -> Result<Vec<f64>, ()> {
+        Ok(vec![y[1], -y[0]])
+    }
+
+    /// One trial with tolerances so loose the proposed width is always accepted.
+    fn one_step(rhs: fn(f64, &[f64]) -> Result<Vec<f64>, ()>, y0: &[f64], h: f64) -> Accepted {
+        let rate = rhs(0.0, y0).unwrap();
+        let n = y0.len();
+        advance(
+            Trial {
+                time: 0.0,
+                bound: h,
+                proposed_width: h,
+                max_width: h,
+                state: y0,
+                initial_rate: &rate,
+                relative: &vec![1e3; n],
+                absolute: &vec![1e3; n],
+            },
+            rhs,
+        )
+        .unwrap()
+        .expect("loose tolerances accept the first trial")
+    }
+
+    #[test]
+    fn local_error_is_fifth_order_on_decay() {
+        // Local error O(h^6): halving h divides it by ~64.
+        let err = |h: f64| (one_step(decay, &[1.0], h).state[0] - (-h).exp()).abs();
+        let ratio = err(0.2) / err(0.1);
+        assert!(
+            (ratio.log2() - 6.0).abs() < 0.3,
+            "observed order {}",
+            ratio.log2()
+        );
+    }
+
+    #[test]
+    fn local_error_is_fifth_order_on_the_oscillator() {
+        let err = |h: f64| {
+            let s = one_step(oscillator, &[1.0, 0.0], h).state;
+            (s[0] - h.cos()).hypot(s[1] + h.sin())
+        };
+        let ratio = err(0.2) / err(0.1);
+        assert!(
+            (ratio.log2() - 6.0).abs() < 0.3,
+            "observed order {}",
+            ratio.log2()
+        );
+    }
+
+    /// March to `end` with FSAL reuse; returns final state and rhs-call count.
+    fn march(y0: &[f64], end: f64, tol: f64) -> (Vec<f64>, usize, usize) {
+        let n = y0.len();
+        let mut calls = 0usize;
+        let mut rhs = |t: f64, y: &[f64]| {
+            calls += 1;
+            oscillator(t, y)
+        };
+        let (mut t, mut y) = (0.0, y0.to_vec());
+        let mut rate = rhs(0.0, &y).unwrap();
+        let (mut width, mut steps) = (0.1, 0usize);
+        while t < end {
+            let acc = advance(
+                Trial {
+                    time: t,
+                    bound: end,
+                    proposed_width: width,
+                    max_width: 1.0,
+                    state: &y,
+                    initial_rate: &rate,
+                    relative: &vec![tol; n],
+                    absolute: &vec![tol; n],
+                },
+                &mut rhs,
+            )
+            .unwrap()
+            .expect("step");
+            // FSAL: the last stage row is the rate at the accepted end.
+            rate = acc.stages[(STAGES - 1) * n..].to_vec();
+            t = acc.time;
+            width = acc.next_width;
+            y = acc.state;
+            steps += 1;
+        }
+        (y, calls, steps)
+    }
+
+    #[test]
+    fn step_control_meets_the_tolerance_and_reuses_the_last_stage() {
+        for tol in [1e-6, 1e-9] {
+            let end = 10.0;
+            let (y, calls, steps) = march(&[1.0, 0.0], end, tol);
+            let err = (y[0] - end.cos()).hypot(y[1] + end.sin());
+            // Global error stays within a modest multiple of the per-step tolerance per unit time.
+            assert!(err < 50.0 * tol * end, "tol {tol}: error {err}");
+            // FSAL: an accepted-first-try step costs six new rates, never seven.
+            assert!(
+                calls <= 1 + 6 * steps + 6 * 4,
+                "calls {calls}, steps {steps}"
+            );
+            assert!(calls > 6 * steps);
+        }
+    }
+
+    #[test]
+    fn a_failing_trial_is_rejected_and_shrunk() {
+        let acc = advance(
+            Trial {
+                time: 0.0,
+                bound: 10.0,
+                proposed_width: 5.0,
+                max_width: 10.0,
+                state: &[1.0, 0.0],
+                initial_rate: &[0.0, -1.0],
+                relative: &[1e-8; 2],
+                absolute: &[1e-8; 2],
+            },
+            oscillator,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(acc.width < 5.0);
+        assert!(
+            acc.next_width <= acc.width * 1.0 + 1e-15,
+            "no growth after a rejection"
+        );
+    }
+
+    #[test]
+    fn dense_output_is_fourth_order_at_interior_points() {
+        // Interior interpolation error O(h^5): halving h divides it by ~32.
+        let err = |h: f64| {
+            let acc = one_step(decay, &[1.0], h);
+            let qs: Vec<f64> = [0.25, 0.5, 0.75].iter().map(|x| x * h).collect();
+            let d = dense_at(0.0, acc.width, &[1.0], &acc.dense_coefficients(), &qs).unwrap();
+            qs.iter()
+                .zip(d)
+                .map(|(q, v)| (v - (-q).exp()).abs())
+                .fold(0.0, f64::max)
+        };
+        let ratio = err(0.4) / err(0.2);
+        assert!(
+            ratio.log2() > 4.6,
+            "observed dense order {}",
+            ratio.log2() - 1.0
+        );
+    }
+
+    #[test]
+    fn dense_output_hits_both_endpoints() {
+        let acc = one_step(oscillator, &[1.0, 0.0], 0.3);
+        let d = dense_at(
+            0.0,
+            acc.width,
+            &[1.0, 0.0],
+            &acc.dense_coefficients(),
+            &[0.0, 0.3],
+        )
+        .unwrap();
+        // Rows per state, columns per query.
+        assert!((d[0] - 1.0).abs() < 1e-15 && d[2].abs() < 1e-15);
+        assert!((d[1] - acc.state[0]).abs() < 1e-14 && (d[3] - acc.state[1]).abs() < 1e-14);
+    }
+
+    #[test]
+    fn a_backward_trial_clips_at_the_bound() {
+        // y' = t^3, y(2) = 5: both embedded orders integrate a cubic exactly; y = 1 + t^4/4.
+        let acc = advance(
+            Trial {
+                time: 2.0,
+                bound: 0.5,
+                proposed_width: 3.0,
+                max_width: 4.0,
+                state: &[5.0],
+                initial_rate: &[8.0],
+                relative: &[1e-10],
+                absolute: &[1e-12],
+            },
+            |t: f64, _: &[f64]| Ok::<_, ()>(vec![t.powi(3)]),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(acc.time, 0.5);
+        assert_eq!(acc.width, -1.5);
+        assert!((acc.state[0] - 1.015625).abs() < 2e-14);
+        let ts = [2.0, 1.75, 1.0, 0.5];
+        let d = dense_at(2.0, acc.width, &[5.0], &acc.dense_coefficients(), &ts).unwrap();
+        for (t, v) in ts.iter().zip(d) {
+            assert!((v - (1.0 + t.powi(4) / 4.0)).abs() < 3e-14);
+        }
+    }
+
+    #[test]
+    fn misaligned_channels_are_refused() {
+        let r = advance(
+            Trial {
+                time: 0.0,
+                bound: 1.0,
+                proposed_width: 0.1,
+                max_width: 1.0,
+                state: &[1.0],
+                initial_rate: &[1.0, 2.0],
+                relative: &[1e-6],
+                absolute: &[1e-6],
+            },
+            decay,
+        );
+        assert!(r.is_err());
+    }
+}
