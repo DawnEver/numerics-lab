@@ -69,7 +69,7 @@ impl fmt::Display for PointwiseConvergenceError {
 
 impl std::error::Error for PointwiseConvergenceError {}
 
-/// Judge `refined` against `coarse` point by point at tolerance `tol` and normalisation `scale`
+/// Judge `refined` against `coarse` point by point at tolerance `tol` and normalization `scale`
 /// (`None` = peak `|refined|`).
 ///
 /// # Errors
