@@ -1,12 +1,16 @@
-//! Statistics of sampled periodic signals: is a window settled, and how far apart are two last periods?
+//! Statistics of sampled data: is a periodic window settled, how far apart are two last periods, and
+//! how do two scattered result grids compare once on one grid?
 //!
 //! * [`settledness`]: per-cycle ripple and midpoint drift, block drift, midpoint shape, the sweep of
 //!   windows and its verdict -- has a periodic signal stopped carrying its startup transient?
 //! * [`steady`]: the errors of one record's last period against another's, phase-aligned on absolute time.
+//! * [`reference_grid`]: one scattered `(key, abscissa)` grid resampled onto another, ladder-cell
+//!   reconciliation of two runs, and the rolling-median and k-nearest-neighbor outlier masks.
 //!
-//! Nothing here names an application: the inputs are a time grid, samples and a period. Every function
+//! Nothing here names an application: the inputs are sample arrays and their parameters. Every function
 //! refuses a malformed input with a [`StatisticsError`] naming it, never a plausible number.
 
+pub mod reference_grid;
 pub mod settledness;
 pub mod steady;
 
