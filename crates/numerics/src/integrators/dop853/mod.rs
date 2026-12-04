@@ -230,15 +230,27 @@ pub fn advance<E>(
     let mut width = trial.proposed_width.min(trial.max_width).min(span.abs());
     let mut rejected = false;
     loop {
-        let end = if width >= span.abs() {
+        let mut end = if width >= span.abs() {
             trial.bound
         } else {
             trial.time + width.copysign(span)
         };
+        if (end - trial.time).abs() > trial.max_width {
+            end = if span.is_sign_positive() {
+                end.next_down()
+            } else {
+                end.next_up()
+            };
+        }
         let actual = end - trial.time;
         if actual == 0.0 {
             return Err(Dop853Error::Invalid(
-                "the clock cannot represent a smaller DOP853 step",
+                "the clock cannot represent a DOP853 step within the allowed width",
+            ));
+        }
+        if actual.abs() > trial.max_width {
+            return Err(Dop853Error::Invalid(
+                "the rounded DOP853 endpoint exceeds the maximum step width",
             ));
         }
         let mut factor = 1.0 / 3.0;
@@ -345,6 +357,9 @@ impl DenseOutput {
     ///
     /// A non-finite query, extrapolation outside the step, or non-finite state is refused.
     pub fn at(&self, time: f64) -> Result<Vec<f64>, &'static str> {
+        if !(self.start.min(self.end)..=self.start.max(self.end)).contains(&time) {
+            return Err("dense output requires a time within the accepted DOP853 step");
+        }
         let offset = time - self.start;
         let span = self.end - self.start;
         if offset == 0.0 {

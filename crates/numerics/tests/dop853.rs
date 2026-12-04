@@ -9,6 +9,54 @@ fn oscillator(_time: f64, y: &[f64]) -> Result<Vec<f64>, Infallible> {
 }
 
 #[test]
+fn rounding_cannot_exceed_the_width_cap_in_either_direction() {
+    for direction in [-1.0, 1.0] {
+        let time = direction * 9_007_199_254_740_992.0;
+        let trial = |width| Trial {
+            time,
+            bound: time + direction * 16.0,
+            proposed_width: width,
+            max_width: width,
+            state: &[1.0],
+            initial_rate: &[0.0],
+            relative: &[0.0],
+            absolute: &[1.0],
+        };
+        assert!(
+            advance::<Infallible>(trial(1.5), |_, _| panic!("no admissible clock step")).is_err()
+        );
+        let accepted = advance(trial(3.5), |_, _| Ok::<_, Infallible>(vec![0.0]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(accepted.width.to_bits(), (direction * 2.0).to_bits());
+    }
+}
+
+#[test]
+fn dense_output_refuses_a_query_that_only_rounds_to_the_endpoint_fraction() {
+    let step = advance(
+        Trial {
+            time: -1.0,
+            bound: 0.0,
+            proposed_width: 1.0,
+            max_width: 1.0,
+            state: &[1.0],
+            initial_rate: &[0.0],
+            relative: &[0.0],
+            absolute: &[1.0],
+        },
+        |_, _| Ok::<_, Infallible>(vec![0.0]),
+    )
+    .unwrap()
+    .unwrap();
+    let dense = step
+        .dense_output(|_, _| Ok::<_, Infallible>(vec![0.0]))
+        .unwrap();
+    assert_eq!(dense.at(0.0).unwrap(), [1.0]);
+    assert!(dense.at(f64::EPSILON / 4.0).is_err());
+}
+
+#[test]
 fn a_nonrepresentable_trial_stage_retries_without_calling_the_rhs_on_it() {
     let initial = f64::MAX * 0.9999;
     let rate = 1e305;
