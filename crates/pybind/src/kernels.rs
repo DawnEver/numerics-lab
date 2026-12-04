@@ -9,6 +9,7 @@ use numerics::linear::nnls::NnlsError;
 use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1, PyReadonlyArray2};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
+use pyo3::types::PyDict;
 
 type Arr<'py> = Bound<'py, PyArray1<f64>>;
 
@@ -301,8 +302,38 @@ pub fn py_nnls<'py>(
     }
 }
 
+/// `pointwise_convergence(coarse, refined, tol, scale=None)` ->
+/// `{'converged': bool[n], 'deviation': f64[n], 'dropped': int64[k]}`: a quantity sampled at the
+/// same points at two refinements, judged point by point with `deviation = |refined - coarse| /
+/// scale` (`None` = peak `|refined|`, `1.0` = the absolute form). Each refusal is a `ValueError`
+/// naming its cause.
+#[pyfunction]
+#[pyo3(name = "pointwise_convergence", signature = (coarse, refined, tol, scale = None))]
+pub fn py_pointwise_convergence<'py>(
+    py: Python<'py>,
+    coarse: PyReadonlyArray1<'py, f64>,
+    refined: PyReadonlyArray1<'py, f64>,
+    tol: f64,
+    scale: Option<f64>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let (coarse, refined) = (coarse.as_array().to_vec(), refined.as_array().to_vec());
+    let r = numerics::refinement::pointwise_convergence(&coarse, &refined, tol, scale)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let dropped: Vec<i64> = r
+        .dropped
+        .iter()
+        .map(|&i| i64::try_from(i).expect("an index of a Vec fits i64"))
+        .collect();
+    let out = PyDict::new(py);
+    out.set_item("converged", r.converged.into_pyarray(py))?;
+    out.set_item("deviation", r.deviation.into_pyarray(py))?;
+    out.set_item("dropped", dropped.into_pyarray(py))?;
+    Ok(out)
+}
+
 /// Register this file's functions and class on `_native`.
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(py_pointwise_convergence, m)?)?;
     m.add_function(wrap_pyfunction!(py_expm, m)?)?;
     m.add_function(wrap_pyfunction!(py_dense_solve, m)?)?;
     m.add_function(wrap_pyfunction!(py_dense_cond, m)?)?;
