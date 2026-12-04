@@ -28,7 +28,7 @@ use super::{
 /// convergence bar is rejected -- a mix restarts the history, a substitution halves `beta` (floor
 /// [`ALPHA_MIN`]) -- and retried as a relaxed substitution from the last accepted iterate.
 ///
-/// The inner least-squares is the Householder QR [`lstsq`], and the Python runs the SAME
+/// The inner least-squares is the Householder QR `lstsq`, and the Python runs the SAME
 /// algorithm (`householder_lstsq`), so the two walk one trajectory; a numerically singular
 /// triangular factor falls back to the plain Picard image `gx` in both.
 #[derive(Debug, Clone, Copy)]

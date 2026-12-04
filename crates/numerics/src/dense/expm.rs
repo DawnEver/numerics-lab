@@ -4,9 +4,9 @@
 //!
 //! Bit identity needs more than the algorithm: SciPy calls OpenBLAS (`scipy_openblas`, SKYLAKEX kernels on the
 //! reference Xeon W-2223), so each BLAS/LAPACK call below reproduces that kernel's summation order and fused
-//! multiply-adds -- [`gemm`] (one FMA chain over `k`, then `fma(beta, C, acc)`: the small-matrix kernel), [`getrf`]
-//! (`getrf_single`: [`getf2`] up to `2 * GEMM_UNROLL_N` blocking -- left-looking, `ddot` and `dgemv_n` orders,
-//! reciprocal pivot -- else the recursive blocked LU) and [`getrs_t`] (the `trsm` LT/LN kernels' remainder blocking
+//! multiply-adds -- `gemm` (one FMA chain over `k`, then `fma(beta, C, acc)`: the small-matrix kernel), `getrf`
+//! (`getrf_single`: `getf2` up to `2 * GEMM_UNROLL_N` blocking -- left-looking, `ddot` and `dgemv_n` orders,
+//! reciprocal pivot -- else the recursive blocked LU) and `getrs_t` (the `trsm` LT/LN kernels' remainder blocking
 //! with the inverted diagonal). Storage follows the C: column-major work arrays, `swap_cf` the transposing copy.
 //! Sources: OpenBLAS 0.3.30's x86_64 `ddot`, `dgemv_n_4` with its SKYLAKEX microkernel, the generic
 //! `trsm_kernel_LT` / `trsm_kernel_LN`, `getrf_single` and `getrs_single`.

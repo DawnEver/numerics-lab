@@ -15,14 +15,14 @@
 //! The exponential is SciPy's bit for bit ([`crate::dense::expm::expm`] transcribes `scipy.linalg.expm` up to
 //! [`crate::dense::expm::MAX_N`], to round-off past it); a read still differs in its last bits where numpy's BLAS sums the
 //! propagated state and the guard rows in its own order. A
-//! crossing's identity, side and every history's arming are exact; its instant agrees within `tie` [s] (Brent's
+//! crossing's identity, side and every history's arming are exact; its instant agrees within `tie` (s) (Brent's
 //! iterates move with the reads, and a root is only ever located to the tie); an amplitude (a guard's own numeric
 //! coordinate) agrees to the reads' round-off. motronics-studio's `test_an_affine_segment_scan_is_its_golden.py`
 //! holds both bounds.
 //!
 //! # Units
 //!
-//! `start`, `grid`, `tie` [s]; `system` [1/s]; each guard's values, threshold and certificate in its own coordinate.
+//! `start`, `grid`, `tie` (s); `system` (1/s); each guard's values, threshold and certificate in its own coordinate.
 
 use crate::dense::expm::{expm, ExpmError};
 use crate::nonlinear::roots::{brentq, BrentError};
@@ -466,7 +466,7 @@ pub struct Crossings {
     pub sides: Vec<i8>,
 }
 
-/// `_arrival_root`: an actually nonpositive bound within `tie` [s] of the arrival, never Brent's bare iterate.
+/// `_arrival_root`: an actually nonpositive bound within `tie` (s) of the arrival, never Brent's bare iterate.
 fn arrival_root<F>(
     mut function: F,
     mut left: f64,

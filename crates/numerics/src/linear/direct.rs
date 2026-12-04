@@ -559,7 +559,7 @@ fn transpose_map(n: usize, indptr: &[u32], indices: &[u32]) -> Option<Vec<usize>
     Some(out)
 }
 
-/// A sparse direct factorization: the supernodal [`Kernel`], behind a Schur-complement border
+/// A sparse direct factorization: the supernodal `Kernel`, behind a Schur-complement border
 /// when the operator carries DENSE rows/columns.
 ///
 /// # Why the border, measured (2026-09-26)
@@ -571,7 +571,7 @@ fn transpose_map(n: usize, indptr: &[u32], indices: &[u32]) -> Option<Vec<usize>
 /// SuperLU. Eliminating the dense indices through their `k x k` Schur complement leaves the kernel
 /// the purely sparse field block it is fast on, for `k` extra back-substitutions per refactor.
 ///
-/// Every public method keeps the [`Kernel`] contract: the pattern is checked on refactor, a
+/// Every public method keeps the `Kernel` contract: the pattern is checked on refactor, a
 /// solve before a factor is refused, and a solve is refined once against the FULL operator.
 pub struct DirectFactorization<T: Scalar = f64> {
     /// The full operator, values updated per refactor (the outer refinement's residual).

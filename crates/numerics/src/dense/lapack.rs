@@ -2,7 +2,7 @@
 //! links calls them (MEASURED against numpy by motronics-studio's
 //! `tests/unit/laplace/control/test_a_wide_algebraic_loop_solves_natively_as_python.py`).
 //!
-//! * [`solve`]: `dgesv` = OpenBLAS `getrf_single` (the [`super::expm`] transcription, `getf2` at these sizes) then
+//! * [`solve`]: `dgesv` = OpenBLAS `getrf_single` (the [`expm`](mod@super::expm) transcription, `getf2` at these sizes) then
 //!   `getrs_N_single` for one right-hand side: the row interchanges, `trsv_NLU` and `trsv_NUN` (each update one
 //!   `daxpy` FMA, each diagonal a division).
 //! * [`cond`]: `s[0] / s[-1]` of `dgesdd(JOBZ='N')`'s singular values, transcribed for `n <= 2` only -- `dgebd2`'s

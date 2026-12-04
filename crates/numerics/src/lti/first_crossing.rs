@@ -15,13 +15,13 @@
 //!
 //! * the lattice: bit for bit, given the spectrum `(|lambda|, Re lambda)` of the system the caller computed
 //!   (`np.linalg.eigvals`) -- every step is scalar;
-//! * the crossing's identity and side: exact; its instant: within the march's tie [s]. [`crate::dense::expm::expm`] is
+//! * the crossing's identity and side: exact; its instant: within the march's tie (s). [`crate::dense::expm::expm`] is
 //!   `scipy.linalg.expm` bit for bit (up to [`crate::dense::expm::MAX_N`]), and the propagators share the Python's span key
 //!   ([`span_key`]); numpy's BLAS still sums `propagator @ z` in its own order, so a sample may differ at round-off.
 //!
 //! # Units
 //!
-//! `span`, the lattice and the instant [s]; `system` [1/s]; each guard's row, offset and band in its own coordinate
+//! `span`, the lattice and the instant (s); `system` (1/s); each guard's row, offset and band in its own coordinate
 //! (`a_v` V + `a_i` A).
 
 // The kernels index as the Python they transcribe does, so one reads against the other line by line.
@@ -43,13 +43,13 @@ pub const RADIANS_PER_SAMPLE: f64 = 0.5;
 pub const DECAYED: f64 = 40.0;
 /// `_BRACKET_NODES`: the intervals a bracketed lattice interval is split into, the interpolant's degree.
 pub const BRACKET_NODES: usize = 16;
-/// `consistency.CROSSING_XTOL` [s]: the placement's absolute tolerance.
+/// `consistency.CROSSING_XTOL` (s): the placement's absolute tolerance.
 pub const CROSSING_XTOL: f64 = 1e-18;
-/// `scipy.optimize.brentq`'s default `xtol` [s], which the slope minimum's bracket uses.
+/// `scipy.optimize.brentq`'s default `xtol` (s), which the slope minimum's bracket uses.
 const SCIPY_XTOL: f64 = 2e-12;
 /// `scipy.optimize.brentq`'s default `rtol` (`4 eps`), also the placement's.
 const BRENT_RTOL: f64 = 4.0 * f64::EPSILON;
-/// Roots within this fraction of `max(1, span)` [s] of the first are the same instant.
+/// Roots within this fraction of `max(1, span)` (s) of the first are the same instant.
 const SAME_INSTANT: f64 = 1e-15;
 
 /// Why a crossing could not be located; the Python raises the same (`ValueError` / `RuntimeError`).
