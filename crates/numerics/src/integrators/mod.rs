@@ -22,6 +22,9 @@
 use crate::weights::{DerivativeWeights, NEWMARK_BETA, NEWMARK_GAMMA};
 use std::fmt;
 
+mod readback;
+pub use readback::{bdf_rates, bdf_row, BdfRow};
+
 /// Every way an integrator can refuse.
 #[derive(Debug, Clone, PartialEq)]
 pub enum IntegratorError {
