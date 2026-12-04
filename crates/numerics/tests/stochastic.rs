@@ -1,8 +1,38 @@
 use std::convert::Infallible;
 
 use numerics::integrators::stochastic::{
-    euler_maruyama, milstein, milstein_with_integrals, Coefficients, Step, StepError,
+    euler_maruyama, milstein, milstein_with_integrals, replay, Coefficients, Step, StepError,
 };
+
+#[test]
+fn a_nonuniform_replay_resumes_identically_from_an_observed_state() {
+    let times = [2.0, 2.25, 3.0, 3.5];
+    let increments = [vec![0.5], vec![-0.25], vec![0.125]];
+    let advance = |_: usize, step: Step<'_>| {
+        euler_maruyama(step, |_, _| {
+            Ok::<_, Infallible>(Coefficients {
+                drift: vec![2.0],
+                diffusion: vec![vec![3.0]],
+            })
+        })
+    };
+    let full = replay(&times, &increments, vec![1.0], advance).unwrap();
+    assert_eq!(full, [vec![1.0], vec![3.0], vec![3.75], vec![5.125]]);
+    let tail = replay(&times[1..], &increments[1..], full[1].clone(), advance).unwrap();
+    assert_eq!(tail.as_slice(), &full[1..]);
+}
+
+#[test]
+fn a_malformed_later_interval_refuses_the_entire_replay_before_the_first_step() {
+    let times = [0.0, 1.0, 2.0];
+    let increments = [vec![0.5], vec![0.25, 0.125]];
+    assert!(
+        replay::<Infallible>(&times, &increments, vec![0.0], |_, _| {
+            panic!("must validate the complete path first")
+        })
+        .is_err()
+    );
+}
 
 #[test]
 fn noncommuting_diffusion_distinguishes_the_ordered_cross_integrals() {

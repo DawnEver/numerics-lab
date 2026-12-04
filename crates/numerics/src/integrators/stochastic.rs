@@ -51,6 +51,69 @@ fn finite(values: &[f64]) -> bool {
     values.iter().all(|value| value.is_finite())
 }
 
+/// Replay a full recorded path or a restart slice; the output includes the initial state.
+///
+/// `advance` receives the interval index, so it can read the matching recorded iterated
+/// integrals for Milstein. It never receives RNG state. The complete clock and Wiener
+/// channel grid are checked before the first coefficient evaluation.
+///
+/// # Errors
+/// Refuses malformed paths, a step refusal, or an output that changes shape or is not finite.
+pub fn replay<E>(
+    times: &[f64],
+    increments: &[Vec<f64>],
+    initial: Vec<f64>,
+    mut advance: impl FnMut(usize, Step<'_>) -> Result<Vec<f64>, StepError<E>>,
+) -> Result<Vec<Vec<f64>>, StepError<E>> {
+    let Some(&start) = times.first() else {
+        return Err(StepError::Invalid(
+            "supply at least one time for the replay",
+        ));
+    };
+    if !start.is_finite()
+        || initial.is_empty()
+        || !finite(&initial)
+        || times.len() - 1 != increments.len()
+        || times.windows(2).any(|t| {
+            let dt = t[1] - t[0];
+            !dt.is_finite() || dt <= 0.0
+        })
+    {
+        return Err(StepError::Invalid("supply a finite initial state and increasing times with one increment row per interval"));
+    }
+    if increments.first().is_some_and(|first| {
+        first.is_empty()
+            || increments
+                .iter()
+                .any(|row| row.len() != first.len() || !finite(row))
+    }) {
+        return Err(StepError::Invalid(
+            "replay needs the same finite Wiener channels on every interval",
+        ));
+    }
+    let dimension = initial.len();
+    let mut states = Vec::with_capacity(times.len());
+    states.push(initial);
+    for (i, (clock, increments)) in times.windows(2).zip(increments).enumerate() {
+        let next = advance(
+            i,
+            Step {
+                start: clock[0],
+                end: clock[1],
+                state: &states[i],
+                increments,
+            },
+        )?;
+        if next.len() != dimension || !finite(&next) {
+            return Err(StepError::Invalid(
+                "a replay step must return a finite state with the original shape",
+            ));
+        }
+        states.push(next);
+    }
+    Ok(states)
+}
+
 fn width<E>(step: Step<'_>) -> Result<f64, StepError<E>> {
     let dt = step.end - step.start;
     if dt.is_finite()
