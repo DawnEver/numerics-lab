@@ -192,6 +192,23 @@ fn nonfinite_samples_never_enter_an_accepted_high_order_history() {
 }
 
 #[test]
+fn an_empty_restored_bdf_history_refuses_prepare_and_advance_without_panicking() {
+    for order in 3..=5 {
+        let method = bdf(order);
+        let mut restored = method.start(vec![1.0], 0.0, None, None).unwrap();
+        restored.us.clear();
+        assert!(matches!(
+            method.prepare(&restored, 1.0, 1.0),
+            Err(IntegratorError::EmptyBdfHistory)
+        ));
+        assert!(matches!(
+            method.advance(&restored, vec![2.0], 1.0, 1.0),
+            Err(IntegratorError::EmptyBdfHistory)
+        ));
+    }
+}
+
+#[test]
 fn high_order_bdf_refuses_nonfinite_missing_or_unrepresentable_step_history() {
     let method = bdf(5);
     let start = method.start(vec![-1.0], 0.0, None, None).unwrap();

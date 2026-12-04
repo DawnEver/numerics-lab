@@ -31,6 +31,8 @@ pub enum IntegratorError {
     MissingSecondOrderHistory { name: &'static str },
     /// A non-positive or non-finite step.
     NonPositiveStep { dt: f64 },
+    /// A restored BDF state carries no accepted solution samples.
+    EmptyBdfHistory,
     /// Insufficient accepted step widths for the states in the BDF history.
     MissingBdfHistory { needed: usize, available: usize },
     /// The BDF grid cannot be distinguished or its coefficients cannot be represented.
@@ -59,6 +61,10 @@ impl fmt::Display for IntegratorError {
             Self::NonPositiveStep { dt } => {
                 write!(f, "the step dt must be finite and positive; got {dt}")
             }
+            Self::EmptyBdfHistory => write!(
+                f,
+                "BDF needs an accepted solution sample; restore the checkpoint history or start with an initial value"
+            ),
             Self::MissingBdfHistory { needed, available } => write!(
                 f,
                 "BDF needs {needed} accepted step widths for this history, got {available}; \

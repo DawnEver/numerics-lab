@@ -69,8 +69,8 @@ impl TimeIntegrator for HighOrderBdf {
         dt: f64,
         t_new: f64,
     ) -> Result<StepForm, IntegratorError> {
+        let latest = state.us.last().ok_or(IntegratorError::EmptyBdfHistory)?;
         let order = usize::from(self.order()).min(state.us.len());
-        let latest = state.last_u();
         let needed = order - 1;
         let available = state.steps.len();
         if available < needed {
@@ -107,7 +107,8 @@ impl TimeIntegrator for HighOrderBdf {
         t_new: f64,
     ) -> Result<IntegratorState, IntegratorError> {
         check_dt(dt)?;
-        check_len(state.last_u(), &u_new)?;
+        let latest = state.us.last().ok_or(IntegratorError::EmptyBdfHistory)?;
+        check_len(latest, &u_new)?;
         check_sample(&u_new)?;
         let capacity = usize::from(self.order());
         Ok(IntegratorState {
