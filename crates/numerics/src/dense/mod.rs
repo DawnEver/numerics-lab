@@ -6,9 +6,11 @@
 //!
 //! Moved here from motronics-studio's `core_num` crate on 2026-11-19 (the family's one numerics engine).
 
+pub mod equilibrated;
 pub mod expm;
 pub mod lapack;
 pub mod matrix;
+pub mod symmetric;
 
 pub use expm::{expm, ExpmError, MAX_N as EXPM_BIT_IDENTICAL_MAX_N};
 pub use lapack::{cond, solve, CondError, COND_MAX_N};
