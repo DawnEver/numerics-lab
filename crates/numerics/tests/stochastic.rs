@@ -1,6 +1,44 @@
 use std::convert::Infallible;
 
-use numerics::integrators::stochastic::{euler_maruyama, milstein, Coefficients, Step, StepError};
+use numerics::integrators::stochastic::{
+    euler_maruyama, milstein, milstein_with_integrals, Coefficients, Step, StepError,
+};
+
+#[test]
+fn noncommuting_diffusion_distinguishes_the_ordered_cross_integrals() {
+    let step = Step {
+        start: 0.0,
+        end: 0.25,
+        state: &[2.0, 0.0],
+        increments: &[0.5, 0.25],
+    };
+    // Columns b_0=(1,0), b_1=(0,x) give D b_1 b_0=(0,1) and D b_0 b_1=(0,0).
+    let evaluate = |_: f64, state: &[f64]| {
+        Ok::<_, Infallible>((
+            Coefficients {
+                drift: vec![0.0, 0.0],
+                diffusion: vec![vec![1.0, 0.0], vec![0.0, state[0]]],
+            },
+            vec![vec![0.0; 4], vec![0.0, 1.0, 0.0, 0.0]],
+        ))
+    };
+    let path = [0.0, 0.09375, 0.03125, -0.09375];
+    let reversed_cross_terms = [0.0, 0.03125, 0.09375, -0.09375];
+    assert_eq!(
+        milstein_with_integrals(step, &path, evaluate).unwrap(),
+        [2.5, 0.59375]
+    );
+    assert_eq!(
+        milstein_with_integrals(step, &reversed_cross_terms, evaluate).unwrap(),
+        [2.5, 0.53125]
+    );
+    assert!(
+        milstein_with_integrals::<Infallible>(step, &path[..3], |_, _| {
+            panic!("malformed path must refuse before evaluation")
+        })
+        .is_err()
+    );
+}
 
 #[test]
 fn replayed_increment_distinguishes_euler_and_milstein() {

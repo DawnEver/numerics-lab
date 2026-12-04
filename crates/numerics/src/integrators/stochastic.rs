@@ -127,8 +127,8 @@ pub fn euler_maruyama<E>(
 ///
 /// The evaluator returns coefficients and the directional derivative `(Db)b` of the
 /// sole diffusion column. This requires no extra random inputs: the Itô iterated
-/// integral is `(ΔW² - dt)/2`. For multiple channels supply iterated integrals to a
-/// multidriver Milstein method; Euler–Maruyama is available when only increments exist.
+/// integral is `(ΔW² - dt)/2`. For multiple channels use [`milstein_with_integrals`];
+/// Euler–Maruyama is available when only increments exist.
 ///
 /// # Errors
 /// Refuses additional channels, invalid inputs or coefficients, evaluator failure, or a nonfinite result.
@@ -138,7 +138,7 @@ pub fn milstein<E>(
 ) -> Result<Vec<f64>, StepError<E>> {
     let dt = width(step)?;
     let &[dw] = step.increments else {
-        return Err(StepError::Invalid("multidriver Milstein needs iterated Itô integrals; choose Euler–Maruyama for increments only"));
+        return Err(StepError::Invalid("multidriver Milstein needs iterated Itô integrals; use milstein_with_integrals or choose Euler–Maruyama for increments only"));
     };
     let (coefficients, directional) =
         evaluate(step.start, step.state).map_err(StepError::Coefficients)?;
@@ -154,5 +154,48 @@ pub fn milstein<E>(
         } else {
             directional[i] * integral
         }
+    })
+}
+
+/// Advance one Milstein step with recorded iterated Itô integrals for all driver pairs.
+///
+/// With `m` drivers the entry `j*m + k` of `integrals` is
+/// `I[j,k] = ∫ (W_j(s) - W_j(start)) dW_k(s)` over the step. The evaluator returns
+/// one directional derivative row per state coordinate, in that same pair order:
+/// `directional[i][j*m+k]` is coordinate `i` of `D b_k · b_j`.
+/// Cross integrals are supplied, never estimated from the Wiener increments. The caller
+/// owns the integrity of the recorded path (including its diagonal and pair identities).
+///
+/// # Errors
+/// Refuses a misaligned or nonfinite path or coefficient array, evaluator failure, or a nonfinite state.
+pub fn milstein_with_integrals<E>(
+    step: Step<'_>,
+    integrals: &[f64],
+    evaluate: impl FnOnce(f64, &[f64]) -> Result<(Coefficients, Vec<Vec<f64>>), E>,
+) -> Result<Vec<f64>, StepError<E>> {
+    let dt = width(step)?;
+    let channels = step.increments.len();
+    if channels.checked_mul(channels) != Some(integrals.len()) || !finite(integrals) {
+        return Err(StepError::Invalid(
+            "supply one finite iterated Itô integral per ordered Wiener pair",
+        ));
+    }
+    let (coefficients, directional) =
+        evaluate(step.start, step.state).map_err(StepError::Coefficients)?;
+    if directional.len() != step.state.len()
+        || directional
+            .iter()
+            .any(|row| row.len() != integrals.len() || !finite(row))
+    {
+        return Err(StepError::Invalid(
+            "supply finite diffusion directional derivatives in state and ordered Wiener-pair order",
+        ));
+    }
+    update(step, dt, coefficients, |i| {
+        directional[i]
+            .iter()
+            .zip(integrals)
+            .map(|(d, integral)| d * integral)
+            .sum()
     })
 }
