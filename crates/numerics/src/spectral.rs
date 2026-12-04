@@ -102,16 +102,27 @@ pub fn fourier_resample(series: &[f64], grid: usize) -> Result<Vec<f64>, Resampl
     if grid == count && finite {
         return Ok(series.to_vec());
     }
-    let mut result = resample_period(series, grid);
-    if finite && result.iter().any(|value| !value.is_finite()) {
+    let scale = if finite {
+        series.iter().map(|value| value.abs()).fold(0.0, f64::max)
+    } else {
+        0.0
+    };
+    let mut result = if scale.is_subnormal() {
+        // Keep intermediate products normal; round to the subnormal grid only at the output.
+        let normalized: Vec<_> = series.iter().map(|sample| sample / scale).collect();
+        resample_period(&normalized, grid)
+            .into_iter()
+            .map(|sample| sample * scale)
+            .collect()
+    } else {
+        resample_period(series, grid)
+    };
+    if scale > 0.0 && result.iter().any(|value| !value.is_finite()) {
         // The open-period coefficient sum need not fit before division by count.
-        let scale = series.iter().map(|value| value.abs()).fold(0.0, f64::max);
-        if scale > 0.0 {
-            let normalized: Vec<_> = series.iter().map(|sample| sample / scale).collect();
-            for (value, reduced) in result.iter_mut().zip(resample_period(&normalized, grid)) {
-                if !value.is_finite() {
-                    *value = reduced * scale;
-                }
+        let normalized: Vec<_> = series.iter().map(|sample| sample / scale).collect();
+        for (value, reduced) in result.iter_mut().zip(resample_period(&normalized, grid)) {
+            if !value.is_finite() {
+                *value = reduced * scale;
             }
         }
     }
@@ -176,6 +187,16 @@ mod tests {
     fn ordinary_peak_normalization_preserves_the_smallest_subnormal() {
         let tiny = f64::from_bits(1);
         assert_eq!(peak_amplitudes(&[tiny, 0.0, -tiny, 0.0]), [tiny, 0.0]);
+    }
+
+    #[test]
+    fn subnormal_interpolation_rounds_once_at_the_output() {
+        let tiny = f64::from_bits(1);
+        // The intermediate knots are +/- tiny * cos(pi/4), which round to +/- tiny.
+        assert_eq!(
+            resampled(&[tiny, 0.0, -tiny, 0.0], 8),
+            [tiny, tiny, 0.0, -tiny, -tiny, -tiny, 0.0, tiny]
+        );
     }
 
     fn sampled(n: usize, wave: impl Fn(f64) -> f64) -> Vec<f64> {
