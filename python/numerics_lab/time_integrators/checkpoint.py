@@ -169,7 +169,7 @@ class ScheduleCheckpointState:
         return {'segment_start': self.segment_start, 'tasks': self.tasks}
 
     @classmethod
-    def from_mapping(cls, data) -> 'ScheduleCheckpointState':
+    def from_mapping(cls, data) -> ScheduleCheckpointState:
         if not isinstance(data, dict) or set(data) != {'segment_start', 'tasks'}:
             msg = 'checkpoint schedule_state must carry exactly segment_start and tasks'
             raise ValueError(msg)
@@ -217,7 +217,7 @@ class StepControlCheckpointState:
         validate_history_json(self.tolerance)
 
     @classmethod
-    def of(cls, points, next_step: float, tolerance) -> 'StepControlCheckpointState':
+    def of(cls, points, next_step: float, tolerance) -> StepControlCheckpointState:
         return cls(
             tuple((float(t), tuple(float(x) for x in np.asarray(u, dtype=float))) for t, u in points),
             float(next_step),
@@ -241,7 +241,7 @@ class StepControlCheckpointState:
         }
 
     @classmethod
-    def from_mapping(cls, data) -> 'StepControlCheckpointState':
+    def from_mapping(cls, data) -> StepControlCheckpointState:
         if (
             not isinstance(data, dict)
             or set(data) != {'points', 'next_step', 'tolerance'}
