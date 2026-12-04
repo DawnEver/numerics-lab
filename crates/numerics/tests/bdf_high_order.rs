@@ -264,12 +264,20 @@ fn high_order_bdf_refuses_nonfinite_missing_or_unrepresentable_step_history() {
         method.prepare(&start, too_short, too_short),
         Err(IntegratorError::DegenerateBdfGrid { .. })
     ));
+    assert_eq!(
+        method.advance(&start, vec![-2.0], too_short, too_short),
+        Err(IntegratorError::DegenerateBdfGrid { dt: too_short })
+    );
     let prior = f64::EPSILON / 4.0;
     let mut history = method.advance(&start, vec![-2.0], prior, prior).unwrap();
     assert!(matches!(
         method.prepare(&history, 1.0, 1.0),
         Err(IntegratorError::DegenerateBdfGrid { .. })
     ));
+    assert_eq!(
+        method.advance(&history, vec![-3.0], 1.0, 1.0),
+        Err(IntegratorError::DegenerateBdfGrid { dt: 1.0 })
+    );
     history.steps.clear();
     let expected = IntegratorError::MissingBdfHistory {
         needed: 1,

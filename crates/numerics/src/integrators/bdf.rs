@@ -109,13 +109,12 @@ impl TimeIntegrator for HighOrderBdf {
         check_sample(&u_new)?;
         let capacity = usize::from(self.order());
         let prior = history_steps(state, capacity.min(state.us.len()))?;
+        // Never publish a checkpoint for a step whose derivative cannot be formed.
+        coefficients(dt, prior)?;
         let retained = tail(&state.us, capacity - 1);
         for old in retained {
             check_len(latest, old)?;
             check_sample(old)?;
-        }
-        for &step in prior {
-            check_dt(step)?;
         }
         Ok(IntegratorState {
             us: retained.iter().cloned().chain(iter::once(u_new)).collect(),
