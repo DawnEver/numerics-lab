@@ -85,6 +85,7 @@ impl std::error::Error for ResampleError {}
 
 /// The open period `series` (N samples) Fourier-interpolated onto `grid >= N` uniform samples of the same period.
 /// An even `N`'s Nyquist coefficient splits in half to both sides, so a band-limited series reads as itself.
+/// On a finite input, grid points coinciding with original samples keep their original values exactly.
 ///
 /// # Errors
 ///
@@ -97,9 +98,12 @@ pub fn fourier_resample(series: &[f64], grid: usize) -> Result<Vec<f64>, Resampl
     if grid < count {
         return Err(ResampleError::Decimation { count, grid });
     }
+    let finite = series.iter().all(|value| value.is_finite());
+    if grid == count && finite {
+        return Ok(series.to_vec());
+    }
     let mut result = resample_period(series, grid);
-    if result.iter().any(|value| !value.is_finite()) && series.iter().all(|value| value.is_finite())
-    {
+    if finite && result.iter().any(|value| !value.is_finite()) {
         // The open-period coefficient sum need not fit before division by count.
         let scale = series.iter().map(|value| value.abs()).fold(0.0, f64::max);
         if scale > 0.0 {
@@ -109,6 +113,20 @@ pub fn fourier_resample(series: &[f64], grid: usize) -> Result<Vec<f64>, Resampl
                     *value = reduced * scale;
                 }
             }
+        }
+    }
+    if finite {
+        // The common knots are multiples of the reciprocal of the greatest common divisor.
+        let (mut shared, mut remainder) = (grid, count);
+        while remainder != 0 {
+            (shared, remainder) = (remainder, shared % remainder);
+        }
+        for (value, &sample) in result
+            .iter_mut()
+            .step_by(grid / shared)
+            .zip(series.iter().step_by(count / shared))
+        {
+            *value = sample;
         }
     }
     Ok(result)
@@ -214,8 +232,22 @@ mod tests {
 
     #[test]
     fn resampling_onto_the_same_count_is_the_identity() {
-        let series = [0.3, -1.0, 0.25, 0.8, -0.1, 0.6];
-        assert_values_t(&resampled(&series, 6), &series);
+        let series = [0.3, -1.0, 0.25, 0.8, -0.1, -0.0];
+        let returned = resampled(&series, 6);
+        assert_eq!(
+            returned.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+            series.map(f64::to_bits)
+        );
+    }
+
+    #[test]
+    fn shared_original_knots_are_exact_even_when_the_grids_are_not_multiples() {
+        let series = [0.3, -1.0, f64::from_bits(1), 0.8, -0.0, 0.6];
+        let returned = resampled(&series, 9);
+        assert_eq!(
+            [returned[0], returned[3], returned[6]].map(f64::to_bits),
+            [series[0], series[2], series[4]].map(f64::to_bits)
+        );
     }
 
     #[test]
