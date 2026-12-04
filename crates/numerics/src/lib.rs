@@ -19,6 +19,7 @@ pub mod marching;
 pub mod nonlinear;
 pub mod refinement;
 pub mod sparse;
+pub mod spectral;
 pub mod statistics;
 pub mod structural;
 pub mod weights;
