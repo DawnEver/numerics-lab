@@ -134,26 +134,21 @@ pub fn fourier_resample(series: &[f64], grid: usize) -> Result<Vec<f64>, Resampl
 
 fn resample_period(series: &[f64], grid: usize) -> Vec<f64> {
     let count = series.len();
-    let spectrum = dft(series, 0..=count / 2);
-    let mut padded = vec![[0.0, 0.0]; grid];
-    padded[0] = spectrum[0];
-    for (i, &[re, im]) in spectrum.iter().enumerate().skip(1) {
-        let value = if 2 * i == count {
-            [0.5 * re, 0.5 * im]
-        } else {
-            [re, im]
-        };
-        padded[i] = [padded[i][0] + value[0], padded[i][1] + value[1]];
-        padded[grid - i] = [
-            padded[grid - i][0] + value[0],
-            padded[grid - i][1] - value[1],
-        ];
+    let mut spectrum = dft(series, 0..=count / 2);
+    let dc = spectrum[0][0];
+    spectrum[0] = [0.0, 0.0];
+    if count.is_multiple_of(2) {
+        let nyquist = &mut spectrum[count / 2];
+        nyquist[0] *= 0.5;
+        nyquist[1] *= 0.5;
     }
     (0..grid)
         .map(|m| {
-            // The opposite wrapped bin gives the positive phase on the padded part of the spectrum.
+            // Each negative bin contributes the conjugate of its positive partner.
+            // Visit only occupied bins, not the zeros of a grid-sized padded spectrum.
             let inverse_bin = if m == 0 { 0 } else { grid - m };
-            forward_bin(grid, inverse_bin, padded.iter().copied())[0] / count as f64
+            let positive = forward_bin(grid, inverse_bin, spectrum.iter().copied())[0];
+            (dc + 2.0 * positive) / count as f64
         })
         .collect()
 }
@@ -257,6 +252,13 @@ mod tests {
             &resampled(&[1.0, -1.0, 1.0, -1.0, 1.0, -1.0], 12),
             &sampled(12, |t| (3.0 * t).cos()),
         );
+    }
+
+    #[test]
+    fn sparse_synthesis_keeps_phase_and_nyquist_on_a_fine_open_grid() {
+        let wave = |t: f64| -0.3 + 0.8 * (t + 0.4).sin() - 0.2 * (3.0 * t).cos();
+        let grid = 1009;
+        assert_values_t(&resampled(&sampled(6, wave), grid), &sampled(grid, wave));
     }
 
     #[test]
