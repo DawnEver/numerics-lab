@@ -27,6 +27,11 @@ _SHIPPED: Final = frozenset({
     'BARE-INTERPRETER',
     'BARE-PYTHON',
     'BARE-TEST-INVOCATION',
+    # Shipped by the shared deny engine with the dev-lab 865e22da relock.
+    'BOXED-CARGO',
+    'HOOKS-ARE-WIRED',
+    'SLEEP-POLL',
+    'TASK-AUTHORITY-FROM-THE-HARNESS',
     'CI-CRON-NEEDS-CONSENT',  # 2026-11-17 dev-lab integrate/main: an HPC CI-cron verb is the user's
     'ENVIRONMENT-THROUGH-DEP',  # gained 2026-11-26 with the dev-lab relock in this PR
     'FAMILY-REPO-IS-CHECKED-OUT',  # gained 2026-11-20 with dev-lab 2adcab2c
