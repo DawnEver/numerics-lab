@@ -55,6 +55,7 @@ _SHIPPED: Final = frozenset({
     'PUSH-REMOTE-DELETE',
     'RECURSIVE-DELETE',  # gained 2026-10-29 with dev-lab e8b8991
     'RECURSIVE-GREP',
+    'RECORDS-NEVER-LAND-IN-SCRATCH',  # rendered by the b7edfd8e relock
     'REPORTS-LIVE-IN-MEMORY',
     'STATUS-VIA-DOORS',
     'SUBAGENT-NO-PUSH',

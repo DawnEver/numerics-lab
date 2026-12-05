@@ -110,6 +110,7 @@ _MECHANISMS: Final = {
             # past its door and a backup copy under output/ or scratch/.
             'LEDGER-WRITES-THROUGH-ITS-DOOR',
             'NO-BACKUP-COPIES',
+            'RECORDS-NEVER-LAND-IN-SCRATCH',  # rendered by the b7edfd8e relock
         ),
         (TestPath('tests/architecture/test_the_agent_guard_is_live.py'),),
     ),
