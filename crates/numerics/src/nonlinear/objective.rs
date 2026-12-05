@@ -269,7 +269,13 @@ pub fn minimize<E>(
 
 #[allow(clippy::cast_precision_loss)]
 fn diagonal_scale(hessian: &[f64], n: usize) -> f64 {
-    let scale = (0..n).map(|i| hessian[i * (n + 1)].abs()).sum::<f64>() / n as f64;
+    let diagonal = (0..n).map(|i| hessian[i * (n + 1)].abs());
+    let peak = diagonal.clone().fold(0.0_f64, f64::max);
+    if peak == 0.0 {
+        return 1.0;
+    }
+    // Form the mean before restoring units: a finite mean can have an overflowing sum.
+    let scale = peak * (diagonal.map(|value| value / peak).sum::<f64>() / n as f64);
     if scale == 0.0 {
         1.0
     } else {

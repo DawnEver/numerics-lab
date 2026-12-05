@@ -12,6 +12,12 @@ const CONTROLS: Controls = Controls {
     minimum_step: 1e-12,
 };
 
+#[test]
+fn diagonal_mean_stays_finite_when_its_sum_overflows() {
+    let large = f64::MAX;
+    assert_eq!(super::diagonal_scale(&[large, 0.0, 0.0, large], 2), large);
+}
+
 fn evaluation(value: f64, gradient: f64, hessian: f64) -> Result<Evaluation, Infallible> {
     Ok(Evaluation {
         value,
