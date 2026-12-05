@@ -119,6 +119,33 @@ mod tests {
     }
 
     #[test]
+    fn fitted_terms_and_intercept_cancel_in_any_order() {
+        // The two fitted terms overflow a running subtotal before the intercept
+        // cancels one of them. Reordering the model must not change the result.
+        let term = f64::from_bits(0x7fe0_0000_0000_0000); // 2^1023
+        for sign in [1.0, -1.0] {
+            let a = sign * term;
+            for terms in [[a, a, -a], [a, -a, a], [-a, a, a]] {
+                assert_eq!(sum(&terms).unwrap().to_bits(), a.to_bits());
+            }
+        }
+    }
+
+    #[test]
+    fn cancellation_crosses_the_normal_subnormal_boundary_in_both_directions() {
+        let high_subnormal = f64::from_bits(f64::MIN_POSITIVE.to_bits() - 1);
+        let least = f64::from_bits(1);
+        assert_eq!(
+            sum(&[high_subnormal, least]).unwrap().to_bits(),
+            f64::MIN_POSITIVE.to_bits()
+        );
+        assert_eq!(
+            sum(&[least, -f64::MIN_POSITIVE]).unwrap().to_bits(),
+            (-high_subnormal).to_bits()
+        );
+    }
+
+    #[test]
     fn rounds_ties_to_even_and_keeps_sticky_bits_across_limbs() {
         let half = 2.0_f64.powi(-53);
         let least = f64::from_bits(1);
@@ -137,13 +164,17 @@ mod tests {
             sum(&[f64::MAX, 2.0_f64.powi(969)]).unwrap().to_bits(),
             f64::MAX.to_bits()
         );
-        assert!(sum(&[f64::MAX, 2.0_f64.powi(970)])
-            .unwrap_err()
-            .to_string()
-            .contains("range"));
-        assert!(sum(&[1.0, f64::NAN])
-            .unwrap_err()
-            .to_string()
-            .contains("term 1"));
+        assert!(
+            sum(&[f64::MAX, 2.0_f64.powi(970)])
+                .unwrap_err()
+                .to_string()
+                .contains("range")
+        );
+        assert!(
+            sum(&[1.0, f64::NAN])
+                .unwrap_err()
+                .to_string()
+                .contains("term 1")
+        );
     }
 }
