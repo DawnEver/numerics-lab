@@ -18,6 +18,21 @@ fn diagonal_mean_stays_finite_when_its_sum_overflows() {
     assert_eq!(super::diagonal_scale(&[large, 0.0, 0.0, large], 2), large);
 }
 
+#[test]
+fn finite_unshifted_step_does_not_need_a_representable_shift_cap() {
+    let curvature = 1e308;
+    let energy = |x: f64| (0.5 * x) * (curvature * x);
+    let result = minimize(
+        vec![1e-154],
+        CONTROLS,
+        |x| evaluation(energy(x[0]), curvature * x[0], curvature),
+        |x| Some(energy(x[0])),
+    )
+    .unwrap();
+    assert_eq!(result.stop, Stop::Converged);
+    assert!(result.point[0].abs() < 1e-160);
+}
+
 fn evaluation(value: f64, gradient: f64, hessian: f64) -> Result<Evaluation, Infallible> {
     Ok(Evaluation {
         value,

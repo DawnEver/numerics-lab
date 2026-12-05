@@ -207,13 +207,8 @@ pub fn minimize<E>(
                 stop: Stop::Converged,
             });
         }
-        let scale = diagonal_scale(&hessian, n);
-        let floor = controls.initial_relative_shift * scale;
-        let cap = controls.maximum_relative_shift * scale;
-        if !cap.is_finite() || floor == 0.0 {
-            return Err(Error::InvalidShiftScale { iteration });
-        }
-        let Some((step, slope)) = descent(&hessian, &gradient, floor, cap, controls.shift_growth)
+        let Some((step, slope)) = descent(&hessian, &gradient, controls)
+            .map_err(|()| Error::InvalidShiftScale { iteration })?
         else {
             return Ok(Solution {
                 point,
@@ -286,29 +281,36 @@ fn diagonal_scale(hessian: &[f64], n: usize) -> f64 {
 fn descent(
     hessian: &[f64],
     gradient: &[f64],
-    floor: f64,
-    cap: f64,
-    growth: f64,
-) -> Option<(Vec<f64>, f64)> {
-    let mut shifted = hessian.to_vec();
+    controls: Controls,
+) -> Result<Option<(Vec<f64>, f64)>, ()> {
     let rhs: Vec<f64> = gradient.iter().map(|g| -g).collect();
     let n = gradient.len();
-    let mut shift = 0.0_f64;
+    let direction = |matrix: &[f64]| {
+        let step = dense::solve(matrix, n, &rhs)?;
+        let slope: f64 = gradient.iter().zip(&step).map(|(g, p)| g * p).sum();
+        (slope.is_finite() && slope < 0.0).then_some((step, slope))
+    };
+    if let Some(step) = direction(hessian) {
+        return Ok(Some(step));
+    }
+
+    let scale = diagonal_scale(hessian, n);
+    let mut shift = controls.initial_relative_shift * scale;
+    let cap = controls.maximum_relative_shift * scale;
+    if !cap.is_finite() || shift == 0.0 {
+        return Err(());
+    }
+    let mut shifted = hessian.to_vec();
     loop {
         for i in (0..hessian.len()).step_by(n + 1) {
             shifted[i] = hessian[i] + shift;
         }
-        if let Some(step) =
-            dense::solve(&shifted, n, &rhs).filter(|p| p.iter().all(|v| v.is_finite()))
-        {
-            let slope: f64 = gradient.iter().zip(&step).map(|(g, p)| g * p).sum();
-            if slope.is_finite() && slope < 0.0 {
-                return Some((step, slope));
-            }
+        if let Some(step) = direction(&shifted) {
+            return Ok(Some(step));
         }
-        let next = (growth * shift).max(floor);
+        let next = controls.shift_growth * shift;
         if next > cap || next <= shift {
-            return None;
+            return Ok(None);
         }
         shift = next;
     }
