@@ -28,6 +28,7 @@ mod budget;
 pub mod circle_root;
 mod convergence;
 pub mod illinois;
+pub mod levenberg_marquardt;
 mod local;
 mod newton;
 mod picard;
