@@ -316,8 +316,8 @@ fn descent(
         if let Some(step) = direction(&shifted) {
             return Ok(Some(step));
         }
-        let next = controls.shift_growth * shift;
-        if next > cap || next <= shift {
+        let next = (controls.shift_growth * shift).min(cap);
+        if next <= shift {
             return Ok(None);
         }
         shift = next;

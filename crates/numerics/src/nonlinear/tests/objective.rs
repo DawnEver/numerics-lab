@@ -70,6 +70,24 @@ fn indefinite_hessian_shifts_instead_of_ascending() {
 }
 
 #[test]
+fn descent_tries_the_shift_cap_when_geometric_growth_would_skip_it() {
+    let energy = |x: f64| x.powi(4) / 4.0 - x.powi(2) / 2.0;
+    let solved = minimize(
+        vec![0.25],
+        Controls {
+            initial_relative_shift: 0.75,
+            maximum_relative_shift: 1.25,
+            ..CONTROLS
+        },
+        |x| evaluation(energy(x[0]), x[0].powi(3) - x[0], 3.0 * x[0].powi(2) - 1.0),
+        |x| Some(energy(x[0])),
+    )
+    .unwrap();
+    assert_eq!(solved.stop, Stop::Converged);
+    assert!((solved.point[0] - 1.0).abs() < 1e-6);
+}
+
+#[test]
 fn domain_trial_backtracks_then_reports_line_search_exhaustion() {
     let energy = |x: f64| (x + 1.0).powi(2);
     let mut first_trials = Vec::new();
