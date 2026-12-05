@@ -237,6 +237,14 @@ pub fn minimize<E>(
                 .zip(&step)
                 .map(|(x, p)| x + alpha * p)
                 .collect();
+            if trial == point {
+                // A smaller step cannot move any coordinate once all have rounded back.
+                return Ok(Solution {
+                    point,
+                    iterations: iteration,
+                    stop: Stop::BacktrackLimit,
+                });
+            }
             if trial.iter().all(|v| v.is_finite())
                 && trial_value(&trial)
                     .is_some_and(|v| v.is_finite() && v <= value + controls.armijo * alpha * slope)

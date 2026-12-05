@@ -120,6 +120,24 @@ fn exhausted_shift_and_iteration_budgets_are_distinct() {
 }
 
 #[test]
+fn a_step_rounded_back_to_the_current_point_is_not_accepted() {
+    let origin = 2_f64.powi(53);
+    let solved = minimize(
+        vec![origin],
+        Controls {
+            relative_tolerance: 0.0,
+            ..CONTROLS
+        },
+        |_| evaluation(1.0, -0.5, 1.0),
+        |_| panic!("an unchanged point must not be evaluated as a trial"),
+    )
+    .unwrap();
+    assert_eq!(solved.point, vec![origin]);
+    assert_eq!(solved.iterations, 0);
+    assert_eq!(solved.stop, Stop::BacktrackLimit);
+}
+
+#[test]
 fn invalid_controls_and_nonfinite_current_derivatives_refuse() {
     assert!(matches!(
         minimize(
