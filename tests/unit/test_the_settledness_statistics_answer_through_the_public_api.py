@@ -12,7 +12,7 @@ import pytest
 from numerics_lab import statistics
 
 
-def _centred_cosine(n: int, periods: int, offset: float, amp: float) -> tuple[np.ndarray, np.ndarray]:
+def _centered_cosine(n: int, periods: int, offset: float, amp: float) -> tuple[np.ndarray, np.ndarray]:
     """``n`` (odd) samples a period, each cycle symmetric about its peak sample: ripple ``amp (1 + cos(pi / n))``."""
     t = np.arange(periods * n + 1, dtype=float) / n
     return t, offset + amp * np.cos(2 * np.pi * (t - (n - 1) / (2 * n)))
@@ -20,7 +20,7 @@ def _centred_cosine(n: int, periods: int, offset: float, amp: float) -> tuple[np
 
 def test_a_cosine_has_its_exact_envelope_and_no_drift() -> None:
     n = 401
-    t, y = _centred_cosine(n, 10, 3.0, 2.0)
+    t, y = _centered_cosine(n, 10, 3.0, 2.0)
     ripple, drift = statistics.settled_cycle_envelope(t, y, 1.0)
     assert ripple == pytest.approx(2.0 * (1.0 + np.cos(np.pi / n)), abs=1e-12)  # dimensionless
     assert drift == pytest.approx(0.0, abs=1e-12)  # dimensionless
@@ -42,7 +42,7 @@ def test_a_ramp_is_a_ramp_and_the_verdict_reads_the_end_medians() -> None:
 
 
 def test_a_sweep_of_a_decaying_offset_settles() -> None:
-    t, y = _centred_cosine(201, 40, 0.0, 1.0)
+    t, y = _centered_cosine(201, 40, 0.0, 1.0)
     y = y + 5.0 * np.exp(-t / 4.0)
     rows = statistics.settled_sweep_windows(t, y, 1.0, 4.0, 2.0)
     assert len(rows) == 19

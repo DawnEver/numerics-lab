@@ -129,7 +129,7 @@ fn a_non_positive_tolerance_is_refused() {
 fn a_non_positive_scale_is_refused_given_or_derived() {
     let err = pointwise_convergence(&[1.0], &[1.0], 1e-3, Some(0.0)).unwrap_err();
     assert!(matches!(err, E::NonPositiveScale { .. }));
-    // An identically zero refined reference has no peak to normalise by.
+    // An identically zero refined reference has no peak to normalize by.
     let err = pointwise_convergence(&[0.0, 0.0], &[0.0, 0.0], 1e-3, None).unwrap_err();
     assert_eq!(err, E::NonPositiveScale { scale: 0.0 });
     assert!(err.to_string().contains("peak |refined|"));

@@ -1,15 +1,35 @@
 //! `numerics::statistics` on `_native`: float64 arrays in, floats, tuples and dicts out; a refusal is a
 //! `ValueError` carrying the kernel's own text.
 
+use numerics::statistics::reference_grid::{
+    local_spikes, reconcile, resample, spatial_outliers, Deviation, Ladder, Reach,
+};
 use numerics::statistics::settledness as st;
 use numerics::statistics::steady::{last_period_errors, PeriodicRecord};
 use numerics::statistics::StatisticsError;
-use numpy::{PyReadonlyArray1, PyReadonlyArray2};
+use numpy::{IntoPyArray, PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 type Row = (f64, f64, f64, f64, f64, f64, f64);
+type Mask<'py> = Bound<'py, PyArray1<bool>>;
+type Resampled<'py> = (Bound<'py, PyArray2<f64>>, Vec<(Option<&'static str>, bool)>);
+/// The rows of an `n x N` array, refusing any other column count.
+fn rows<const N: usize>(a: &PyReadonlyArray2<'_, f64>) -> PyResult<Vec<[f64; N]>> {
+    let v = a.as_array();
+    if v.ncols() != N {
+        return Err(PyValueError::new_err(format!(
+            "expected an n x {N} array, got {} x {}",
+            v.nrows(),
+            v.ncols()
+        )));
+    }
+    Ok(v.rows()
+        .into_iter()
+        .map(|r| std::array::from_fn(|j| r[j]))
+        .collect())
+}
 
 fn refuse(e: &StatisticsError) -> PyErr {
     PyValueError::new_err(e.to_string())
@@ -208,6 +228,113 @@ pub fn py_steady_last_period_errors<'py>(
     Ok(out)
 }
 
+/// `reference_snap_torques(x, step, offset)` -> each `x` on its nearest rung of `offset + i * step`,
+/// ties to the even rung.
+#[pyfunction]
+pub fn reference_snap_torques<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray1<'py, f64>,
+    step: f64,
+    offset: f64,
+) -> PyResult<Bound<'py, PyArray1<f64>>> {
+    let ladder = Ladder { step, offset };
+    let x = x.as_array();
+    Ok(x.iter()
+        .map(|&t| ladder.snap(t))
+        .collect::<Vec<_>>()
+        .into_pyarray(py))
+}
+
+/// `reference_reconcile(a, b, step, offset, tolerance)` -> `(keep_a, keep_b)` over `n x 3` rows
+/// `[key, x, value]`: a row is dropped when it exceeds the other run's cell median by `tolerance`.
+#[pyfunction]
+pub fn reference_reconcile<'py>(
+    py: Python<'py>,
+    a: PyReadonlyArray2<'py, f64>,
+    b: PyReadonlyArray2<'py, f64>,
+    step: f64,
+    offset: f64,
+    tolerance: f64,
+) -> PyResult<(Mask<'py>, Mask<'py>)> {
+    let (a, b) = (rows::<3>(&a)?, rows::<3>(&b)?);
+    let ladder = Ladder { step, offset };
+    let (a, b) = py.detach(|| reconcile(&a, &b, ladder, tolerance));
+    Ok((a.into_pyarray(py), b.into_pyarray(py)))
+}
+
+/// `reference_local_spikes(rows, key_atol, half_window, threshold, multiplicative)` -> the spike mask
+/// over `n x 3` rows `[key, x, value]`; `threshold` is a factor when `multiplicative`, else absolute.
+#[pyfunction]
+pub fn reference_local_spikes<'py>(
+    py: Python<'py>,
+    data: PyReadonlyArray2<'py, f64>,
+    key_atol: f64,
+    half_window: usize,
+    threshold: f64,
+    multiplicative: bool,
+) -> PyResult<Mask<'py>> {
+    let data = rows::<3>(&data)?;
+    let deviation = if multiplicative {
+        Deviation::Factor(threshold)
+    } else {
+        Deviation::Absolute(threshold)
+    };
+    Ok(py
+        .detach(|| local_spikes(&data, key_atol, half_window, deviation))
+        .map_err(|e| refuse(&e))?
+        .into_pyarray(py))
+}
+
+/// `reference_spatial_outliers(rows, abs_tol, k)` -> the outlier mask over `n x 3` rows `[x, y, value]`
+/// against the median of each row's `k` nearest neighbors in the normalized plane.
+#[pyfunction]
+pub fn reference_spatial_outliers<'py>(
+    py: Python<'py>,
+    data: PyReadonlyArray2<'py, f64>,
+    abs_tol: f64,
+    k: usize,
+) -> PyResult<Mask<'py>> {
+    let data = rows::<3>(&data)?;
+    Ok(py
+        .detach(|| spatial_outliers(&data, abs_tol, k))
+        .map_err(|e| refuse(&e))?
+        .into_pyarray(py))
+}
+
+/// `reference_grid_resample(source, columns, reference, key_atol, below_budget)` -> `(values, status)`:
+/// `values` is `len(columns) x len(reference)` (NaN where unreached) and `status` one
+/// `(miss_reason | None, extrapolated)` per reference row, the reason one of `speed_not_solved`,
+/// `below_source_range`, `above_source_range`. `source` and `reference` are `n x 2` rows `[key, x]`.
+#[pyfunction]
+pub fn reference_grid_resample<'py>(
+    py: Python<'py>,
+    source: PyReadonlyArray2<'py, f64>,
+    columns: Vec<PyReadonlyArray1<'py, f64>>,
+    reference: PyReadonlyArray2<'py, f64>,
+    key_atol: f64,
+    below_budget: f64,
+) -> PyResult<Resampled<'py>> {
+    let (source, reference) = (rows::<2>(&source)?, rows::<2>(&reference)?);
+    let columns: Vec<Vec<f64>> = columns.iter().map(|c| c.as_array().to_vec()).collect();
+    let columns: Vec<&[f64]> = columns.iter().map(Vec::as_slice).collect();
+    let (values, reach) = py
+        .detach(|| resample(&source, &columns, &reference, key_atol, below_budget))
+        .map_err(|e| refuse(&e))?;
+    let status = reach
+        .into_iter()
+        .map(|r| match r {
+            Reach::Solved => (None, false),
+            Reach::Extrapolated => (None, true),
+            Reach::KeyNotSolved => (Some("speed_not_solved"), false),
+            Reach::BelowSourceRange => (Some("below_source_range"), false),
+            Reach::AboveSourceRange => (Some("above_source_range"), false),
+        })
+        .collect();
+    let values =
+        PyArray2::from_vec2(py, &values).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    Ok((values, status))
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(py_settled_cycle_envelope, m)?)?;
     m.add_function(wrap_pyfunction!(py_settled_per_cycle_drift, m)?)?;
@@ -215,5 +342,10 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(py_settled_verdict, m)?)?;
     m.add_function(wrap_pyfunction!(py_settled_sweep_windows, m)?)?;
     m.add_function(wrap_pyfunction!(py_steady_last_period_errors, m)?)?;
+    m.add_function(wrap_pyfunction!(reference_grid_resample, m)?)?;
+    m.add_function(wrap_pyfunction!(reference_snap_torques, m)?)?;
+    m.add_function(wrap_pyfunction!(reference_reconcile, m)?)?;
+    m.add_function(wrap_pyfunction!(reference_local_spikes, m)?)?;
+    m.add_function(wrap_pyfunction!(reference_spatial_outliers, m)?)?;
     Ok(())
 }

@@ -25,7 +25,9 @@
 use std::fmt;
 
 mod budget;
+pub mod circle_root;
 mod convergence;
+pub mod illinois;
 mod local;
 mod newton;
 mod picard;
