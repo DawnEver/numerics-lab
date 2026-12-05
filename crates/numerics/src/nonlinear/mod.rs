@@ -30,6 +30,7 @@ mod convergence;
 pub mod illinois;
 mod local;
 mod newton;
+pub mod objective;
 mod picard;
 mod quasi;
 pub mod roots;
