@@ -49,3 +49,29 @@ fn a_dense_product_and_its_shape_refusals() {
     assert!(matches!(Dense::new(2, 2, vec![1.0]), Err(ShapeError(_))));
     assert!(a.mul(&Dense::zeros(3, 1)).is_err());
 }
+
+/// Wilkinson's growth matrix: partial pivoting doubles the last column every step, so at n = 60 the LU backward error
+/// is far above 1e-10 although no pivot is zero -- the near-singular refusal the plain solve cannot make.
+#[test]
+fn backward_checked_solve_refuses_what_the_plain_solve_returns() {
+    let n = 60;
+    let mut a = vec![0.0; n * n];
+    for i in 0..n {
+        a[i * n + i] = 1.0;
+        a[i * n + n - 1] = 1.0;
+        for j in 0..i {
+            a[i * n + j] = -1.0;
+        }
+    }
+    let b: Vec<f64> = (0..n).map(|i| ((i * 7 % 11) as f64) - 5.0).collect();
+    assert!(numerics::dense::solve(&a, n, &b).is_some());
+    assert!(numerics::dense::solve_backward_checked(&a, n, &b, 1e-10).is_none());
+    assert!(numerics::dense::solve_backward_checked(&a, n, &b, 1.0).is_some());
+    let x = numerics::dense::solve_backward_checked(&[2.0, 1.0, 1.0, 3.0], 2, &[3.0, 5.0], 1e-10)
+        .unwrap();
+    assert!((x[0] - 0.8).abs() < 1e-15 && (x[1] - 1.4).abs() < 1e-15);
+    assert!(
+        numerics::dense::solve_backward_checked(&[1.0, 2.0, 2.0, 4.0], 2, &[1.0, 2.0], 1e-10)
+            .is_none()
+    );
+}

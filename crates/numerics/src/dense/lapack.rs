@@ -11,6 +11,31 @@
 
 use super::expm::{getrf, ExpmError};
 
+/// [`solve`] with a near-singular refusal: `None` also when the solution is not finite or its relative backward
+/// error `max_i |Ax - b|_i / max_i (|A||x| + |b|)_i` exceeds `max_backward_error` -- the systems a pivot threshold
+/// would refuse although no pivot is exactly zero (pivot growth, overflow). The motronics geometry crate's fits use
+/// `1e-10` (D79 move of its `solve_dense`).
+#[must_use]
+pub fn solve_backward_checked(
+    a: &[f64],
+    n: usize,
+    b: &[f64],
+    max_backward_error: f64,
+) -> Option<Vec<f64>> {
+    let x = solve(a, n, b)?;
+    if !x.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let (mut residual, mut scale) = (0.0_f64, 0.0_f64);
+    for (row, rhs) in a.chunks_exact(n).zip(b) {
+        let ax: f64 = row.iter().zip(&x).map(|(a, x)| a * x).sum();
+        let size_ax: f64 = row.iter().zip(&x).map(|(a, x)| (a * x).abs()).sum();
+        residual = residual.max((ax - rhs).abs());
+        scale = scale.max(size_ax + rhs.abs());
+    }
+    (residual <= max_backward_error * scale.max(f64::MIN_POSITIVE)).then_some(x)
+}
+
 /// The largest `n` [`cond`] is transcribed for.
 pub const COND_MAX_N: usize = 2;
 
