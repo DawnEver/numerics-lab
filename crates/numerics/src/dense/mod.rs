@@ -9,8 +9,8 @@
 pub mod expm;
 pub mod lapack;
 pub mod matrix;
-mod symmetric_eigen;
 pub mod pencil;
+mod symmetric_eigen;
 
 pub use expm::{expm, ExpmError, MAX_N as EXPM_BIT_IDENTICAL_MAX_N};
 pub use lapack::{cond, solve, solve_backward_checked, CondError, COND_MAX_N};

@@ -388,6 +388,45 @@ impl<T: Scalar> Csr<T> {
         (self.n_rows, self.n_cols)
     }
 
+    /// The transpose `Aᵀ`, in `O(nnz + n_cols)` by a counting sort on columns.
+    ///
+    /// Walking the rows in ascending order and scattering each entry into its column's slot keeps
+    /// every output row's columns ascending and unique, so the result satisfies
+    /// [`Csr::check_invariants`] by construction -- the adjoint of a solve (`Aᵀ λ = w`) needs no
+    /// caller-side copy through a [`Coo`].
+    #[must_use]
+    pub fn transpose(&self) -> Self {
+        let mut indptr = vec![0_u32; self.n_cols + 1];
+        for &col in &self.indices {
+            indptr[col as usize + 1] += 1;
+        }
+        for i in 0..self.n_cols {
+            indptr[i + 1] += indptr[i];
+        }
+        let mut next: Vec<u32> = indptr[..self.n_cols].to_vec();
+        let mut indices = vec![0_u32; self.indices.len()];
+        let mut values = self.values.clone();
+        for row in 0..self.n_rows {
+            let span = self.indptr[row] as usize..self.indptr[row + 1] as usize;
+            for (&col, &value) in self.indices[span.clone()].iter().zip(&self.values[span]) {
+                let slot = next[col as usize] as usize;
+                // Row indices fit u32: the CSR invariant bounds n_rows by the u32 indptr.
+                #[allow(clippy::cast_possible_truncation)]
+                let row_index = row as u32;
+                indices[slot] = row_index;
+                values[slot] = value;
+                next[col as usize] += 1;
+            }
+        }
+        Self {
+            n_rows: self.n_cols,
+            n_cols: self.n_rows,
+            indptr,
+            indices,
+            values,
+        }
+    }
+
     #[must_use]
     pub fn nnz(&self) -> usize {
         self.values.len()
