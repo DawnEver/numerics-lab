@@ -1,6 +1,7 @@
 //! Statistics of sampled data: is a periodic window settled, how far apart are two last periods, and
 //! how do two scattered result grids compare once on one grid?
 //!
+//! * [`peak_relative_error`] and [`windowed_peak_relative_error`]: reference-peak normalized errors.
 //! * [`settledness`]: per-cycle ripple and midpoint drift, block drift, midpoint shape, the sweep of
 //!   windows and its verdict -- has a periodic signal stopped carrying its startup transient?
 //! * [`steady`]: the errors of one record's last period against another's, phase-aligned on absolute time.
@@ -10,9 +11,12 @@
 //! Nothing here names an application: the inputs are sample arrays and their parameters. Every function
 //! refuses a malformed input with a [`StatisticsError`] naming it, never a plausible number.
 
+mod peak;
 pub mod reference_grid;
 pub mod settledness;
 pub mod steady;
+
+pub use peak::{peak_relative_error, windowed_peak_relative_error};
 
 use std::fmt;
 
