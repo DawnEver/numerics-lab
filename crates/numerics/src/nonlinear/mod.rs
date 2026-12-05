@@ -31,6 +31,7 @@ pub mod illinois;
 pub mod levenberg_marquardt;
 mod local;
 mod newton;
+pub mod objective;
 mod picard;
 mod quasi;
 pub mod roots;
