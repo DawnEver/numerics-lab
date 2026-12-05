@@ -1,5 +1,10 @@
 //! Newton-family, quasi-Newton and continuation iteration strategies.
 
+use crate::linear::{
+    solve_krylov_with_named_preconditioner, KrylovOutcome, Method, KRYLOV_ATOL, KRYLOV_RTOL,
+};
+use crate::sparse::Csr;
+
 use super::{
     energy_error_pct, has_converged, has_converged_residual, increment_ratio, local_change,
     newton_linear_tolerance, norm, state_settled, DampedPicardStrategy, Factor, IterationResult,
@@ -570,22 +575,36 @@ impl<S: NonlinearSystem> IterationStrategy<S> for HeldFactorNewtonStrategy {
     }
 }
 
-/// Newton whose LINEAR system is solved by a Krylov method — the path to large 3D / eddy-current
-/// systems.
+/// Solve one exact sparse Newton tangent by the existing GMRES and preconditioner registry.
+/// A requested preconditioner is built for the *current* values, never reused by pattern alone.
+/// The returned evidence includes the achieved true residual and the inner iteration count.
 ///
-/// PARTIALLY PORTED, and the gap is named rather than papered over. The Python has two branches:
-/// an OPAQUE tangent (FEA's reduced-increment bundle) routes through the equation's own
-/// `solve_system`, and a scipy-operator tangent — or none at all, the Jacobian-free JFNK case —
-/// goes to GMRES, with a Picard substitution on Krylov breakdown.
+/// # Errors
+/// Refuses a malformed or nonconvergent solve, an unknown preconditioner, or a failed setup.
+pub fn solve_sparse_newton_tangent(
+    tangent: &Csr,
+    rhs: &[f64],
+    preconditioner: Option<&str>,
+) -> Result<KrylovOutcome, NonlinearError> {
+    solve_krylov_with_named_preconditioner(
+        Method::Gmres,
+        tangent,
+        rhs,
+        preconditioner,
+        None,
+        (KRYLOV_RTOL, KRYLOV_ATOL),
+    )
+    .map_err(|cause| {
+        NonlinearError::Equation(format!("newton-krylov exact sparse tangent: {cause}"))
+    })
+}
+
+/// Newton using the equation's tangent solve. Opaque tangents keep the equation's default solve;
+/// exact sparse tangents can select the shared, optionally preconditioned GMRES through
+/// [`NonlinearSystem::solve_krylov_tangent`].
 ///
-/// This port keeps the first branch and the breakdown fallback and does NOT implement GMRES. The
-/// tangent here is opaque by construction (an associated type no strategy may inspect), so the
-/// `solve_system` route is the correct one for every equation that supplies a tangent, and the
-/// resulting iterate is an exact Newton step converging to the same root — which is precisely what
-/// the Python's own comment says about that branch. What is missing is the JACOBIAN-FREE path,
-/// which needs a Krylov backend; that lives in `numerics::linear`, not here, and wiring it in is a
-/// follow-on rather than a rewrite of this file. Until then a system with no tangent takes the
-/// Picard substitution — the Python's own breakdown behavior, reached one step earlier.
+/// Jacobian-free Newton-Krylov is not implemented here. Without a tangent the existing Picard
+/// substitution is unchanged.
 ///
 /// `eps` is retained (unused today) so the JFNK differencing parameter does not have to be
 /// re-derived when the backend arrives.
@@ -614,18 +633,18 @@ impl<S: NonlinearSystem> IterationStrategy<S> for NewtonKrylovStrategy {
         let mut ran = 0;
         let mut watch = StagnationWatch::new(rtol);
         for i in 0..opts.max_iter {
-            ran = i + 1;
             let st = system.assemble(&x)?;
             if converged {
                 state = Some(st);
                 break;
             }
+            ran = i + 1;
             let err = energy_error_pct(st.total_energy, last_energy);
             last_energy = Some(st.total_energy);
             let x_prev = x.clone();
             let r = system.residual(&x, &st)?;
             let dx = match system.tangent(&x, &st)? {
-                Some(jac) => system.solve_system(&jac, &neg(&r))?,
+                Some(jac) => system.solve_krylov_tangent(&jac, &neg(&r))?,
                 // No operator to apply: Picard substitution, expressed as an increment.
                 None => sub(&system.solve_linear(&st)?, &x),
             };
@@ -641,7 +660,14 @@ impl<S: NonlinearSystem> IterationStrategy<S> for NewtonKrylovStrategy {
                 converged = true;
             }
             system.on_iteration(i, &st, err, 1.0, increment);
-            state = Some(st);
+            // The next pass usually assembles the accepted iterate. At the
+            // limit there is no next pass, but the returned state must still
+            // describe the returned x (including a one-step linear solve).
+            state = Some(if ran == opts.max_iter {
+                system.assemble(&x)?
+            } else {
+                st
+            });
         }
         Ok(IterationResult {
             x,

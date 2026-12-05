@@ -466,6 +466,7 @@ fn the_budgeted_set_is_every_expensive_entry_point() {
     for call in [
         "assemble",
         "factorize",
+        "solve_krylov_tangent",
         "solve_linear",
         "solve_system",
         "solve_secant",
