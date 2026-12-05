@@ -32,6 +32,7 @@
 //! vector that passes every finiteness check. Both apply to `faer`'s LU exactly as they applied
 //! to SuperLU's.
 
+pub mod affine_trial;
 pub mod amg;
 pub mod condense;
 pub mod constrained;
@@ -39,6 +40,7 @@ pub mod direct;
 pub mod krylov;
 pub mod nnls;
 pub mod precond;
+pub mod resolution;
 
 #[cfg(test)]
 mod tests;
