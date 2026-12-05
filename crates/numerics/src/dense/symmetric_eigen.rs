@@ -10,6 +10,9 @@ pub enum SymmetricEigenMethod {
 /// Return ascending eigenvalues and their orthonormal eigenvectors as columns of a
 /// row-major matrix. Input is a nonempty, exactly symmetric row-major square matrix.
 /// Signs and the basis of a repeated eigenvalue are not part of the contract.
+/// Jacobi stops when each off-diagonal entry is within eight machine epsilons
+/// of the input's largest absolute entry. This is a matrix-scale criterion,
+/// not a relative-accuracy guarantee for individual small eigenvalues.
 ///
 /// # Errors
 /// Refuses invalid inputs, scaling outside binary64 range, and exhausted sweeps.

@@ -39,6 +39,30 @@ fn repeated_eigenvalues_preserve_the_subspace_not_a_chosen_basis() {
 }
 
 #[test]
+fn signed_off_diagonal_with_unequal_diagonals_preserves_eigenvector_columns() {
+    // The columns are proportional to (1, 2) and (2, -1), not just either
+    // choice of signs in the equal-diagonal shortcut.
+    let (values, vectors) = symmetric_eigen(&[3.0, -2.0, -2.0, 0.0], 2, JACOBI).unwrap();
+    assert!((values[0] + 1.0).abs() < 1e-14);
+    assert!((values[1] - 4.0).abs() < 1e-14);
+    assert!((vectors[2] - 2.0 * vectors[0]).abs() < 1e-14);
+    assert!((vectors[1] + 2.0 * vectors[3]).abs() < 1e-14);
+}
+
+#[test]
+fn diagonal_matrices_preserve_the_full_finite_range_without_scaling() {
+    let smallest = f64::from_bits(1);
+    let (values, vectors) = symmetric_eigen(&[f64::MAX, 0.0, 0.0, -smallest], 2, JACOBI).unwrap();
+    assert_eq!(values, [-smallest, f64::MAX]);
+    assert_eq!(vectors, [0.0, 1.0, 1.0, 0.0]);
+
+    let coupled = [f64::MAX, smallest, smallest, -smallest];
+    assert!(symmetric_eigen(&coupled, 2, JACOBI)
+        .unwrap_err()
+        .contains("loses entries"));
+}
+
+#[test]
 fn invalid_input_and_exhausted_sweeps_are_named() {
     assert!(symmetric_eigen(&[1.0], 2, JACOBI)
         .unwrap_err()
