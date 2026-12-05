@@ -1,6 +1,7 @@
 //! Statistics of sampled data: is a periodic window settled, how far apart are two last periods, and
 //! how do two scattered result grids compare once on one grid?
 //!
+//! * [`finite_sum`]: an order-independent, range-safe sum of finite binary64 terms.
 //! * [`settledness`]: per-cycle ripple and midpoint drift, block drift, midpoint shape, the sweep of
 //!   windows and its verdict -- has a periodic signal stopped carrying its startup transient?
 //! * [`steady`]: the errors of one record's last period against another's, phase-aligned on absolute time.
@@ -10,6 +11,7 @@
 //! Nothing here names an application: the inputs are sample arrays and their parameters. Every function
 //! refuses a malformed input with a [`StatisticsError`] naming it, never a plausible number.
 
+pub mod finite_sum;
 pub mod reference_grid;
 pub mod settledness;
 pub mod steady;
