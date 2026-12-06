@@ -1,8 +1,8 @@
 //! Dense real descriptor pencils, reduced by QZ without forming an inverse of the mass matrix.
 
+use faer::diag::Diag;
 use faer::dyn_stack::{MemBuffer, MemStack};
 use faer::linalg::gevd::{gevd_cplx, gevd_scratch, ComputeEigenvectors};
-use faer::diag::Diag;
 use faer::{c64, Mat, Par};
 
 /// One paired mode, with complex components stored as `[real, imaginary]`.
