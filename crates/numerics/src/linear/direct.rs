@@ -52,7 +52,15 @@
 //!    tries LLT again (issue #39 -- one indefinite iterate pinned an SDM march to LU for good).
 //!    Each kind's ordering + symbolic analysis stays cached; only numeric storage is released.
 //!
-//! Threading (`Par::rayon`) was measured to HURT at every size here and is not used.
+//! # Threading is a SELECTABLE option, serial the default
+//!
+//! `faer`'s rayon kernels were measured to HURT at every size up to 129k unknowns (2026-09-26), so
+//! [`DirectFactorization::new`] stays sequential (`Par::Seq`, bit-identical to before the option).
+//! [`DirectFactorization::with_parallelism`] takes a [`Parallelism`] with an explicit thread count
+//! for the numeric factorization and the triangular solves (the symbolic analysis stays serial);
+//! the 2026-12-06 sweep (`tests/direct_threads_timing.rs`, ignored by default) re-measures where it
+//! pays: on a 24-thread box sparse threading gains at most ~15% (4 threads, 2e5 unknowns) and LOSES below
+//! ~5e4 and at 16 threads, so serial stays the default. Its result equals the serial one to rounding.
 //!
 //! # One factorization, two scalar types
 //!
@@ -62,6 +70,7 @@
 //! factorize a different matrix, so a complex operator always takes the LU
 //! ([`Scalar::TRANSPOSE_IS_ADJOINT`]).
 
+use crate::parallel::Parallelism;
 use crate::sparse::{Csr, Scalar, SparseError};
 use faer::dyn_stack::{MemBuffer, MemStack, StackReq};
 use faer::linalg::cholesky::llt::factor::LltRegularization;
@@ -222,7 +231,7 @@ struct Cholesky<T> {
 pub(crate) struct Kernel<T: Scalar = f64> {
     /// The CSC pattern the symbolic halves are computed from.
     pattern: SymbolicSparseColMat<usize>,
-    /// `csc_slot -> csr_value_index`, so a refactorisation is a scatter rather than a re-sort.
+    /// `csc_slot -> csr_value_index`, so a refactorization is a scatter rather than a re-sort.
     csr_of_csc: Vec<usize>,
     /// `csr_slot -> csr slot of its transpose`, or `None` when the PATTERN is unsymmetric (then
     /// no value set can be symmetric and the check is never paid).
@@ -244,6 +253,8 @@ pub(crate) struct Kernel<T: Scalar = f64> {
     cholesky: Option<Cholesky<T>>,
     /// What the last successful refactor produced; `None` before one / after a failed one.
     current: Option<FactorKind>,
+    /// The numeric factorization's and the solves' parallelism.
+    par: Parallelism,
 }
 
 impl<T: Scalar> Kernel<T> {
@@ -252,7 +263,7 @@ impl<T: Scalar> Kernel<T> {
     /// # Errors
     /// [`DirectFailure::Shape`] when `a` is not square, [`DirectFailure::Singular`] when `faer`
     /// refuses the pattern.
-    pub fn new(a: &Csr<T>) -> Result<Self, DirectFailure> {
+    pub fn new(a: &Csr<T>, par: Parallelism) -> Result<Self, DirectFailure> {
         let (n_rows, n_cols) = a.shape();
         if n_rows != n_cols {
             return Err(DirectFailure::Shape(SparseError::NotSquare {
@@ -292,6 +303,7 @@ impl<T: Scalar> Kernel<T> {
             lu_held: false,
             cholesky: None,
             current: None,
+            par,
         })
     }
 
@@ -406,25 +418,27 @@ impl<T: Scalar> Kernel<T> {
             chol.l_values.resize(len, T::ZERO);
         }
         let mat = SparseColMatRef::new(self.pattern.as_ref(), &self.csc_values);
-        let mut buf = scratch(
-            "cholesky scratch",
-            chol.symbolic
-                .factorize_numeric_llt_scratch::<T>(Par::Seq, Default::default()),
-        )?;
-        Ok(chol
-            .symbolic
-            .factorize_numeric_llt::<T>(
-                &mut chol.l_values,
-                mat,
-                Side::Lower,
-                LltRegularization::default(),
-                Par::Seq,
-                MemStack::new(&mut buf),
-                Default::default(),
-            )
-            // Its one failure is a non-positive pivot: the allocations are the scratch and the
-            // values above, each already refused as OutOfMemory rather than read as "indefinite".
-            .is_ok())
+        self.par.run(|par| {
+            let mut buf = scratch(
+                "cholesky scratch",
+                chol.symbolic
+                    .factorize_numeric_llt_scratch::<T>(par, Default::default()),
+            )?;
+            Ok(chol
+                .symbolic
+                .factorize_numeric_llt::<T>(
+                    &mut chol.l_values,
+                    mat,
+                    Side::Lower,
+                    LltRegularization::default(),
+                    par,
+                    MemStack::new(&mut buf),
+                    Default::default(),
+                )
+                // Its one failure is a non-positive pivot: the allocations are the scratch and the
+                // values above, each already refused as OutOfMemory rather than read as "indefinite".
+                .is_ok())
+        })
     }
 
     fn factor_lu(&mut self) -> Result<(), DirectFailure> {
@@ -443,21 +457,25 @@ impl<T: Scalar> Kernel<T> {
             return Err(DirectFailure::NotFactored);
         };
         let mat = SparseColMatRef::new(self.pattern.as_ref(), &self.csc_values);
-        let mut buf = scratch(
-            "lu scratch",
-            symbolic.factorize_numeric_lu_scratch::<T>(Par::Seq, Default::default()),
-        )?;
-        self.lu_held = true;
-        symbolic
-            .factorize_numeric_lu(
-                &mut self.lu_numeric,
-                mat,
-                Par::Seq,
-                MemStack::new(&mut buf),
-                Default::default(),
-            )
-            .map_err(|e| lu_refusal("lu numeric", e))?;
-        Ok(())
+        let numeric = &mut self.lu_numeric;
+        let held = &mut self.lu_held;
+        self.par.run(|par| {
+            let mut buf = scratch(
+                "lu scratch",
+                symbolic.factorize_numeric_lu_scratch::<T>(par, Default::default()),
+            )?;
+            *held = true;
+            symbolic
+                .factorize_numeric_lu(
+                    numeric,
+                    mat,
+                    par,
+                    MemStack::new(&mut buf),
+                    Default::default(),
+                )
+                .map_err(|e| lu_refusal("lu numeric", e))?;
+            Ok(())
+        })
     }
 
     /// Back-substitute `nrhs` right-hand sides, stored COLUMN-MAJOR in `b`, against the factor the
@@ -511,18 +529,28 @@ impl<T: Scalar> Kernel<T> {
 
     fn back_substitute(&self, b: &mut [T], nrhs: usize) -> Result<(), DirectFailure> {
         let n = self.n();
+        self.par
+            .run(|par| self.back_substitute_with(b, n, nrhs, par))
+    }
+
+    fn back_substitute_with(
+        &self,
+        b: &mut [T],
+        n: usize,
+        nrhs: usize,
+        par: Par,
+    ) -> Result<(), DirectFailure> {
         let rhs = MatMut::from_column_major_slice_mut(b, n, nrhs);
         match self.current {
             Some(FactorKind::Cholesky) => {
                 let Some(chol) = self.cholesky.as_ref() else {
                     return Err(DirectFailure::NotFactored);
                 };
-                let mut buf =
-                    MemBuffer::new(chol.symbolic.solve_in_place_scratch::<T>(nrhs, Par::Seq));
+                let mut buf = MemBuffer::new(chol.symbolic.solve_in_place_scratch::<T>(nrhs, par));
                 LltRef::new(&chol.symbolic, &chol.l_values).solve_in_place_with_conj(
                     Conj::No,
                     rhs,
-                    Par::Seq,
+                    par,
                     MemStack::new(&mut buf),
                 );
             }
@@ -530,11 +558,11 @@ impl<T: Scalar> Kernel<T> {
                 let Some(symbolic) = self.lu_symbolic.as_ref() else {
                     return Err(DirectFailure::NotFactored);
                 };
-                let mut buf = MemBuffer::new(symbolic.solve_in_place_scratch::<T>(nrhs, Par::Seq));
+                let mut buf = MemBuffer::new(symbolic.solve_in_place_scratch::<T>(nrhs, par));
                 LuRef::new_unchecked(symbolic, &self.lu_numeric).solve_in_place_with_conj(
                     Conj::No,
                     rhs,
-                    Par::Seq,
+                    par,
                     MemStack::new(&mut buf),
                 );
             }
@@ -580,15 +608,25 @@ pub struct DirectFactorization<T: Scalar = f64> {
     /// The un-bordered kernel: always when there is no border, else built on a border refusal.
     plain: Option<Kernel<T>>,
     current: Option<FactorKind>,
+    /// Handed to every kernel this factorization builds.
+    par: Parallelism,
 }
 
 impl<T: Scalar> DirectFactorization<T> {
-    /// Analyze `a`'s pattern once.
+    /// Analyze `a`'s pattern once; the factorization and solves run sequentially.
     ///
     /// # Errors
     /// [`DirectFailure::Shape`] when `a` is not square, [`DirectFailure::Singular`] when `faer`
     /// refuses the pattern.
     pub fn new(a: &Csr<T>) -> Result<Self, DirectFailure> {
+        Self::with_parallelism(a, Parallelism::Serial)
+    }
+
+    /// [`Self::new`] with the numeric factorization and the solves run at `par`.
+    ///
+    /// # Errors
+    /// As [`Self::new`].
+    pub fn with_parallelism(a: &Csr<T>, par: Parallelism) -> Result<Self, DirectFailure> {
         let (n_rows, n_cols) = a.shape();
         if n_rows != n_cols {
             return Err(DirectFailure::Shape(SparseError::NotSquare {
@@ -600,10 +638,10 @@ impl<T: Scalar> DirectFactorization<T> {
         let border = if dense.is_empty() {
             None
         } else {
-            Some(Border::new(a, dense)?)
+            Some(Border::new(a, dense, par.clone())?)
         };
         let plain = if border.is_none() {
-            Some(Kernel::new(a)?)
+            Some(Kernel::new(a, par.clone())?)
         } else {
             None
         };
@@ -612,6 +650,7 @@ impl<T: Scalar> DirectFactorization<T> {
             border,
             plain,
             current: None,
+            par,
         })
     }
 
@@ -667,7 +706,7 @@ impl<T: Scalar> DirectFactorization<T> {
             }
         }
         if self.plain.is_none() {
-            self.plain = Some(Kernel::new(&self.full)?);
+            self.plain = Some(Kernel::new(&self.full, self.par.clone())?);
         }
         let Some(plain) = self.plain.as_mut() else {
             return Err(DirectFailure::NotFactored);

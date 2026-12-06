@@ -5,11 +5,41 @@
 //! * [`solve`]: `dgesv` = OpenBLAS `getrf_single` (the [`expm`](mod@super::expm) transcription, `getf2` at these sizes) then
 //!   `getrs_N_single` for one right-hand side: the row interchanges, `trsv_NLU` and `trsv_NUN` (each update one
 //!   `daxpy` FMA, each diagonal a division).
+//!   [`DenseLu`] holds that factor for many right-hand sides.
 //! * [`cond`]: `s[0] / s[-1]` of `dgesdd(JOBZ='N')`'s singular values, transcribed for `n <= 2` only -- `dgebd2`'s
 //!   Householder (`dlarfg`, `dlarf` through `dgemv_t` / `dger`), then `dbdsdc -> dlasdq -> dbdsqr -> dlasq1 -> dlas2`;
 //!   a larger `n` meets the iterative dqds, untranscribed, and is refused by the caller.
 
 use super::expm::{getrf, ExpmError};
+use crate::parallel::Parallelism;
+use faer::dyn_stack::{MemBuffer, MemStack};
+use faer::linalg::lu::partial_pivoting::factor::{lu_in_place, lu_in_place_scratch};
+use faer::MatMut;
+
+/// [`solve`] with a near-singular refusal: `None` also when the solution is not finite or its relative backward
+/// error `max_i |Ax - b|_i / max_i (|A||x| + |b|)_i` exceeds `max_backward_error` -- the systems a pivot threshold
+/// would refuse although no pivot is exactly zero (pivot growth, overflow). The motronics geometry crate's fits use
+/// `1e-10` (D79 move of its `solve_dense`).
+#[must_use]
+pub fn solve_backward_checked(
+    a: &[f64],
+    n: usize,
+    b: &[f64],
+    max_backward_error: f64,
+) -> Option<Vec<f64>> {
+    let x = solve(a, n, b)?;
+    if !x.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let (mut residual, mut scale) = (0.0_f64, 0.0_f64);
+    for (row, rhs) in a.chunks_exact(n).zip(b) {
+        let ax: f64 = row.iter().zip(&x).map(|(a, x)| a * x).sum();
+        let size_ax: f64 = row.iter().zip(&x).map(|(a, x)| (a * x).abs()).sum();
+        residual = residual.max((ax - rhs).abs());
+        scale = scale.max(size_ax + rhs.abs());
+    }
+    (residual <= max_backward_error * scale.max(f64::MIN_POSITIVE)).then_some(x)
+}
 
 /// The largest `n` [`cond`] is transcribed for.
 pub const COND_MAX_N: usize = 2;
@@ -24,37 +54,149 @@ pub enum CondError {
 }
 
 /// `np.linalg.solve(a, b)` of the row-major `n x n` `a`; `None` where `getrf` meets an exactly zero pivot (numpy
-/// raises `LinAlgError('Singular matrix')`).
+/// raises `LinAlgError('Singular matrix')`). One [`DenseLu`] factor and one solve.
 #[must_use]
 pub fn solve(a: &[f64], n: usize, b: &[f64]) -> Option<Vec<f64>> {
-    // numpy hands LAPACK the column-major copy
-    let mut lu: Vec<f64> = (0..n * n).map(|q| a[(q % n) * n + q / n]).collect();
-    let mut ipiv = vec![0usize; n];
-    match getrf(&mut lu, n, 0, n, n, &mut ipiv) {
-        Ok(()) => {}
-        Err(ExpmError::Singular) => return None,
-        Err(_) => unreachable!("getrf refuses only a zero pivot"),
-    }
-    let mut x = b.to_vec();
-    for (i, &p) in ipiv.iter().enumerate() {
-        x.swap(i, p);
-    }
-    // trsv_NLU: column by column, `daxpy(-x[i], L[i+1.., i])`
-    for i in 0..n {
-        let xi = -x[i];
-        for r in i + 1..n {
-            x[r] = xi.mul_add(lu[r + i * n], x[r]);
+    Some(DenseLu::factor(a, n)?.solve(b))
+}
+
+/// The reusable `dgetrf` factor of a row-major `n x n` matrix (`P A = L U`, unit `L`, held column-major as LAPACK
+/// does), solved against any number of right-hand sides by `dgetrs` -- each column bit for bit the [`solve`] of it.
+#[derive(Debug, Clone)]
+pub struct DenseLu {
+    lu: Vec<f64>,
+    ipiv: Vec<usize>,
+    n: usize,
+}
+
+impl DenseLu {
+    /// Factor the row-major `n x n` `a`; `None` where `getrf` meets an exactly zero pivot.
+    #[must_use]
+    pub fn factor(a: &[f64], n: usize) -> Option<Self> {
+        // numpy hands LAPACK the column-major copy
+        let mut lu: Vec<f64> = (0..n * n).map(|q| a[(q % n) * n + q / n]).collect();
+        let mut ipiv = vec![0usize; n];
+        match getrf(&mut lu, n, 0, n, n, &mut ipiv) {
+            Ok(()) => Some(Self { lu, ipiv, n }),
+            Err(ExpmError::Singular) => None,
+            Err(_) => unreachable!("getrf refuses only a zero pivot"),
         }
     }
-    // trsv_NUN: from the bottom, `x[i] /= U[i, i]` then `daxpy(-x[i], U[..i, i])`
-    for i in (0..n).rev() {
-        x[i] /= lu[i + i * n];
-        let xi = -x[i];
-        for r in 0..i {
-            x[r] = xi.mul_add(lu[r + i * n], x[r]);
+
+    /// [`Self::factor`] at a selectable parallelism. [`Parallelism::Serial`] IS [`Self::factor`] (the bit-exact
+    /// `getf2` transcription); [`Parallelism::Threads`] runs `faer`'s blocked, recursive partial-pivoting LU on that
+    /// many threads -- the same `P A = L U` to rounding (its pivots may differ on ties), not bit for bit numpy.
+    /// The solves are shared: the faer row permutation is stored as the equivalent LAPACK interchange sequence.
+    #[must_use]
+    pub fn factor_with(a: &[f64], n: usize, par: &Parallelism) -> Option<Self> {
+        if matches!(par, Parallelism::Serial) {
+            return Self::factor(a, n);
+        }
+        let mut lu: Vec<f64> = (0..n * n).map(|q| a[(q % n) * n + q / n]).collect();
+        let (mut perm, mut perm_inv) = (vec![0usize; n], vec![0usize; n]);
+        par.run(|par| {
+            let mut buf = MemBuffer::new(lu_in_place_scratch::<usize, f64>(
+                n,
+                n,
+                par,
+                Default::default(),
+            ));
+            lu_in_place(
+                MatMut::from_column_major_slice_mut(&mut lu, n, n),
+                &mut perm,
+                &mut perm_inv,
+                par,
+                MemStack::new(&mut buf),
+                Default::default(),
+            );
+        });
+        // getrf's refusal, kept: an exactly zero pivot of U.
+        if (0..n).any(|i| lu[i + i * n] == 0.0) {
+            return None;
+        }
+        Some(Self {
+            lu,
+            ipiv: interchanges(&perm),
+            n,
+        })
+    }
+
+    /// The order `n`.
+    #[must_use]
+    pub fn n(&self) -> usize {
+        self.n
+    }
+
+    /// `A^-1 b` for one right-hand side of length `n`.
+    #[must_use]
+    pub fn solve(&self, b: &[f64]) -> Vec<f64> {
+        let mut x = b.to_vec();
+        self.solve_in_place(&mut x);
+        x
+    }
+
+    /// `A^-1 B` for the row-major `n x m` `B` (the module's convention); column `k` equals `solve(B[:, k])`.
+    #[must_use]
+    pub fn solve_many(&self, b: &[f64], m: usize) -> Vec<f64> {
+        per_column(b, self.n, m, |x| self.solve_in_place(x))
+    }
+
+    fn solve_in_place(&self, x: &mut [f64]) {
+        let (n, lu) = (self.n, &self.lu);
+        for (i, &p) in self.ipiv.iter().enumerate() {
+            x.swap(i, p);
+        }
+        // trsv_NLU: column by column, `daxpy(-x[i], L[i+1.., i])`
+        for i in 0..n {
+            let xi = -x[i];
+            for r in i + 1..n {
+                x[r] = xi.mul_add(lu[r + i * n], x[r]);
+            }
+        }
+        // trsv_NUN: from the bottom, `x[i] /= U[i, i]` then `daxpy(-x[i], U[..i, i])`
+        for i in (0..n).rev() {
+            x[i] /= lu[i + i * n];
+            let xi = -x[i];
+            for r in 0..i {
+                x[r] = xi.mul_add(lu[r + i * n], x[r]);
+            }
         }
     }
-    Some(x)
+}
+
+/// The LAPACK interchange sequence (`ipiv[i]`: swap rows `i` and `ipiv[i]`, in order) that applies the row
+/// permutation `perm` (row `i` of `P A` is row `perm[i]` of `A`).
+fn interchanges(perm: &[usize]) -> Vec<usize> {
+    let n = perm.len();
+    // at[k]: the original row now at position k; pos[r]: the position of original row r
+    let (mut at, mut pos): (Vec<usize>, Vec<usize>) = ((0..n).collect(), (0..n).collect());
+    (0..n)
+        .map(|i| {
+            let j = pos[perm[i]];
+            let (ri, rj) = (at[i], at[j]);
+            at.swap(i, j);
+            pos[ri] = j;
+            pos[rj] = i;
+            j
+        })
+        .collect()
+}
+
+/// Apply the in-place single-column `solve` to every column of the row-major `n x m` `b`.
+pub(crate) fn per_column(b: &[f64], n: usize, m: usize, solve: impl Fn(&mut [f64])) -> Vec<f64> {
+    assert_eq!(b.len(), n * m, "B must be n x m row-major");
+    let mut out = vec![0.0; n * m];
+    let mut col = vec![0.0; n];
+    for k in 0..m {
+        for (i, c) in col.iter_mut().enumerate() {
+            *c = b[i * m + k];
+        }
+        solve(&mut col);
+        for (i, c) in col.iter().enumerate() {
+            out[i * m + k] = *c;
+        }
+    }
+    out
 }
 
 /// LAPACK `dlamch('S')`: the safe minimum.
