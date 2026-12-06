@@ -110,7 +110,7 @@ fn ascending(axis: usize, a: &[f64], repeats: bool) -> Result<(), LookupError> {
         if w[1] < w[0] {
             return Err(LookupError::Decreasing { axis, index: k + 1 });
         }
-        if w[1] == w[0] && !repeats {
+        if w[1] <= w[0] && !repeats {
             return Err(LookupError::Repeated { axis, index: k + 1 });
         }
     }
@@ -362,7 +362,8 @@ impl BreakpointTable {
             return Ok(self.segment(i, x));
         }
         let j = k.partition_point(|&b| b <= x);
-        if k[j - 1] == x {
+        // `k[j - 1] <= x` by the partition, so `>=` here is exact equality: x sits on a breakpoint.
+        if k[j - 1] >= x {
             return Ok(match self.side {
                 Side::Left => self.left[j - 1],
                 Side::Right => self.right[j - 1],
