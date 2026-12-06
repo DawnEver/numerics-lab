@@ -343,20 +343,15 @@ pub fn solve_linear_system_with_tolerances(
             direct::solve(matrix, rhs).map_err(LinearSolveError::Direct)?
         }
         LinearSolver::Krylov(method) => {
-            let m = match preconditioner {
-                Some(name) => Some(
-                    Preconditioner::build(name, matrix)
-                        .map_err(LinearSolveError::UnknownPreconditioner)?,
-                ),
-                None => None,
-            };
-            method
-                .solve_with_tolerances(matrix, rhs, x0, m.as_ref(), tolerances.0, tolerances.1)
-                .map_err(|cause| LinearSolveError::Krylov {
-                    method: method.name(),
-                    cause,
-                })?
-                .x
+            return solve_krylov_with_named_preconditioner(
+                method,
+                matrix,
+                rhs,
+                preconditioner,
+                x0,
+                tolerances,
+            )
+            .map(|outcome| outcome.x);
         }
     };
     check_finite(&x, backend.name())?;
@@ -364,6 +359,36 @@ pub fn solve_linear_system_with_tolerances(
         check_direct_residual(matrix, rhs, &x)?;
     }
     Ok(x)
+}
+
+/// The named Krylov registry path, retaining the inner iteration and residual evidence.
+pub(crate) fn solve_krylov_with_named_preconditioner(
+    method: Method,
+    matrix: &Csr,
+    rhs: &[f64],
+    preconditioner: Option<&str>,
+    seed: Option<&[f64]>,
+    tolerances: (f64, f64),
+) -> Result<KrylovOutcome, LinearSolveError> {
+    let preconditioner = preconditioner
+        .map(|name| Preconditioner::build(name, matrix))
+        .transpose()
+        .map_err(LinearSolveError::UnknownPreconditioner)?;
+    let outcome = method
+        .solve_with_tolerances(
+            matrix,
+            rhs,
+            seed,
+            preconditioner.as_ref(),
+            tolerances.0,
+            tolerances.1,
+        )
+        .map_err(|cause| LinearSolveError::Krylov {
+            method: method.name(),
+            cause,
+        })?;
+    check_finite(&outcome.x, method.name())?;
+    Ok(outcome)
 }
 
 /// The finiteness half of the guard.
