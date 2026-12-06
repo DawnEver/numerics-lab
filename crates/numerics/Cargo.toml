@@ -9,7 +9,8 @@ rust-version.workspace = true
 [dependencies]
 # Direct sparse LU (ruling D4 -- scipy may be replaced). Pure Rust, no SuiteSparse build step.
 # It is faer that raises the workspace rust-version floor to 1.84; see ../../Cargo.toml.
-faer = { version = "0.24.4", default-features = false, features = ["std"] }
+faer = { version = "0.24.4", default-features = false, features = ["std", "rayon"] }
+# `rayon` above: the selectable threaded factorizations (`crate::parallel`); serial stays the default.
 # Block condensation runs one task per independent block (`linear::condense`).
 rayon = "1"
 

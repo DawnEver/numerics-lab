@@ -3,6 +3,7 @@
 //! block. Split out of `direct.rs` on 2026-09-29; see [`super::DirectFactorization`] for why.
 
 use super::{DirectFailure, FactorKind, Kernel};
+use crate::parallel::Parallelism;
 use crate::sparse::{Coo, Csr, Scalar};
 use faer::linalg::solvers::{PartialPivLu, Solve};
 use faer::Mat;
@@ -64,7 +65,11 @@ pub(super) struct Border<T: Scalar> {
 }
 
 impl<T: Scalar> Border<T> {
-    pub(super) fn new(a: &Csr<T>, dense: Vec<usize>) -> Result<Self, DirectFailure> {
+    pub(super) fn new(
+        a: &Csr<T>,
+        dense: Vec<usize>,
+        par: Parallelism,
+    ) -> Result<Self, DirectFailure> {
         let n = a.shape().0;
         let mut where_ = vec![(false, 0usize); n]; // (is_dense, position within its block)
         for (p, &d) in dense.iter().enumerate() {
@@ -100,7 +105,7 @@ impl<T: Scalar> Border<T> {
         if a11.nnz() != to_a11.len() {
             return Err(DirectFailure::PatternChanged);
         }
-        let kernel = Kernel::new(&a11)?;
+        let kernel = Kernel::new(&a11, par)?;
         let k = dense.len();
         Ok(Self {
             y: vec![T::ZERO; n1 * k],

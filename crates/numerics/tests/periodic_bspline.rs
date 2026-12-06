@@ -31,9 +31,18 @@ fn every_degree_is_a_partition_of_unity_with_matching_slopes() {
                     periodic_basis(degree + 4, degree, u + h),
                     periodic_basis(degree + 4, degree, u - h),
                 );
-                for ((b, p), m) in basis.iter().zip(&plus).zip(&minus) {
+                // match by basis index: a stencil across a knot shifts the span, so positions differ
+                let value = |set: &[(usize, f64, f64)], i: usize| {
+                    set.iter().find(|q| q.0 == i).map_or(0.0, |q| q.1)
+                };
+                for b in &basis {
                     // O(h) where a curvature jump (degree 2) falls inside the stencil
-                    assert!((b.2 - (p.1 - m.1) / (2.0 * h)).abs() < 1e-5);
+                    let slope = (value(&plus, b.0) - value(&minus, b.0)) / (2.0 * h);
+                    assert!(
+                        (b.2 - slope).abs() < 1e-5,
+                        "degree {degree} u {u} basis {}",
+                        b.0
+                    );
                 }
             }
         }
