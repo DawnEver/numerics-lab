@@ -18,6 +18,7 @@ pub mod lti;
 pub mod marching;
 pub mod nonlinear;
 pub mod parallel;
+pub mod quadrature;
 pub mod refinement;
 pub mod sparse;
 pub mod spectral;
