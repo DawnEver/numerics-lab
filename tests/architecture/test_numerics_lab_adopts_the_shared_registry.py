@@ -169,6 +169,11 @@ _ABSENT: Final = frozenset({
     # closure; this lab has no local mechanism that enforces their ledger semantics.
     'CLOSE-ON-VERIFIED-ORIGIN', 'INTEGRATOR-PLANS-AND-DECIDES', 'ONE-TASK-ONE-OWNER-FAN-OUT',
     'PRIOR-DECISIONS-FIRST',
+    # Gained with the cargo-producer relock: seat workflow over the task ledger and the session start (work from
+    # the queue, never stop, assign by module, rulings before asking, PROPOSED before commit, stacked-on declared,
+    # the hooks-live banner); the kit's task, forge and session doors carry them, with no mechanism in this tree.
+    'WORK-FROM-THE-QUEUE', 'NEVER-STOP', 'ASSIGN-BY-MODULE', 'CHECK-RULINGS-BEFORE-ASKING',
+    'PROPOSED-BEFORE-COMMIT', 'STACKED-ON-DECLARED', 'HOOKS-LIVE-OR-LOUD',
 })  # fmt: skip
 
 #: The size of the absent set at adoption (2026-10-18: 47; 2026-10-23: 50, the three rules the registry gained
@@ -184,7 +189,8 @@ _ABSENT: Final = frozenset({
 #: Raised to 57 on 2026-11-26: the dev-lab f7e18361 relock added EVIDENCE-OUTLIVES-OUTPUT, not yet scanned here.
 #: Raised to 66 on 2026-12-01: the py314 relock added the nine rules named in the set's last block.
 #: Raised to 70 for the four named task-ledger rules gained with 865e22da; not for existing rules.
-_ABSENT_CEILING: Final = 70
+#: Raised to 77 for the seven seat-workflow rules gained with the cargo-producer relock; not for existing rules.
+_ABSENT_CEILING: Final = 77
 
 
 def test_every_rule_is_enforced_or_declared_absent() -> None:
