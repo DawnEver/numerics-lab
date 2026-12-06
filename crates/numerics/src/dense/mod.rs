@@ -2,18 +2,21 @@
 //! SKYLAKEX), so a Rust caller reproduces a Python march to the last bit.
 //!
 //! * [`expm`](fn@expm): `scipy.linalg.expm` (Al-Mohy & Higham 2009), bit-identical up to [`expm::MAX_N`], round-off past it.
-//! * [`lapack`]: `np.linalg.solve` (`dgesv`) and `np.linalg.cond` (`dgesdd`, `n <= COND_MAX_N`).
+//! * [`cholesky`]: a reusable SPD factor with triangular and multi-right-hand-side solves.
+//! * [`lapack`]: `np.linalg.solve` (`dgesv`, its reusable [`DenseLu`]) and `np.linalg.cond` (`dgesdd`, `n <= COND_MAX_N`).
 //!
 //! Moved here from motronics-studio's `core_num` crate on 2026-11-19 (the family's one numerics engine).
 
+pub mod cholesky;
 pub mod expm;
 pub mod lapack;
 pub mod matrix;
 pub mod pencil;
 mod symmetric_eigen;
 
+pub use cholesky::{CholeskyError, CholeskyOptions, DenseCholesky};
 pub use expm::{expm, ExpmError, MAX_N as EXPM_BIT_IDENTICAL_MAX_N};
-pub use lapack::{cond, solve, solve_backward_checked, CondError, COND_MAX_N};
+pub use lapack::{cond, solve, solve_backward_checked, CondError, DenseLu, COND_MAX_N};
 pub use symmetric_eigen::{
     pseudo_inverse_diagonal, symmetric_eigen, EigenOrder, JacobiCap, JacobiOptions, JacobiPivot,
     JacobiReference, SymmetricEigenMethod,
