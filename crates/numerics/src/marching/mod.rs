@@ -27,7 +27,8 @@
 //!
 //! So any step whose size differs from the previous spacing is prepared with the standard
 //! VARIABLE-step BDF2 formula, the derivative of the quadratic through three unevenly spaced
-//! points (`Bdf2::prepare` reads it off `IntegratorState::h`), which reduces to the uniform weights at `h == dt` exactly.
+//! points (`Bdf2::prepare` reads the latest of the accepted `IntegratorState::steps`), which
+//! reduces to the uniform weights at `h == dt` exactly.
 //! Only BDF2 carries the assumption: BDF1 has no second state, and the second-order structural
 //! schemes propagate `v`/`a` with formulas already valid at arbitrary `dt`. The variable form
 //! is used ONLY when the spacings differ, so an event-free march is bit-identical to a plain
@@ -115,7 +116,7 @@ impl From<IntegratorError> for MarchError {
 /// The march state at an instant, deep enough that probing past it cannot alias into it.
 ///
 /// The previous spacing is part of the HISTORY — BDF2's weights read it — and it travels inside
-/// the state (`IntegratorState::h`), so a rollback cannot restore the right numbers against the
+/// the state (`IntegratorState::steps`), so a rollback cannot restore the right numbers against the
 /// wrong spacing: there is no second copy of the spacing to forget.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Checkpoint {
