@@ -164,17 +164,13 @@ mod tests {
             sum(&[f64::MAX, 2.0_f64.powi(969)]).unwrap().to_bits(),
             f64::MAX.to_bits()
         );
-        assert!(
-            sum(&[f64::MAX, 2.0_f64.powi(970)])
-                .unwrap_err()
-                .to_string()
-                .contains("range")
-        );
-        assert!(
-            sum(&[1.0, f64::NAN])
-                .unwrap_err()
-                .to_string()
-                .contains("term 1")
-        );
+        assert!(sum(&[f64::MAX, 2.0_f64.powi(970)])
+            .unwrap_err()
+            .to_string()
+            .contains("range"));
+        assert!(sum(&[1.0, f64::NAN])
+            .unwrap_err()
+            .to_string()
+            .contains("term 1"));
     }
 }
