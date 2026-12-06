@@ -7,6 +7,12 @@
 use core::fmt;
 
 use super::lapack::per_column;
+use crate::parallel::Parallelism;
+use faer::dyn_stack::{MemBuffer, MemStack};
+use faer::linalg::cholesky::llt::factor::{
+    cholesky_in_place, cholesky_in_place_scratch, LltError, LltRegularization,
+};
+use faer::MatMut;
 
 /// How [`DenseCholesky::factor`] treats its input.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -96,6 +102,71 @@ impl DenseCholesky {
                 }
             }
         }
+        Self::conditioned(l, n, options)
+    }
+
+    /// [`Self::factor`] at a selectable parallelism. [`Parallelism::Serial`] IS [`Self::factor`];
+    /// [`Parallelism::Threads`] runs `faer`'s blocked, recursive `L L^T` on that many threads -- the same factor to
+    /// rounding, not bit for bit. Jitter, the positive-definite refusal and the condition refusal are the same; a
+    /// refused pivot is reported as the value faer left on that diagonal.
+    ///
+    /// # Errors
+    /// As [`Self::factor`].
+    ///
+    /// # Panics
+    /// When `a.len() != n * n`.
+    pub fn factor_with(
+        a: &[f64],
+        n: usize,
+        options: CholeskyOptions,
+        par: &Parallelism,
+    ) -> Result<Self, CholeskyError> {
+        if matches!(par, Parallelism::Serial) {
+            return Self::factor(a, n, options);
+        }
+        assert_eq!(a.len(), n * n, "A must be n x n row-major");
+        // The row-major lower triangle, transposed, is the column-major lower triangle.
+        let mut work = vec![0.0_f64; n * n];
+        for i in 0..n {
+            for j in 0..=i {
+                work[i + j * n] = a[i * n + j];
+            }
+            work[i + i * n] += options.jitter;
+        }
+        let outcome = par.run(|par| {
+            let mut buf =
+                MemBuffer::new(cholesky_in_place_scratch::<f64>(n, par, Default::default()));
+            cholesky_in_place(
+                MatMut::from_column_major_slice_mut(&mut work, n, n),
+                LltRegularization::default(),
+                par,
+                MemStack::new(&mut buf),
+                Default::default(),
+            )
+        });
+        if let Err(LltError::NonPositivePivot { index }) = outcome {
+            return Err(CholeskyError::NotPositiveDefinite {
+                column: index,
+                pivot: work[index + index * n],
+            });
+        }
+        let mut l = vec![0.0_f64; n * n];
+        for i in 0..n {
+            for j in 0..=i {
+                l[i * n + j] = work[i + j * n];
+            }
+        }
+        if let Some(column) = (0..n).find(|&i| !(l[i * n + i] > 0.0 && l[i * n + i].is_finite())) {
+            return Err(CholeskyError::NotPositiveDefinite {
+                column,
+                pivot: l[column * n + column],
+            });
+        }
+        Self::conditioned(l, n, options)
+    }
+
+    /// The condition refusal shared by both factor paths.
+    fn conditioned(l: Vec<f64>, n: usize, options: CholeskyOptions) -> Result<Self, CholeskyError> {
         let diagonal = (0..n).map(|i| l[i * n + i]);
         let (lo, hi) = diagonal.fold((f64::INFINITY, 0.0_f64), |(lo, hi), d| {
             (lo.min(d), hi.max(d))

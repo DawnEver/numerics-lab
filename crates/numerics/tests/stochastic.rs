@@ -88,7 +88,12 @@ fn replayed_increment_distinguishes_euler_and_milstein() {
         })
     };
     let euler = euler_maruyama(step, coefficients).unwrap();
-    let corrected = || milstein(step, |t, x| Ok((coefficients(t, x)?, vec![6.0]))).unwrap();
+    let corrected = || {
+        milstein(step, |t, x| {
+            Ok::<_, Infallible>((coefficients(t, x)?, vec![6.0]))
+        })
+        .unwrap()
+    };
     assert_eq!(euler, [4.375]);
     assert_eq!(corrected(), [5.3125]);
     assert_eq!(corrected(), corrected());

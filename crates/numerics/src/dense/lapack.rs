@@ -11,6 +11,10 @@
 //!   a larger `n` meets the iterative dqds, untranscribed, and is refused by the caller.
 
 use super::expm::{getrf, ExpmError};
+use crate::parallel::Parallelism;
+use faer::dyn_stack::{MemBuffer, MemStack};
+use faer::linalg::lu::partial_pivoting::factor::{lu_in_place, lu_in_place_scratch};
+use faer::MatMut;
 
 /// [`solve`] with a near-singular refusal: `None` also when the solution is not finite or its relative backward
 /// error `max_i |Ax - b|_i / max_i (|A||x| + |b|)_i` exceeds `max_backward_error` -- the systems a pivot threshold
@@ -79,6 +83,44 @@ impl DenseLu {
         }
     }
 
+    /// [`Self::factor`] at a selectable parallelism. [`Parallelism::Serial`] IS [`Self::factor`] (the bit-exact
+    /// `getf2` transcription); [`Parallelism::Threads`] runs `faer`'s blocked, recursive partial-pivoting LU on that
+    /// many threads -- the same `P A = L U` to rounding (its pivots may differ on ties), not bit for bit numpy.
+    /// The solves are shared: the faer row permutation is stored as the equivalent LAPACK interchange sequence.
+    #[must_use]
+    pub fn factor_with(a: &[f64], n: usize, par: &Parallelism) -> Option<Self> {
+        if matches!(par, Parallelism::Serial) {
+            return Self::factor(a, n);
+        }
+        let mut lu: Vec<f64> = (0..n * n).map(|q| a[(q % n) * n + q / n]).collect();
+        let (mut perm, mut perm_inv) = (vec![0usize; n], vec![0usize; n]);
+        par.run(|par| {
+            let mut buf = MemBuffer::new(lu_in_place_scratch::<usize, f64>(
+                n,
+                n,
+                par,
+                Default::default(),
+            ));
+            lu_in_place(
+                MatMut::from_column_major_slice_mut(&mut lu, n, n),
+                &mut perm,
+                &mut perm_inv,
+                par,
+                MemStack::new(&mut buf),
+                Default::default(),
+            );
+        });
+        // getrf's refusal, kept: an exactly zero pivot of U.
+        if (0..n).any(|i| lu[i + i * n] == 0.0) {
+            return None;
+        }
+        Some(Self {
+            lu,
+            ipiv: interchanges(&perm),
+            n,
+        })
+    }
+
     /// The order `n`.
     #[must_use]
     pub fn n(&self) -> usize {
@@ -120,6 +162,24 @@ impl DenseLu {
             }
         }
     }
+}
+
+/// The LAPACK interchange sequence (`ipiv[i]`: swap rows `i` and `ipiv[i]`, in order) that applies the row
+/// permutation `perm` (row `i` of `P A` is row `perm[i]` of `A`).
+fn interchanges(perm: &[usize]) -> Vec<usize> {
+    let n = perm.len();
+    // at[k]: the original row now at position k; pos[r]: the position of original row r
+    let (mut at, mut pos): (Vec<usize>, Vec<usize>) = ((0..n).collect(), (0..n).collect());
+    (0..n)
+        .map(|i| {
+            let j = pos[perm[i]];
+            let (ri, rj) = (at[i], at[j]);
+            at.swap(i, j);
+            pos[ri] = j;
+            pos[rj] = i;
+            j
+        })
+        .collect()
 }
 
 /// Apply the in-place single-column `solve` to every column of the row-major `n x m` `b`.
