@@ -4,7 +4,8 @@ use std::cell::Cell;
 use numerics::dense::solve_backward_checked;
 use numerics::nonlinear::levenberg_marquardt::{
     bounded_least_squares, bounded_least_squares_with_jacobian, damped_descent, separable_odr_step,
-    BoundedOptions, BoundedSolution, DescentOptions, OdrSample, Trial,
+    BoundedOptions, BoundedSolution, BoundedStop, Criterion, DescentOptions, JacobianFault,
+    OdrSample, Trial,
 };
 
 fn rosenbrock(x: &[f64]) -> Vec<f64> {
@@ -334,4 +335,97 @@ fn closest_point_inversion_stops_on_the_boundary() {
     assert!(gradient[1].abs() < 1e-12, "{gradient:?}");
     // On u = 1 the distance is (v - 0.5)^2 + (v - 0.2)^2 + const in v: minimum at v = 0.35.
     assert!((solution.x[1] - 0.35).abs() < 1e-12, "{:?}", solution.x);
+}
+
+#[test]
+fn a_malformed_jacobian_is_refused_by_name() {
+    let start = [-1.2, 1.0];
+    let refuse = |columns: fn(&[f64]) -> Vec<Vec<f64>>| {
+        let s = bounded_least_squares_with_jacobian(
+            &rosenbrock,
+            &columns,
+            &start,
+            &[-5.0; 2],
+            &[5.0; 2],
+            &BoundedOptions::default(),
+        );
+        assert_eq!(s.x, start);
+        s.stop
+    };
+    assert_eq!(
+        refuse(|_| vec![vec![1.0, 0.0]]),
+        BoundedStop::Jacobian(JacobianFault::ColumnCount {
+            expected: 2,
+            actual: 1
+        })
+    );
+    assert_eq!(
+        refuse(|_| vec![vec![1.0, 0.0], vec![1.0]]),
+        BoundedStop::Jacobian(JacobianFault::ColumnLength {
+            column: 1,
+            expected: 2,
+            actual: 1
+        })
+    );
+    assert_eq!(
+        refuse(|_| vec![vec![1.0, 0.0], vec![0.0, f64::NAN]]),
+        BoundedStop::Jacobian(JacobianFault::NonFinite { column: 1, row: 1 })
+    );
+}
+
+#[test]
+fn the_stop_reason_names_convergence_and_the_evaluation_ceiling() {
+    let run = |options: &BoundedOptions| {
+        bounded_least_squares_with_jacobian(
+            &rosenbrock,
+            &rosenbrock_columns,
+            &[-1.2, 1.0],
+            &[-5.0; 2],
+            &[5.0; 2],
+            options,
+        )
+        .stop
+    };
+    assert!(matches!(
+        run(&BoundedOptions::default()),
+        BoundedStop::Converged(_)
+    ));
+    let ceiling = BoundedOptions {
+        max_evaluations: 3,
+        ..BoundedOptions::default()
+    };
+    assert_eq!(run(&ceiling), BoundedStop::MaxEvaluations);
+    // The finite-difference entry reports through the same loop.
+    let s = bounded_least_squares(&rosenbrock, &[-1.2, 1.0], &[-5.0; 2], &[5.0; 2], &ceiling);
+    assert_eq!(s.stop, BoundedStop::MaxEvaluations);
+    let line = |p: &[f64]| vec![p[0] - 2.0];
+    let s = bounded_least_squares(&line, &[0.0], &[-10.0], &[10.0], &BoundedOptions::default());
+    assert!(
+        matches!(s.stop, BoundedStop::Converged(Criterion::Gradient)),
+        "{:?}",
+        s.stop
+    );
+}
+
+#[test]
+fn the_surface_tangents_match_central_differences() {
+    let tangents = |u: f64, v: f64| [[1.0, 0.0, 2.0 * u * v], [0.0, 1.0, u * u]];
+    let h = 1e-5;
+    for (u, v) in [(0.1, 0.9), (0.3, 0.6), (0.8, 0.2), (1.0, 1.0)] {
+        let analytic = tangents(u, v);
+        let probes = [
+            (surface(u + h, v), surface(u - h, v)),
+            (surface(u, v + h), surface(u, v - h)),
+        ];
+        for (j, (plus, minus)) in probes.iter().enumerate() {
+            for k in 0..3 {
+                let differenced = (plus[k] - minus[k]) / (2.0 * h);
+                assert!(
+                    (differenced - analytic[j][k]).abs() <= 1e-6 * analytic[j][k].abs().max(1.0),
+                    "({u}, {v}) column {j} entry {k}: {differenced} vs {}",
+                    analytic[j][k]
+                );
+            }
+        }
+    }
 }
