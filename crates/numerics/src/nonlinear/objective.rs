@@ -165,7 +165,7 @@ impl<E: std::error::Error + 'static> std::error::Error for Error<E> {
     }
 }
 
-/// Minimise an objective with a shifted dense Hessian and Armijo backtracking.
+/// Minimize an objective with a shifted dense Hessian and Armijo backtracking.
 ///
 /// The unshifted Newton direction is tried first. Singular or non-descending directions are
 /// retried under a geometrically increasing diagonal shift. A trial value of `None` means the
