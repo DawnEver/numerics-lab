@@ -5,6 +5,9 @@
 //!   fit's solver (v0 `scipy.optimize.least_squares` defaults, [`BoundedOptions`]). Marquardt's diagonal scaling makes
 //!   the step invariant to each parameter's unit; a parameter at a bound whose gradient pushes outward is held
 //!   (active set) and every trial point is clipped into the box.
+//! * [`bounded_least_squares_with_jacobian`]: the same solver with the caller's analytic Jacobian in place of the
+//!   finite differences (exact derivatives, no probe evaluations; e.g. a closest-point inversion on a parametric
+//!   surface).
 //! * [`damped_descent`]: the damping schedule alone, generic over the state, with the linearization and the damped
 //!   trial step supplied by the caller -- so a step on a manifold (a rotation by a Rodrigues retraction, not
 //!   `x + dx`) or an eliminated block is the caller's. [`DescentOptions::SPLINE_ODR`] is the closed B-spline
@@ -51,12 +54,53 @@ impl Default for BoundedOptions {
     }
 }
 
-/// The end state of [`bounded_least_squares`]: parameters, residuals there, and the Jacobian's columns there.
+/// Which convergence test ended a [`BoundedStop::Converged`] run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Criterion {
+    /// The projected gradient fell to [`BoundedOptions::gradient_tolerance`].
+    Gradient,
+    /// An undamped accepted step moved every parameter by at most [`BoundedOptions::step_tolerance`].
+    Step,
+    /// An undamped accepted step gained at most [`BoundedOptions::function_tolerance`] of the cost.
+    Gain,
+}
+
+/// A Jacobian the solver refused: its shape against one column per parameter of one entry per residual, or a
+/// non-finite entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JacobianFault {
+    /// `actual` columns where there are `expected` parameters.
+    ColumnCount { expected: usize, actual: usize },
+    /// Column `column` has `actual` entries where there are `expected` residuals.
+    ColumnLength {
+        column: usize,
+        expected: usize,
+        actual: usize,
+    },
+    /// Entry `row` of column `column` is NaN or infinite.
+    NonFinite { column: usize, row: usize },
+}
+
+/// Why [`bounded_least_squares`] (either entry) returned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoundedStop {
+    Converged(Criterion),
+    /// [`BoundedOptions::max_evaluations`] residual evaluations were spent.
+    MaxEvaluations,
+    /// Every damped trial was unsolvable or no lower in cost until the damping ran out.
+    NoAcceptableStep,
+    /// The Jacobian at the returned `x` was refused; `columns` holds it as received.
+    Jacobian(JacobianFault),
+}
+
+/// The end state of [`bounded_least_squares`]: parameters, residuals there, the Jacobian's columns there, and why it
+/// stopped.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BoundedSolution {
     pub x: Vec<f64>,
     pub residuals: Vec<f64>,
     pub columns: Vec<Vec<f64>>,
+    pub stop: BoundedStop,
 }
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
@@ -113,10 +157,12 @@ fn jacobian<F: Fn(&[f64]) -> Vec<f64>>(
         .collect()
 }
 
-/// Minimise `sum r(x)^2` over the box `[lower, upper]` from `start` (clipped into the box). Stops on a small projected
+/// Minimize `sum r(x)^2` over the box `[lower, upper]` from `start` (clipped into the box). Stops on a small projected
 /// gradient, on a small step or gain taken from a near Gauss-Newton step (after rejections the damping is high and
 /// every step is tiny by construction, a short step rather than a minimum), on no acceptable step, or at the
-/// evaluation ceiling; the end state is returned in every case.
+/// evaluation ceiling; the end state is returned in every case, with its [`BoundedStop`]. Every linearization is
+/// checked for one finite column per parameter of one entry per residual (else [`BoundedStop::Jacobian`]). The Jacobian is central finite differences of
+/// `residuals` ([`BoundedOptions::difference_step`]); [`bounded_least_squares_with_jacobian`] takes an analytic one.
 #[must_use]
 pub fn bounded_least_squares<F: Fn(&[f64]) -> Vec<f64>>(
     residuals: &F,
@@ -125,13 +171,71 @@ pub fn bounded_least_squares<F: Fn(&[f64]) -> Vec<f64>>(
     upper: &[f64],
     options: &BoundedOptions,
 ) -> BoundedSolution {
+    marquardt(
+        residuals,
+        |x: &[f64], at_x: &[f64]| {
+            jacobian(residuals, x, at_x, lower, upper, options.difference_step)
+        },
+        start,
+        lower,
+        upper,
+        options,
+    )
+}
+
+/// [`bounded_least_squares`] with the caller's analytic Jacobian: `jacobian(x)` returns one column per parameter,
+/// `d r / d x_j` (the [`BoundedSolution::columns`] layout). Only the start and the trial steps evaluate `residuals`,
+/// so [`BoundedOptions::max_evaluations`] counts the same trials on both paths; [`BoundedOptions::difference_step`]
+/// is unused.
+#[must_use]
+pub fn bounded_least_squares_with_jacobian<F, J>(
+    residuals: &F,
+    jacobian: &J,
+    start: &[f64],
+    lower: &[f64],
+    upper: &[f64],
+    options: &BoundedOptions,
+) -> BoundedSolution
+where
+    F: Fn(&[f64]) -> Vec<f64>,
+    J: Fn(&[f64]) -> Vec<Vec<f64>>,
+{
+    marquardt(
+        residuals,
+        |x: &[f64], _: &[f64]| jacobian(x),
+        start,
+        lower,
+        upper,
+        options,
+    )
+}
+
+/// The Marquardt loop both entries share; `columns_at(x, r(x))` linearizes at `x`.
+fn marquardt<F, C>(
+    residuals: &F,
+    columns_at: C,
+    start: &[f64],
+    lower: &[f64],
+    upper: &[f64],
+    options: &BoundedOptions,
+) -> BoundedSolution
+where
+    F: Fn(&[f64]) -> Vec<f64>,
+    C: Fn(&[f64], &[f64]) -> Vec<Vec<f64>>,
+{
     let mut x = clip(start, lower, upper);
     let mut r = residuals(&x);
     let mut cost = 0.5 * dot(&r, &r);
     let mut evaluations = 1;
     let mut damping = options.initial_damping;
-    let mut columns = jacobian(residuals, &x, &r, lower, upper, options.difference_step);
-    while evaluations < options.max_evaluations {
+    let mut columns = columns_at(&x, &r);
+    let stop = loop {
+        if let Some(fault) = jacobian_fault(&columns, x.len(), r.len()) {
+            break BoundedStop::Jacobian(fault);
+        }
+        if evaluations >= options.max_evaluations {
+            break BoundedStop::MaxEvaluations;
+        }
         let gradient: Vec<f64> = columns.iter().map(|c| dot(c, &r)).collect();
         let free: Vec<usize> = (0..x.len())
             .filter(|&j| {
@@ -143,7 +247,7 @@ pub fn bounded_least_squares<F: Fn(&[f64]) -> Vec<f64>>(
             .iter()
             .all(|&j| gradient[j].abs() <= options.gradient_tolerance)
         {
-            break;
+            break BoundedStop::Converged(Criterion::Gradient);
         }
         let normal: Vec<Vec<f64>> = free
             .iter()
@@ -181,12 +285,12 @@ pub fn bounded_least_squares<F: Fn(&[f64]) -> Vec<f64>>(
                         (t - v).abs() <= options.step_tolerance * (options.step_tolerance + v.abs())
                     });
                     let small_gain = cost - trial_cost <= options.function_tolerance * cost;
-                    accepted = Some((
-                        trial,
-                        trial_r,
-                        trial_cost,
-                        undamped && (small_step || small_gain),
-                    ));
+                    let converged = match (undamped, small_step, small_gain) {
+                        (true, true, _) => Some(Criterion::Step),
+                        (true, false, true) => Some(Criterion::Gain),
+                        _ => None,
+                    };
+                    accepted = Some((trial, trial_r, trial_cost, converged));
                     damping = (damping / 10.0).max(1e-15);
                     break;
                 }
@@ -194,21 +298,53 @@ pub fn bounded_least_squares<F: Fn(&[f64]) -> Vec<f64>>(
             damping *= 10.0;
         }
         let Some((trial, trial_r, trial_cost, converged)) = accepted else {
-            break;
+            break if evaluations >= options.max_evaluations {
+                BoundedStop::MaxEvaluations
+            } else {
+                BoundedStop::NoAcceptableStep
+            };
         };
         x = trial;
         r = trial_r;
         cost = trial_cost;
-        columns = jacobian(residuals, &x, &r, lower, upper, options.difference_step);
-        if converged {
-            break;
+        columns = columns_at(&x, &r);
+        if let Some(criterion) = converged {
+            break jacobian_fault(&columns, x.len(), r.len())
+                .map_or(BoundedStop::Converged(criterion), BoundedStop::Jacobian);
         }
-    }
+    };
     BoundedSolution {
         x,
         residuals: r,
         columns,
+        stop,
     }
+}
+
+/// The first way `columns` fails to be `parameters` finite columns of `residuals` entries each.
+fn jacobian_fault(
+    columns: &[Vec<f64>],
+    parameters: usize,
+    residuals: usize,
+) -> Option<JacobianFault> {
+    if columns.len() != parameters {
+        return Some(JacobianFault::ColumnCount {
+            expected: parameters,
+            actual: columns.len(),
+        });
+    }
+    columns.iter().enumerate().find_map(|(column, c)| {
+        if c.len() != residuals {
+            return Some(JacobianFault::ColumnLength {
+                column,
+                expected: residuals,
+                actual: c.len(),
+            });
+        }
+        c.iter()
+            .position(|v| !v.is_finite())
+            .map(|row| JacobianFault::NonFinite { column, row })
+    })
 }
 
 /// How many damped trials one linearization gets.
