@@ -154,6 +154,7 @@ fn a_non_positive_step_is_refused_by_every_scheme() {
         Box::new(Bdf2),
         Box::new(Newmark::default()),
         Box::new(GeneralizedAlpha::default()),
+        Box::new(Hht::default()),
     ] {
         for dt in [0.0, -1.0] {
             let refused = matches!(
@@ -173,6 +174,7 @@ fn a_second_order_scheme_refuses_a_state_with_no_velocity_history() {
     for integ in [
         Box::new(Newmark::default()) as Box<dyn TimeIntegrator>,
         Box::new(GeneralizedAlpha::default()),
+        Box::new(Hht::default()),
     ] {
         assert!(matches!(
             integ.prepare(&first_order, 0.1, 0.1),

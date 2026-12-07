@@ -11,12 +11,12 @@
 //! ```
 //!
 //! The slopes are exactly the [`DerivativeWeights`] the jacobian consumes; the offsets are the
-//! history. That is what lets one driver march BDF1, BDF2, Newmark and generalized-alpha
+//! history. That is what lets one driver march BDF1, BDF2, Newmark, HHT and generalized-alpha
 //! without knowing which it holds — an integrator contributes three numbers and three vectors,
 //! never a solve.
 //!
 //! `u_arg` is the identity `u` for BDF and Newmark (`alpha0 = 1`, `h_u = 0`) and an
-//! intermediate point for generalized-alpha, which is the only reason `alpha0` and `h_u` exist
+//! intermediate point for the alpha family (generalized-alpha, HHT), which is the only reason `alpha0` and `h_u` exist
 //! at all.
 
 pub mod dormand_prince;
@@ -33,6 +33,8 @@ pub use readback::{bdf_rates, bdf_row, BdfRow};
 pub enum IntegratorError {
     /// A spectral radius outside `[0, 1]`.
     SpectralRadiusOutOfRange { rho_inf: f64 },
+    /// A Hilber-Hughes-Taylor `alpha` outside `[0, 1/3]`.
+    HhtAlphaOutOfRange { alpha: f64 },
     /// A second-order scheme asked to step from a state carrying no velocity/acceleration.
     MissingSecondOrderHistory { name: &'static str },
     /// A non-positive step.
@@ -49,6 +51,11 @@ impl fmt::Display for IntegratorError {
             Self::SpectralRadiusOutOfRange { rho_inf } => write!(
                 f,
                 "generalized-alpha spectral radius rho_inf must be in [0, 1], got {rho_inf}"
+            ),
+            Self::HhtAlphaOutOfRange { alpha } => write!(
+                f,
+                "an HHT integrator needs alpha in [0, 1/3] (the range in which it is unconditionally \
+                 stable and second order); got {alpha}. For more damping use generalized_alpha."
             ),
             Self::MissingSecondOrderHistory { name } => write!(
                 f,
@@ -409,8 +416,8 @@ impl TimeIntegrator for Bdf2 {
 
 /// The Newmark end-point slopes and offsets for `a_{n+1}` and `v_{n+1}`.
 ///
-/// Shared by [`Newmark`] and [`GeneralizedAlpha`], which differ only in WHERE the residual is
-/// sampled, not in how the end-point state relates to the unknown.
+/// Shared by [`Newmark`], [`GeneralizedAlpha`] and [`Hht`], which differ only in WHERE the
+/// residual is sampled, not in how the end-point state relates to the unknown.
 fn newmark_form(
     state: &IntegratorState,
     dt: f64,
@@ -553,8 +560,8 @@ impl TimeIntegrator for Newmark {
 /// `rho = rho_inf` in `[0, 1]`. `rho = 1` recovers undamped Newmark average-acceleration;
 /// `rho = 0` gives asymptotic annihilation.
 ///
-/// This is the only scheme for which `alpha0 != 1` and `h_u != 0`, and that is the reason both
-/// exist in [`StepForm`] at all.
+/// The alpha family (this and [`Hht`]) is the only one for which `alpha0 != 1` and `h_u != 0`,
+/// and that is the reason both exist in [`StepForm`] at all.
 #[derive(Debug, Clone, Copy)]
 pub struct GeneralizedAlpha {
     pub rho_inf: f64,
@@ -600,12 +607,7 @@ impl TimeIntegrator for GeneralizedAlpha {
     }
 
     fn weights(&self, dt: f64) -> Result<DerivativeWeights, IntegratorError> {
-        check_dt(dt)?;
-        Ok(DerivativeWeights::real(
-            1.0 - self.alpha_f,
-            (1.0 - self.alpha_f) * self.gamma / (self.beta * dt),
-            (1.0 - self.alpha_m) / (self.beta * dt * dt),
-        ))
+        self.form().weights(dt)
     }
 
     fn start(
@@ -624,9 +626,64 @@ impl TimeIntegrator for GeneralizedAlpha {
         dt: f64,
         t_new: f64,
     ) -> Result<StepForm, IntegratorError> {
+        self.form().prepare(state, dt, t_new, self.name())
+    }
+
+    fn advance(
+        &self,
+        state: &IntegratorState,
+        u_new: Vec<f64>,
+        dt: f64,
+        t_new: f64,
+    ) -> Result<IntegratorState, IntegratorError> {
+        self.form().advance(state, u_new, dt, t_new, self.name())
+    }
+}
+
+impl GeneralizedAlpha {
+    fn form(&self) -> AlphaForm {
+        AlphaForm {
+            alpha_m: self.alpha_m,
+            alpha_f: self.alpha_f,
+            beta: self.beta,
+            gamma: self.gamma,
+        }
+    }
+}
+
+/// The alpha-family step form: Newmark end-point relations, residual sampled at the
+/// intermediate states `u/v_{n+1-af}`, `a_{n+1-am}` and the time `t_{n+1} - af*dt`.
+///
+/// Shared by [`GeneralizedAlpha`] and [`Hht`], which differ only in how `(am, af, beta, gamma)`
+/// are chosen.
+#[derive(Debug, Clone, Copy)]
+struct AlphaForm {
+    alpha_m: f64,
+    alpha_f: f64,
+    beta: f64,
+    gamma: f64,
+}
+
+impl AlphaForm {
+    fn weights(&self, dt: f64) -> Result<DerivativeWeights, IntegratorError> {
+        check_dt(dt)?;
+        Ok(DerivativeWeights::real(
+            1.0 - self.alpha_f,
+            (1.0 - self.alpha_f) * self.gamma / (self.beta * dt),
+            (1.0 - self.alpha_m) / (self.beta * dt * dt),
+        ))
+    }
+
+    fn prepare(
+        &self,
+        state: &IntegratorState,
+        dt: f64,
+        t_new: f64,
+        name: &'static str,
+    ) -> Result<StepForm, IntegratorError> {
         let (af, am) = (self.alpha_f, self.alpha_m);
         let (_a_slope, a_off, _v_slope, v_off) =
-            newmark_form(state, dt, self.beta, self.gamma, "generalized_alpha")?;
+            newmark_form(state, dt, self.beta, self.gamma, name)?;
         let u_n = state.last_u();
         let v_n = state.v.as_ref().expect("newmark_form checked it");
         let a_n = state.a.as_ref().expect("newmark_form checked it");
@@ -652,9 +709,10 @@ impl TimeIntegrator for GeneralizedAlpha {
         u_new: Vec<f64>,
         dt: f64,
         t_new: f64,
+        name: &'static str,
     ) -> Result<IntegratorState, IntegratorError> {
         let (a_slope, a_off, v_slope, v_off) =
-            newmark_form(state, dt, self.beta, self.gamma, "generalized_alpha")?;
+            newmark_form(state, dt, self.beta, self.gamma, name)?;
         check_len(&u_new, &a_off)?;
         let a_new = u_new
             .iter()
@@ -676,8 +734,98 @@ impl TimeIntegrator for GeneralizedAlpha {
     }
 }
 
+/// Hilber-Hughes-Taylor alpha -- second order with high-frequency damping growing with `alpha`.
+///
+/// The alpha-family member with `alpha_m = 0`, `alpha_f = alpha`, `gamma = 1/2 + alpha`,
+/// `beta = (1 + alpha)^2 / 4` for `alpha` in `[0, 1/3]`, the range in which it is
+/// unconditionally stable and second order. Its spectral radius at `omega dt -> infinity` is
+/// `(1 - alpha)/(1 + alpha)`; `alpha = 0` is undamped Newmark average acceleration and
+/// `alpha = 1/3` gives `rho_inf = 1/2`. More damping than that is a generalized-alpha choice.
+/// The registry default is `alpha = 0.1`.
+/// (Hilber, Hughes and Taylor, Earthquake Eng. Struct. Dyn. 5 (1977) 283-292.)
+#[derive(Debug, Clone, Copy)]
+pub struct Hht {
+    pub alpha: f64,
+    beta: f64,
+    gamma: f64,
+}
+
+impl Default for Hht {
+    fn default() -> Self {
+        Self::new(0.1).expect("0.1 is in [0, 1/3]")
+    }
+}
+
+impl Hht {
+    /// Build for a chosen `alpha`.
+    ///
+    /// # Errors
+    /// [`IntegratorError::HhtAlphaOutOfRange`].
+    pub fn new(alpha: f64) -> Result<Self, IntegratorError> {
+        if !(0.0..=1.0 / 3.0).contains(&alpha) {
+            return Err(IntegratorError::HhtAlphaOutOfRange { alpha });
+        }
+        Ok(Self {
+            alpha,
+            beta: 0.25 * (1.0 + alpha).powi(2),
+            gamma: 0.5 + alpha,
+        })
+    }
+
+    fn form(&self) -> AlphaForm {
+        AlphaForm {
+            alpha_m: 0.0,
+            alpha_f: self.alpha,
+            beta: self.beta,
+            gamma: self.gamma,
+        }
+    }
+}
+
+impl TimeIntegrator for Hht {
+    fn name(&self) -> &'static str {
+        "hht"
+    }
+    fn order(&self) -> u8 {
+        2
+    }
+
+    fn weights(&self, dt: f64) -> Result<DerivativeWeights, IntegratorError> {
+        self.form().weights(dt)
+    }
+
+    fn start(
+        &self,
+        u0: Vec<f64>,
+        t0: f64,
+        v0: Option<Vec<f64>>,
+        a0: Option<Vec<f64>>,
+    ) -> Result<IntegratorState, IntegratorError> {
+        start_second_order(u0, t0, v0, a0)
+    }
+
+    fn prepare(
+        &self,
+        state: &IntegratorState,
+        dt: f64,
+        t_new: f64,
+    ) -> Result<StepForm, IntegratorError> {
+        self.form().prepare(state, dt, t_new, self.name())
+    }
+
+    fn advance(
+        &self,
+        state: &IntegratorState,
+        u_new: Vec<f64>,
+        dt: f64,
+        t_new: f64,
+    ) -> Result<IntegratorState, IntegratorError> {
+        self.form().advance(state, u_new, dt, t_new, self.name())
+    }
+}
+
 /// The registry's spellings, in one place so the error message and the resolver cannot drift.
-pub const KNOWN_INTEGRATORS: [&str; 4] = ["bdf1", "bdf2", "newmark", "generalized_alpha"];
+pub const KNOWN_INTEGRATORS: [&str; 5] = ["bdf1", "bdf2", "newmark", "generalized_alpha", "hht"];
 
 /// Resolve a kind to its implementation.
 ///
@@ -689,9 +837,10 @@ pub fn get_integrator(kind: &str) -> Result<Box<dyn TimeIntegrator>, IntegratorE
         "bdf2" => Ok(Box::new(Bdf2)),
         "newmark" => Ok(Box::new(Newmark::default())),
         "generalized_alpha" => Ok(Box::new(GeneralizedAlpha::default())),
+        "hht" => Ok(Box::new(Hht::default())),
         _ => Err(IntegratorError::UnknownKind {
             kind: kind.to_owned(),
-            known: "bdf1, bdf2, generalized_alpha, newmark",
+            known: "bdf1, bdf2, generalized_alpha, hht, newmark",
         }),
     }
 }
