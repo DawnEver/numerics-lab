@@ -59,7 +59,10 @@ pub enum BesselError {
     NegativeArgument { x: f64 },
     /// A NaN or infinite `x`.
     NonFinite { x: f64 },
-    /// `function` (`"Y"` or `"H^(1)"`, or a derivative of one) is singular at `x = 0`.
+    /// A complex argument `z = re + i im` with a NaN or infinite part.
+    NonFiniteComplex { re: f64, im: f64 },
+    /// `function` (`"Y"`, `"H^(1)"` or a derivative of one, or the ratio `"J_0/J_1"`) is singular at `x = 0`
+    /// (`z = 0`).
     Singular { function: &'static str },
 }
 
@@ -73,10 +76,13 @@ impl std::fmt::Display for BesselError {
                 )
             }
             Self::NonFinite { x } => write!(f, "Bessel argument x = {x} is not finite"),
+            Self::NonFiniteComplex { re, im } => {
+                write!(f, "Bessel argument z = {re} + {im}i is not finite")
+            }
             Self::Singular { function } => {
                 write!(
                     f,
-                    "Bessel function {function} is singular at x = 0; pass x > 0"
+                    "Bessel function {function} is singular at x = 0; pass x > 0 (z != 0)"
                 )
             }
         }
@@ -325,7 +331,7 @@ fn series_sum(n: usize, x: f64) -> f64 {
     clippy::cast_sign_loss,
     clippy::cast_precision_loss
 )]
-fn miller_start(top: usize, x: f64) -> usize {
+pub(super) fn miller_start(top: usize, x: f64) -> usize {
     let reach = x.ceil() as usize;
     let start = top.max(reach) + 30 + reach + (40.0 * top as f64).sqrt() as usize;
     start + start % 2
