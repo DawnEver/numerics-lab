@@ -116,7 +116,7 @@ fn jacobian<F: Fn(&[f64]) -> Vec<f64>>(
         .collect()
 }
 
-/// Minimise `sum r(x)^2` over the box `[lower, upper]` from `start` (clipped into the box). Stops on a small projected
+/// Minimize `sum r(x)^2` over the box `[lower, upper]` from `start` (clipped into the box). Stops on a small projected
 /// gradient, on a small step or gain taken from a near Gauss-Newton step (after rejections the damping is high and
 /// every step is tiny by construction, a short step rather than a minimum), on no acceptable step, or at the
 /// evaluation ceiling; the end state is returned in every case. The Jacobian is central finite differences of

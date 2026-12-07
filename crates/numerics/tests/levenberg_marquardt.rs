@@ -118,7 +118,7 @@ fn the_descent_presets_reach_the_rosenbrock_minimum() {
 
 #[test]
 fn separable_odr_fits_the_principal_axis() {
-    // samples (0,h), (1,-h), (2,-h), (3,h): centred, uncorrelated, var x > var y -> the orthogonal line is y = 0 and
+    // samples (0,h), (1,-h), (2,-h), (3,h): centered, uncorrelated, var x > var y -> the orthogonal line is y = 0 and
     // every orthogonal distance is h.
     let h = 0.1;
     let samples = [[0.0, h], [1.0, -h], [2.0, -h], [3.0, h]];
