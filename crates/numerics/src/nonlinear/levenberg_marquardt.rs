@@ -5,6 +5,9 @@
 //!   fit's solver (v0 `scipy.optimize.least_squares` defaults, [`BoundedOptions`]). Marquardt's diagonal scaling makes
 //!   the step invariant to each parameter's unit; a parameter at a bound whose gradient pushes outward is held
 //!   (active set) and every trial point is clipped into the box.
+//! * [`bounded_least_squares_with_jacobian`]: the same solver with the caller's analytic Jacobian in place of the
+//!   finite differences (exact derivatives, no probe evaluations; e.g. a closest-point inversion on a parametric
+//!   surface).
 //! * [`damped_descent`]: the damping schedule alone, generic over the state, with the linearization and the damped
 //!   trial step supplied by the caller -- so a step on a manifold (a rotation by a Rodrigues retraction, not
 //!   `x + dx`) or an eliminated block is the caller's. [`DescentOptions::SPLINE_ODR`] is the closed B-spline
@@ -116,7 +119,8 @@ fn jacobian<F: Fn(&[f64]) -> Vec<f64>>(
 /// Minimise `sum r(x)^2` over the box `[lower, upper]` from `start` (clipped into the box). Stops on a small projected
 /// gradient, on a small step or gain taken from a near Gauss-Newton step (after rejections the damping is high and
 /// every step is tiny by construction, a short step rather than a minimum), on no acceptable step, or at the
-/// evaluation ceiling; the end state is returned in every case.
+/// evaluation ceiling; the end state is returned in every case. The Jacobian is central finite differences of
+/// `residuals` ([`BoundedOptions::difference_step`]); [`bounded_least_squares_with_jacobian`] takes an analytic one.
 #[must_use]
 pub fn bounded_least_squares<F: Fn(&[f64]) -> Vec<f64>>(
     residuals: &F,
@@ -125,12 +129,64 @@ pub fn bounded_least_squares<F: Fn(&[f64]) -> Vec<f64>>(
     upper: &[f64],
     options: &BoundedOptions,
 ) -> BoundedSolution {
+    marquardt(
+        residuals,
+        |x: &[f64], at_x: &[f64]| {
+            jacobian(residuals, x, at_x, lower, upper, options.difference_step)
+        },
+        start,
+        lower,
+        upper,
+        options,
+    )
+}
+
+/// [`bounded_least_squares`] with the caller's analytic Jacobian: `jacobian(x)` returns one column per parameter,
+/// `d r / d x_j` (the [`BoundedSolution::columns`] layout). Only the start and the trial steps evaluate `residuals`,
+/// so [`BoundedOptions::max_evaluations`] counts the same trials on both paths; [`BoundedOptions::difference_step`]
+/// is unused.
+#[must_use]
+pub fn bounded_least_squares_with_jacobian<F, J>(
+    residuals: &F,
+    jacobian: &J,
+    start: &[f64],
+    lower: &[f64],
+    upper: &[f64],
+    options: &BoundedOptions,
+) -> BoundedSolution
+where
+    F: Fn(&[f64]) -> Vec<f64>,
+    J: Fn(&[f64]) -> Vec<Vec<f64>>,
+{
+    marquardt(
+        residuals,
+        |x: &[f64], _: &[f64]| jacobian(x),
+        start,
+        lower,
+        upper,
+        options,
+    )
+}
+
+/// The Marquardt loop both entries share; `columns_at(x, r(x))` linearizes at `x`.
+fn marquardt<F, C>(
+    residuals: &F,
+    columns_at: C,
+    start: &[f64],
+    lower: &[f64],
+    upper: &[f64],
+    options: &BoundedOptions,
+) -> BoundedSolution
+where
+    F: Fn(&[f64]) -> Vec<f64>,
+    C: Fn(&[f64], &[f64]) -> Vec<Vec<f64>>,
+{
     let mut x = clip(start, lower, upper);
     let mut r = residuals(&x);
     let mut cost = 0.5 * dot(&r, &r);
     let mut evaluations = 1;
     let mut damping = options.initial_damping;
-    let mut columns = jacobian(residuals, &x, &r, lower, upper, options.difference_step);
+    let mut columns = columns_at(&x, &r);
     while evaluations < options.max_evaluations {
         let gradient: Vec<f64> = columns.iter().map(|c| dot(c, &r)).collect();
         let free: Vec<usize> = (0..x.len())
@@ -199,7 +255,7 @@ pub fn bounded_least_squares<F: Fn(&[f64]) -> Vec<f64>>(
         x = trial;
         r = trial_r;
         cost = trial_cost;
-        columns = jacobian(residuals, &x, &r, lower, upper, options.difference_step);
+        columns = columns_at(&x, &r);
         if converged {
             break;
         }
