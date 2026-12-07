@@ -106,3 +106,40 @@ where
     }
     Ok((xcur, false))
 }
+
+/// Bisect many brackets at once on a boolean predicate: the crossing of a test with no residual.
+///
+/// Each bracket `[low[i], high[i]]` is halved `steps` times. Every step evaluates `below` ONCE on all midpoints
+/// together (a batched test, e.g. a point-in-hull query over many rays) and keeps, per bracket, the upper half where
+/// `below` says the midpoint lies below the crossing, else the lower half. The returned `(low, high)` bracket each
+/// crossing to `(high0 - low0) / 2^steps`. Use [`brentq`] instead when the test has a continuous residual.
+///
+/// # Errors
+/// The first error `below` returns, unchanged.
+///
+/// # Panics
+/// When `low` and `high` differ in length, or `below` answers a different number of points than it was asked.
+pub fn bisect_batch<E>(
+    mut low: Vec<f64>,
+    mut high: Vec<f64>,
+    steps: usize,
+    mut below: impl FnMut(&[f64]) -> Result<Vec<bool>, E>,
+) -> Result<(Vec<f64>, Vec<f64>), E> {
+    assert_eq!(low.len(), high.len(), "bisect_batch: one low per high");
+    if low.is_empty() {
+        return Ok((low, high));
+    }
+    for _ in 0..steps {
+        let mid: Vec<f64> = low.iter().zip(&high).map(|(a, b)| 0.5 * (a + b)).collect();
+        let answers = below(&mid)?;
+        assert_eq!(answers.len(), mid.len(), "bisect_batch: one answer per midpoint");
+        for (((lo, hi), m), is_below) in low.iter_mut().zip(high.iter_mut()).zip(mid).zip(answers) {
+            if is_below {
+                *lo = m;
+            } else {
+                *hi = m;
+            }
+        }
+    }
+    Ok((low, high))
+}

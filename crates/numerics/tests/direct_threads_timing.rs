@@ -63,7 +63,7 @@ fn operator(side: usize, dofs: usize, nine_point: bool, skew: f64) -> Csr {
                         };
                     coo.push(k, id(rr, cc, d), v).unwrap();
                     if corner && dofs == 2 {
-                        // symmetric component coupling on the diagonal neighbours (sign by orientation)
+                        // symmetric component coupling on the diagonal neighbors (sign by orientation)
                         coo.push(k, id(rr, cc, 1 - d), 0.1 * (dr * dc) as f64)
                             .unwrap();
                     }
@@ -115,7 +115,7 @@ fn header(what: &str) {
     println!("\n{what}: factor/solve ms, median of {REPEATS}");
     let cols: Vec<String> = THREADS
         .iter()
-        .map(|t| format!("{:>17}", format!("{t} thr")))
+        .map(|t| format!("{:>17}", format!("{t} threads")))
         .collect();
     println!(
         "| {:<12} | {:>7} | {:>17} | {} |",
@@ -186,10 +186,10 @@ fn dense_serial_against_threaded() {
         .iter()
         .map(|&t| Parallelism::threads(t).unwrap())
         .collect();
-    println!("\ndense factor ms, median of {REPEATS}; serial = the bit-exact transcription, N thr = faer blocked");
+    println!("\ndense factor ms, median of {REPEATS}; serial = the bit-exact transcription, N threads = faer blocked");
     println!(
         "| kind     |    n |   serial | {} |",
-        THREADS.map(|t| format!("{t:>4} thr")).join(" | ")
+        THREADS.map(|t| format!("{t:>4} threads")).join(" | ")
     );
     for n in [100usize, 250, 500, 1000, 2000] {
         let a = dense_spd(n);
