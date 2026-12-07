@@ -99,8 +99,10 @@ def bessel_j_complex(n: int, re: float, im: float) -> tuple[Decimal, Decimal]:
 
 
 def kelvin(n: int, x: float) -> tuple[Decimal, Decimal, Decimal, Decimal]:
-    """(ber_n x, bei_n x, ber_n' x, bei_n' x) for x > 0 by DLMF 10.65.1, sum_k e^{(3n/4 + k/2) pi i} (x/2)^{2k+n}
-    / (k! (n+k)!), differentiated term by term."""
+    """(ber_n x, bei_n x, ber_n' x, bei_n' x) for x > 0 by DLMF 10.65.1, differentiated term by term.
+
+    The series is sum_k e^{(3n/4 + k/2) pi i} (x/2)^{2k+n} / (k! (n+k)!).
+    """
     getcontext().prec = 60 + math.ceil(x / math.log(10)) + n
     root = Decimal(2).sqrt() / 2
     eighth = [(1, 0), (root, root), (0, 1), (-root, root), (-1, 0), (-root, -root), (0, -1), (root, -root)]
