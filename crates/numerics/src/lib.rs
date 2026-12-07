@@ -21,6 +21,7 @@ pub mod parallel;
 pub mod quadrature;
 pub mod refinement;
 pub mod sparse;
+pub mod special;
 pub mod spectral;
 pub mod statistics;
 pub mod structural;
