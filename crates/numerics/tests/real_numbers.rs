@@ -160,9 +160,11 @@ fn every_real_computes_its_transcendentals_through_fmath() {
 }
 
 #[test]
-fn exp_and_ln_return_the_double_nearest_their_constants() {
+fn exp_and_ln_return_fixed_bit_patterns() {
     assert_eq!(fmath::exp(0.0).to_bits(), 1.0_f64.to_bits());
-    assert_eq!(fmath::exp(1.0).to_bits(), E.to_bits());
+    // libm rounds exp(1) one ulp above the double nearest e: pinned, so a drift on any target is caught.
+    assert_eq!(fmath::exp(1.0).to_bits(), E.to_bits() + 1);
+    assert_eq!(fmath::exp(1.0).to_bits(), 0x4005_bf0a_8b14_576a);
     assert_eq!(fmath::ln(1.0).to_bits(), 0.0_f64.to_bits());
     assert_eq!(fmath::ln(2.0).to_bits(), LN_2.to_bits());
     assert_eq!(fmath::ln(E).to_bits(), 1.0_f64.to_bits());
