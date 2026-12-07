@@ -71,7 +71,8 @@ def main() -> None:
     for x in xs:
         for n in range(int(sys.argv[2]) + 1):
             j, y = bessel_jy(n, x)
-            print(json.dumps({'n': n, 'x': x, 'j': format(j, '.21e'), 'y': format(y, '.21e')}))
+            row = {'n': n, 'x': x, 'j': format(j, '.21e'), 'y': format(y, '.21e')}
+            sys.stdout.write(json.dumps(row) + '\n')
 
 
 if __name__ == '__main__':
