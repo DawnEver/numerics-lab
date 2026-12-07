@@ -13,6 +13,8 @@ faer = { version = "0.24.4", default-features = false, features = ["std", "rayon
 # `rayon` above: the selectable threaded factorizations (`crate::parallel`); serial stays the default.
 # Block condensation runs one task per independent block (`linear::condense`).
 rayon = "1"
+# Pure-Rust transcendentals, bit-identical on every target (`real::fmath`).
+libm = "0.2.16"
 
 [dev-dependencies]
 serde_json = { version = "1", features = ["float_roundtrip"] }
