@@ -1,6 +1,6 @@
 //! Variable-order BDF / NDF, orders 1..=5, in the fixed-leading-coefficient form over modified
-//! divided differences (Shampine-Reichelt, "The MATLAB ODE Suite", SIAM J. Sci. Comput. 18,
-//! 1997; the `ode15s` scheme).
+//! divided differences (Shampine-Reichelt, "The MATLAB ODE Suite", SIAM Journal on Scientific
+//! Computing 18, 1997; the `ode15s` scheme).
 //!
 //! The history is the backward-difference array `D` at a uniform width; a width change
 //! re-interpolates it (`D <- (R U)^T D`). One step predicts `y = sum D_j`, solves
