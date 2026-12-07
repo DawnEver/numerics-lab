@@ -1,0 +1,177 @@
+# Rendered by dev_lab.dev.ciworkflows from TOML (dev_lab/dev/ci_base.toml + [tool.dev_lab.ci] in pyproject.toml). Hand edits are refused; edit the TOML and run `python -m dev_lab.dev.ciworkflows render`.
+{
+  "name": "Wheels",
+  "on": {
+    "push": {
+      "branches": [
+        "main"
+      ],
+      "tags": [
+        "v*"
+      ]
+    },
+    "workflow_dispatch": {}
+  },
+  "permissions": {
+    "contents": "read"
+  },
+  "jobs": {
+    "build": {
+      "strategy": {
+        "fail-fast": false,
+        "matrix": {
+          "include": [
+            {
+              "os": "ubuntu-latest",
+              "python": "3.14",
+              "artifact": "wheels-ubuntu-latest",
+              "sdist": true
+            },
+            {
+              "os": "windows-latest",
+              "python": "3.14",
+              "artifact": "wheels-windows-latest",
+              "sdist": false
+            },
+            {
+              "os": "macos-latest",
+              "python": "3.14",
+              "artifact": "wheels-macos-latest",
+              "sdist": false
+            }
+          ]
+        }
+      },
+      "runs-on": "${{ matrix.os }}",
+      "permissions": {
+        "contents": "read",
+        "id-token": "write",
+        "attestations": "write"
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout@v4"
+        },
+        {
+          "uses": "actions/setup-python@v5",
+          "with": {
+            "python-version": "${{ matrix.python }}"
+          }
+        },
+        {
+          "uses": "PyO3/maturin-action@v1",
+          "with": {
+            "command": "build",
+            "args": "--release --out dist",
+            "manylinux": "auto"
+          }
+        },
+        {
+          "if": "${{ matrix.sdist }}",
+          "uses": "PyO3/maturin-action@v1",
+          "with": {
+            "command": "sdist",
+            "args": "--out dist"
+          }
+        },
+        {
+          "name": "Refuse a wheel that is not abi3",
+          "shell": "bash",
+          "run": "for wheel in dist/*.whl; do case \"$wheel\" in *abi3*) ;; *) echo \"::error::$wheel is not abi3 -- one wheel per OS needs pyo3 abi3 at the requires-python floor, or declare abi3 = false ([tool.dev_lab.native], #981)\"; exit 1;; esac; done"
+        },
+        {
+          "name": "Smoke-import the wheel in a clean venv",
+          "shell": "bash",
+          "run": "python -m venv .smoke && py=.smoke/bin/python && { [ -x \"$py\" ] || py=.smoke/Scripts/python.exe; } && \"$py\" -m pip install dist/*.whl && \"$py\" -c \"import numerics_lab._native\""
+        },
+        {
+          "name": "Attest the build provenance of what was built",
+          "uses": "actions/attest-build-provenance@v4",
+          "with": {
+            "subject-path": "dist/*"
+          }
+        },
+        {
+          "uses": "actions/upload-artifact@v4",
+          "with": {
+            "name": "${{ matrix.artifact }}",
+            "path": "dist/*"
+          }
+        }
+      ]
+    },
+    "test-sdist": {
+      "needs": "build",
+      "runs-on": "ubuntu-latest",
+      "steps": [
+        {
+          "uses": "actions/setup-python@v5",
+          "with": {
+            "python-version": "3.14"
+          }
+        },
+        {
+          "name": "Install the family Rust toolchain 1.100.0",
+          "shell": "bash",
+          "run": "rustup toolchain install 1.100.0 --profile minimal\nrustup default 1.100.0"
+        },
+        {
+          "uses": "actions/download-artifact@v4",
+          "with": {
+            "name": "wheels-ubuntu-latest",
+            "path": "dist"
+          }
+        },
+        {
+          "name": "Install the sdist",
+          "shell": "bash",
+          "run": "python -m pip install dist/*.tar.gz"
+        },
+        {
+          "name": "Import the extension",
+          "shell": "bash",
+          "run": "python -c \"import numerics_lab._native\""
+        }
+      ]
+    },
+    "publish": {
+      "needs": [
+        "build",
+        "test-sdist"
+      ],
+      "runs-on": "ubuntu-latest",
+      "permissions": {
+        "contents": "write"
+      },
+      "env": {
+        "GH_TOKEN": "${{ github.token }}",
+        "GH_REPO": "${{ github.repository }}"
+      },
+      "steps": [
+        {
+          "uses": "actions/download-artifact@v4",
+          "with": {
+            "path": "dist",
+            "merge-multiple": true
+          }
+        },
+        {
+          "name": "Publish v<version> unless it is released",
+          "if": "github.ref == 'refs/heads/main'",
+          "shell": "bash",
+          "run": "version=$(tar -xzOf dist/*.tar.gz --wildcards '*/PKG-INFO' | sed -n 's/^Version: //p' | head -n1)\nif [ -z \"$version\" ]; then echo \"::error::the sdist's PKG-INFO carries no Version\"; exit 1; fi\ntag=\"v$version\"\nat=$(gh api \"repos/$GITHUB_REPOSITORY/commits/$tag\" --jq .sha 2>/dev/null) || at=\"\"\nif [ -n \"$at\" ] && [ \"$at\" != \"$GITHUB_SHA\" ]; then echo \"::notice::$tag is released from $at; existing = \\\"keep\\\" leaves it as it is\"; exit 0; fi\nif gh release view \"$tag\" >/dev/null 2>&1; then\n  echo \"::notice::$tag is released from this commit already; its assets are never overwritten\"; exit 0\nfi\ngh release create \"$tag\" dist/* --target \"$GITHUB_SHA\" --latest --title \"$tag\" \\\n  --notes \"Wheels and sdist of version $version, built from $GITHUB_SHA by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID.\"\n"
+        },
+        {
+          "name": "Replace the rolling main-latest prerelease",
+          "if": "github.ref == 'refs/heads/main'",
+          "run": "gh release delete main-latest --yes --cleanup-tag || true\ngh release create main-latest dist/* --prerelease --target \"$GITHUB_SHA\" --title \"main-latest\" --notes \"Wheels built from main at $GITHUB_SHA.\""
+        },
+        {
+          "name": "Publish the tag release",
+          "if": "startsWith(github.ref, 'refs/tags/')",
+          "run": "gh release create \"$GITHUB_REF_NAME\" dist/* --verify-tag --title \"$GITHUB_REF_NAME\""
+        }
+      ]
+    }
+  }
+}
