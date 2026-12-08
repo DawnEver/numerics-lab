@@ -4,6 +4,7 @@
 mod complex;
 mod direct;
 mod fixed_values;
+mod harmonic;
 mod iccg;
 mod krylov;
 mod master_slave;
