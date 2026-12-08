@@ -357,7 +357,13 @@ fn rotate(work: &mut [f64], vectors: &mut [f64], n: usize, p: usize, q: usize) {
 fn tridiagonal(matrix: &[f64], n: usize) -> Result<(Vec<f64>, Vec<f64>), String> {
     let largest = matrix.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
     let scale = if largest == 0.0 { 1.0 } else { largest };
-    let scaled = faer::Mat::from_fn(n, n, |i, j| if j <= i { matrix[i * n + j] / scale } else { 0.0 });
+    let scaled = faer::Mat::from_fn(n, n, |i, j| {
+        if j <= i {
+            matrix[i * n + j] / scale
+        } else {
+            0.0
+        }
+    });
     let eigen = scaled
         .self_adjoint_eigen(faer::Side::Lower)
         .map_err(|e| format!("symmetric eigenpairs: the tridiagonal solve refused ({e:?})"))?;
@@ -368,7 +374,9 @@ fn tridiagonal(matrix: &[f64], n: usize) -> Result<(Vec<f64>, Vec<f64>), String>
     if values.iter().any(|x| !x.is_finite()) {
         return Err("symmetric eigenpairs: an eigenvalue is outside the finite range".into());
     }
-    let vectors = (0..n).flat_map(|i| order.iter().map(move |&k| u[(i, k)])).collect();
+    let vectors = (0..n)
+        .flat_map(|i| order.iter().map(move |&k| u[(i, k)]))
+        .collect();
     Ok((values, vectors))
 }
 

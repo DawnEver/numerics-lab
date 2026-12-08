@@ -91,7 +91,8 @@ fn the_tridiagonal_method_resolves_a_repeated_spectrum_at_any_unit() {
         let matrix: Vec<f64> = (0..n)
             .flat_map(|i| (0..n).map(move |j| scale * (2.0 * f64::from(i == j) + 1.0 / n as f64)))
             .collect();
-        let (values, vectors) = symmetric_eigen(&matrix, n, SymmetricEigenMethod::Tridiagonal).unwrap();
+        let (values, vectors) =
+            symmetric_eigen(&matrix, n, SymmetricEigenMethod::Tridiagonal).unwrap();
         let mut worst: f64 = 0.0;
         for j in 0..n {
             let lambda = values[j] / scale;
