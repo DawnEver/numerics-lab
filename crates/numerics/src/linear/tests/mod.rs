@@ -3,6 +3,7 @@
 
 mod complex;
 mod direct;
+mod eliminate_pins;
 mod fixed_values;
 mod harmonic;
 mod iccg;
