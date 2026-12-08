@@ -40,6 +40,7 @@ pub mod harmonic;
 pub mod krylov;
 pub mod nnls;
 pub mod precond;
+pub mod refine;
 
 #[cfg(test)]
 mod tests;
