@@ -139,7 +139,9 @@ const A: f64 = 0.445_948_490_915_965;
 const WA: f64 = 0.223_381_589_678_011;
 const B: f64 = 0.091_576_213_509_771;
 const WB: f64 = 0.109_951_743_655_322;
-const PREVIOUS_TRIANGLES: [(u32, &[([f64; 3], f64)]); 3] = [
+/// A triangle rule: barycentric points with their weights.
+type TriangleRule = &'static [([f64; 3], f64)];
+const PREVIOUS_TRIANGLES: [(u32, TriangleRule); 3] = [
     (1, &[([1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0], 1.0)]),
     (
         2,

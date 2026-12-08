@@ -108,10 +108,10 @@ impl Phase {
         if residue == 0 {
             return (0.0, 1.0);
         }
-        if self.count.is_multiple_of(2) && residue == self.count / 2 {
+        if self.count % 2 == 0 && residue == self.count / 2 {
             return (0.0, -1.0);
         }
-        if self.count.is_multiple_of(4) {
+        if self.count % 4 == 0 {
             let quarter = self.count / 4;
             if residue == quarter {
                 return (1.0, 0.0);

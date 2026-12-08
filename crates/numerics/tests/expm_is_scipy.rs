@@ -6,6 +6,7 @@
 //! input ulp moved is seen.
 
 use numerics::dense::expm::{expm, MAX_N};
+use std::cmp::Ordering;
 
 /// Past `MAX_N`, the largest entry error relative to the exponential's largest entry (measured 4..512 ulp on 20..33).
 const PAST_MAX_N_REL: f64 = 1e-12;
@@ -57,7 +58,8 @@ fn misses(moved: bool) -> Vec<String> {
                 .iter()
                 .zip(&c.e)
                 .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()));
-            if !(worst <= PAST_MAX_N_REL * scale) {
+            let within = worst.partial_cmp(&(PAST_MAX_N_REL * scale));
+            if !matches!(within, Some(Ordering::Less | Ordering::Equal)) {
                 out.push(format!(
                     "{}: past MAX_N off by {worst:e} of {scale:e}",
                     c.name
