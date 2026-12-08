@@ -1,5 +1,12 @@
 //! Symmetric pin elimination: the pinned system's free part IS the reduced system with the lifted load.
 
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_lossless,
+    clippy::many_single_char_names
+)] // small fixed test systems indexed and valued by hand
+
 use crate::linear::constrained::eliminate_pins::{eliminate_pins, PinError};
 use crate::linear::solve_direct;
 use crate::sparse::{c64, Coo, Csr};
@@ -38,19 +45,29 @@ fn the_pinned_solution_is_the_reduced_solution() {
     let f = [1.0, -2.0, 0.5, 3.0, -1.0];
     let (pins, values) = ([1_u32, 3], [0.75, -1.25]);
     let (pinned, rhs) = eliminate_pins(&csr(5, &a), &pins, Some((&f, &values))).unwrap();
-    assert!(pinned.is_symmetric(0.0), "elimination keeps a symmetric operator symmetric");
+    assert!(
+        pinned.is_symmetric(0.0),
+        "elimination keeps a symmetric operator symmetric"
+    );
     let x = solve_direct(&pinned, &rhs.unwrap()).unwrap();
     // The reference: K_ff x_f = f_f - K_fp x_p, assembled by hand.
     let free = [0_usize, 2, 4];
     let fixed = [(1_usize, 0.75), (3, -1.25)];
-    let reduced: Vec<f64> = free.iter().flat_map(|&i| free.iter().map(move |&j| (i, j))).map(|(i, j)| a[i * 5 + j]).collect();
+    let reduced: Vec<f64> = free
+        .iter()
+        .flat_map(|&i| free.iter().map(move |&j| (i, j)))
+        .map(|(i, j)| a[i * 5 + j])
+        .collect();
     let lifted: Vec<f64> = free
         .iter()
         .map(|&i| f[i] - fixed.iter().map(|&(p, v)| a[i * 5 + p] * v).sum::<f64>())
         .collect();
     let xf = solve_direct(&csr(3, &reduced), &lifted).unwrap();
     for &(p, v) in &fixed {
-        assert_eq!(x[p], v, "a pinned coordinate carries its prescribed value exactly");
+        assert_eq!(
+            x[p], v,
+            "a pinned coordinate carries its prescribed value exactly"
+        );
     }
     let err = free
         .iter()
@@ -68,14 +85,22 @@ fn without_a_state_the_pins_are_projected_out() {
     for (row, bounds) in pinned.indptr().windows(2).enumerate() {
         for p in bounds[0] as usize..bounds[1] as usize {
             let col = pinned.indices()[p] as usize;
-            assert!(![0, 4].contains(&row) && ![0, 4].contains(&col), "({row}, {col}) survived");
+            assert!(
+                ![0, 4].contains(&row) && ![0, 4].contains(&col),
+                "({row}, {col}) survived"
+            );
         }
     }
 }
 
 #[test]
 fn a_complex_operator_pins_a_complex_value() {
-    let a = [c64::new(4.0, 1.0), c64::new(-1.0, 0.5), c64::new(-1.0, 0.5), c64::new(3.0, -2.0)];
+    let a = [
+        c64::new(4.0, 1.0),
+        c64::new(-1.0, 0.5),
+        c64::new(-1.0, 0.5),
+        c64::new(3.0, -2.0),
+    ];
     let value = c64::new(2.0, -3.0);
     let f = [c64::new(1.0, 1.0), c64::new(0.0, 0.0)];
     let (pinned, rhs) = eliminate_pins(&csr(2, &a), &[0], Some((&f, &[value]))).unwrap();
@@ -89,7 +114,10 @@ fn a_complex_operator_pins_a_complex_value() {
 fn refusals_name_their_cause() {
     let a = csr(5, &spd());
     let f = [0.0; 5];
-    assert!(matches!(eliminate_pins(&a, &[7], None), Err(PinError::OutOfRange { pin: 7, n: 5 })));
+    assert!(matches!(
+        eliminate_pins(&a, &[7], None),
+        Err(PinError::OutOfRange { pin: 7, n: 5 })
+    ));
     assert!(matches!(
         eliminate_pins(&a, &[1, 1], Some((&f, &[0.0, 1.0]))),
         Err(PinError::Inconsistent { pin: 1, .. })
@@ -98,7 +126,10 @@ fn refusals_name_their_cause() {
         eliminate_pins(&a, &[1], Some((&f, &[f64::NAN]))),
         Err(PinError::NonFiniteValue { pin: 1 })
     ));
-    assert!(matches!(eliminate_pins(&a, &[1], Some((&f, &[]))), Err(PinError::ValueCount { .. })));
+    assert!(matches!(
+        eliminate_pins(&a, &[1], Some((&f, &[]))),
+        Err(PinError::ValueCount { .. })
+    ));
     // The same pin twice with one value is consistent and accepted.
     assert!(eliminate_pins(&a, &[1, 1], Some((&f, &[2.0, 2.0]))).is_ok());
 }

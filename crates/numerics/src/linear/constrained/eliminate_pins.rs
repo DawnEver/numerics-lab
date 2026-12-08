@@ -83,7 +83,8 @@ impl<T> From<SparseError> for PinError<T> {
 /// # Errors
 /// [`PinError::Shape`], [`PinError::OutOfRange`], [`PinError::ValueCount`], [`PinError::NonFiniteValue`],
 /// [`PinError::Inconsistent`].
-#[allow(clippy::type_complexity)] // the pair is the operator and its optional lifted load
+// The pair is the operator and its optional lifted load; a row index fits u32 because the Csr holds it as one.
+#[allow(clippy::type_complexity, clippy::cast_possible_truncation)]
 pub fn eliminate_pins<T: Scalar>(
     matrix: &Csr<T>,
     pins: &[u32],

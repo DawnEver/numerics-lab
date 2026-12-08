@@ -66,6 +66,7 @@ impl From<LinearSolveError> for HarmonicError {
 ///
 /// # Errors
 /// [`HarmonicError::NoOperators`], [`HarmonicError::NonFiniteFrequency`], [`HarmonicError::Shape`].
+#[allow(clippy::cast_possible_truncation)] // a row index fits u32: the Csr holds it as one
 pub fn dynamic_stiffness<T: Scalar>(
     omega: f64,
     operators: &[&Csr<T>],

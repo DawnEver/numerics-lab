@@ -223,6 +223,7 @@ fn corrected<T: Scalar>(x: &[T], dx: &[T]) -> Vec<T> {
     x.iter().zip(dx).map(|(&x, &dx)| x + dx).collect()
 }
 
+#[allow(clippy::many_single_char_names)] // a, b, x, r, n: the textbook names of A x = b
 fn backward<T: Scalar>(
     a: &Csr<T>,
     b: &[T],
@@ -393,8 +394,14 @@ mod tests {
         // 3 kept steps take x = 2 -> 1.5 -> 1.25 -> 1.125; residual 0.125; the moves are 2^-k / x_k.
         assert_eq!(calls.get(), 7);
         let text = err.to_string();
-        assert!(text.contains("held factor") && text.contains("1.250e-1"), "{text}");
-        assert!(text.contains("[5.882e-2, 3.030e-2, 1.538e-2, 7.752e-3]"), "{text}");
+        assert!(
+            text.contains("held factor") && text.contains("1.250e-1"),
+            "{text}"
+        );
+        assert!(
+            text.contains("[5.882e-2, 3.030e-2, 1.538e-2, 7.752e-3]"),
+            "{text}"
+        );
     }
 
     #[test]

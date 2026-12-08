@@ -6,6 +6,13 @@
 //!   `x = 1` its load is exact; `kappa ~ 1.6e13` bounds the forward error by `kappa * eps`, and refinement must
 //!   reach machine precision in the componentwise BACKWARD error.
 
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_lossless,
+    clippy::many_single_char_names
+)] // small fixed test systems indexed and valued by hand
+
 use crate::linear::direct::DirectFactorization;
 use crate::linear::refine::{
     refine_columns, BackwardErrorOptions, RefinementCriterion, RefinementError, StepSizeOptions,
@@ -39,7 +46,10 @@ fn factor(a: &Csr) -> DirectFactorization {
 }
 
 fn max_abs_error(x: &[f64], exact: &[f64]) -> f64 {
-    x.iter().zip(exact).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max)
+    x.iter()
+        .zip(exact)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0, f64::max)
 }
 
 #[test]
@@ -56,7 +66,10 @@ fn a_nearby_factor_refines_to_machine_precision_under_each_criterion() {
         let x = refine_columns(&a, &held, &b, 1, &criterion).unwrap();
         let after = max_abs_error(&x, &exact);
         eprintln!("nearby factor, {criterion:?}: max error {before:.3e} unrefined -> {after:.3e}");
-        assert!(before > 1e-8, "the perturbed factor must actually be off: {before:.3e}");
+        assert!(
+            before > 1e-8,
+            "the perturbed factor must actually be off: {before:.3e}"
+        );
         assert!(after <= 8.0 * f64::EPSILON, "{after:.3e}");
     }
 }
@@ -68,7 +81,8 @@ fn an_ill_conditioned_hilbert_reaches_machine_backward_error_under_each_criterio
     let mut coo = Coo::new(n, n);
     for i in 0..n {
         for j in 0..n {
-            coo.push(i as u32, j as u32, l / (i + j + 1) as f64).unwrap();
+            coo.push(i as u32, j as u32, l / (i + j + 1) as f64)
+                .unwrap();
         }
     }
     let a = coo.to_csr().unwrap();
@@ -77,9 +91,21 @@ fn an_ill_conditioned_hilbert_reaches_machine_backward_error_under_each_criterio
     let held = factor(&a);
     for criterion in criteria() {
         let x = refine_columns(&a, &held, &b, 1, &criterion).unwrap();
-        let r: Vec<f64> = a.matvec(&x).unwrap().iter().zip(&b).map(|(ax, b)| b - ax).collect();
+        let r: Vec<f64> = a
+            .matvec(&x)
+            .unwrap()
+            .iter()
+            .zip(&b)
+            .map(|(ax, b)| b - ax)
+            .collect();
         let omega = (0..n)
-            .map(|i| r[i].abs() / ((0..n).map(|j| (l / (i + j + 1) as f64) * x[j].abs()).sum::<f64>() + b[i].abs()))
+            .map(|i| {
+                r[i].abs()
+                    / ((0..n)
+                        .map(|j| (l / (i + j + 1) as f64) * x[j].abs())
+                        .sum::<f64>()
+                        + b[i].abs())
+            })
             .fold(0.0, f64::max);
         let forward = max_abs_error(&x, &ones);
         eprintln!("hilbert n=10, {criterion:?}: backward error {omega:.3e}, forward {forward:.3e}");
@@ -90,10 +116,16 @@ fn an_ill_conditioned_hilbert_reaches_machine_backward_error_under_each_criterio
 
 #[test]
 fn one_factor_serves_independent_signed_columns() {
-    let a = Coo::from_triplets(2, 2, vec![0, 0, 1, 1], vec![0, 1, 0, 1], vec![4., 1., 1., 3.])
-        .unwrap()
-        .to_csr()
-        .unwrap();
+    let a = Coo::from_triplets(
+        2,
+        2,
+        vec![0, 0, 1, 1],
+        vec![0, 1, 0, 1],
+        vec![4., 1., 1., 3.],
+    )
+    .unwrap()
+    .to_csr()
+    .unwrap();
     let held = factor(&a);
     for criterion in criteria() {
         let x = refine_columns(&a, &held, &[2., -5., -9., 6.], 2, &criterion).unwrap();
@@ -110,12 +142,26 @@ fn a_factor_that_does_not_contract_is_refused_under_each_criterion() {
     far.values_mut().iter_mut().for_each(|v| *v *= 3.0);
     let held = factor(&far);
     let b = a.matvec(&vec![1.0; n]).unwrap();
-    let tight = BackwardErrorOptions { residual_rtol: 1e-12, move_rtol: 1e-12, ..BackwardErrorOptions::default() };
-    let err = refine_columns(&a, &held, &b, 1, &RefinementCriterion::BackwardError(tight)).unwrap_err();
-    assert!(matches!(&err, RefinementError::BackwardError { moves, .. } if moves.len() == 4), "{err}");
-    let short = StepSizeOptions { max_steps: 2, ..StepSizeOptions::default() };
+    let tight = BackwardErrorOptions {
+        residual_rtol: 1e-12,
+        move_rtol: 1e-12,
+        ..BackwardErrorOptions::default()
+    };
+    let err =
+        refine_columns(&a, &held, &b, 1, &RefinementCriterion::BackwardError(tight)).unwrap_err();
+    assert!(
+        matches!(&err, RefinementError::BackwardError { moves, .. } if moves.len() == 4),
+        "{err}"
+    );
+    let short = StepSizeOptions {
+        max_steps: 2,
+        ..StepSizeOptions::default()
+    };
     let err = refine_columns(&a, &held, &b, 1, &RefinementCriterion::StepSize(short)).unwrap_err();
-    assert!(matches!(err, RefinementError::StepSize { max_steps: 2, .. }), "{err}");
+    assert!(
+        matches!(err, RefinementError::StepSize { max_steps: 2, .. }),
+        "{err}"
+    );
     assert!(matches!(
         refine_columns(&a, &held, &b, 2, &RefinementCriterion::StepSize(short)),
         Err(RefinementError::Shape(_))

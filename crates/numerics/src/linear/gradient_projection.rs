@@ -44,7 +44,10 @@ impl fmt::Display for GradientProjectionError {
                 write!(f, "gradient projection needs one load per edge; got {edges} edges and {loads} loads")
             }
             Self::NodeOutOfRange { edge, node, nodes } => {
-                write!(f, "edge {edge} names node {node}, past the {nodes} nodes declared")
+                write!(
+                    f,
+                    "edge {edge} names node {node}, past the {nodes} nodes declared"
+                )
             }
             Self::Capacity(e) => write!(f, "gradient projection: {e}"),
             Self::Solve(e) => write!(
@@ -88,12 +91,14 @@ pub fn project_off_gradients(
     for &free in &free_nodes {
         slot.push(free.then_some(count));
         if free {
-            count = count.checked_add(1).ok_or(GradientProjectionError::Capacity(
-                SparseError::ShapeMismatch {
-                    expected: u32::MAX as usize,
-                    got: nodes,
-                },
-            ))?;
+            count = count
+                .checked_add(1)
+                .ok_or(GradientProjectionError::Capacity(
+                    SparseError::ShapeMismatch {
+                        expected: u32::MAX as usize,
+                        got: nodes,
+                    },
+                ))?;
         }
     }
     if count == 0 {
@@ -118,7 +123,9 @@ pub fn project_off_gradients(
             laplacian.push_unchecked(j, i, -1.0);
         }
     }
-    let laplacian = laplacian.to_csr().map_err(GradientProjectionError::Capacity)?;
+    let laplacian = laplacian
+        .to_csr()
+        .map_err(GradientProjectionError::Capacity)?;
     let phi = solve_direct(&laplacian, &rhs).map_err(GradientProjectionError::Solve)?;
     let potential = |node: usize| slot[node].map_or(0.0, |i| phi[i as usize]);
     Ok(edges
@@ -155,6 +162,6 @@ fn grounded(free_nodes: &[bool], edges: &[[usize; 2]]) -> Vec<bool> {
         }
     }
     (0..n)
-        .map(|i| free_nodes[i] && !(root(&mut parent, i) == i && !anchored[i]))
+        .map(|i| free_nodes[i] && (root(&mut parent, i) != i || anchored[i]))
         .collect()
 }

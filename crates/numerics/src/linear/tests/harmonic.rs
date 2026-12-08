@@ -3,7 +3,16 @@
 //! The references are Cramer's rule on the 1- and 2-degree-of-freedom dynamic stiffness written out by
 //! hand in complex arithmetic, sharing no code with the sparse assembly or the factorization.
 
-use crate::linear::harmonic::{dynamic_stiffness, solve_harmonic, solve_harmonic_columns, HarmonicError};
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_lossless,
+    clippy::many_single_char_names
+)] // small fixed test systems indexed and valued by hand
+
+use crate::linear::harmonic::{
+    dynamic_stiffness, solve_harmonic, solve_harmonic_columns, HarmonicError,
+};
 use crate::sparse::{c64, Coo, Csr};
 
 /// Both sides are backward-stable solves of systems with `kappa <= 1e2`: `kappa * eps` with two orders of
@@ -23,14 +32,27 @@ fn chain(k: [f64; 2], c: [f64; 2], m: [f64; 2]) -> [Csr; 3] {
     let coupling = |a: [f64; 2]| {
         csr(
             2,
-            &[(0, 0, a[0] + a[1]), (0, 1, -a[1]), (1, 0, -a[1]), (1, 1, a[1])],
+            &[
+                (0, 0, a[0] + a[1]),
+                (0, 1, -a[1]),
+                (1, 0, -a[1]),
+                (1, 1, a[1]),
+            ],
         )
     };
-    [coupling(k), coupling(c), csr(2, &[(0, 0, m[0]), (1, 1, m[1])])]
+    [
+        coupling(k),
+        coupling(c),
+        csr(2, &[(0, 0, m[0]), (1, 1, m[1])]),
+    ]
 }
 
 fn relative_error(got: &[c64], exact: &[c64]) -> f64 {
-    let diff: f64 = got.iter().zip(exact).map(|(a, b)| (*a - *b).norm_sqr()).sum();
+    let diff: f64 = got
+        .iter()
+        .zip(exact)
+        .map(|(a, b)| (*a - *b).norm_sqr())
+        .sum();
     let scale: f64 = exact.iter().map(c64::norm_sqr).sum();
     (diff / scale).sqrt()
 }
@@ -39,7 +61,11 @@ fn relative_error(got: &[c64], exact: &[c64]) -> f64 {
 fn one_oscillator_matches_its_receptance() {
     let (k, c, m, f) = (4.0e3, 12.0, 2.5, c64::new(3.0, -1.0));
     for omega in [0.0, 10.0, 40.0, 250.0] {
-        let ops = [csr(1, &[(0, 0, k)]), csr(1, &[(0, 0, c)]), csr(1, &[(0, 0, m)])];
+        let ops = [
+            csr(1, &[(0, 0, k)]),
+            csr(1, &[(0, 0, c)]),
+            csr(1, &[(0, 0, m)]),
+        ];
         let refs: Vec<&Csr> = ops.iter().collect();
         let x = solve_harmonic(omega, &refs, &[f]).unwrap();
         let exact = f / c64::new(k - omega * omega * m, omega * c);
@@ -62,7 +88,10 @@ fn a_two_mass_chain_matches_cramer() {
         let d01 = -spring(1);
         let d11 = spring(1) - omega * omega * m[1];
         let det = d00 * d11 - d01 * d01;
-        let exact = [(d11 * f[0] - d01 * f[1]) / det, (d00 * f[1] - d01 * f[0]) / det];
+        let exact = [
+            (d11 * f[0] - d01 * f[1]) / det,
+            (d00 * f[1] - d01 * f[0]) / det,
+        ];
         let x = solve_harmonic(omega, &refs, &f).unwrap();
         let err = relative_error(&x, &exact);
         eprintln!("omega={omega}: relative error {err:.3e}");
@@ -105,7 +134,10 @@ fn columns_share_one_factor_and_agree_with_single_solves() {
 fn refusals_name_their_cause() {
     let ops = chain([1.0, 1.0], [0.0, 0.0], [1.0, 1.0]);
     let refs: Vec<&Csr> = ops.iter().collect();
-    assert!(matches!(dynamic_stiffness::<f64>(1.0, &[]), Err(HarmonicError::NoOperators)));
+    assert!(matches!(
+        dynamic_stiffness::<f64>(1.0, &[]),
+        Err(HarmonicError::NoOperators)
+    ));
     assert!(matches!(
         dynamic_stiffness(f64::NAN, &refs),
         Err(HarmonicError::NonFiniteFrequency { .. })
@@ -118,5 +150,8 @@ fn refusals_name_their_cause() {
     // An undamped chain AT a resonance is singular: omega^2 = (3 -+ sqrt 5) / 2.
     let resonance = ((3.0 - 5f64.sqrt()) / 2.0).sqrt();
     let load = [c64::new(1.0, 0.0), c64::new(0.0, 0.0)];
-    assert!(matches!(solve_harmonic(resonance, &refs, &load), Err(HarmonicError::Solve(_))));
+    assert!(matches!(
+        solve_harmonic(resonance, &refs, &load),
+        Err(HarmonicError::Solve(_))
+    ));
 }
