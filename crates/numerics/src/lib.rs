@@ -16,6 +16,7 @@ pub mod interp;
 pub mod linear;
 pub mod lti;
 pub mod marching;
+pub mod modes;
 pub mod nonlinear;
 pub mod parallel;
 pub mod quadrature;
