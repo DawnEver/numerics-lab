@@ -9,6 +9,9 @@ pub enum SymmetricEigenMethod {
     /// reference, the eigenvalue order, and what reaching the cap does. No input scaling and no diagonal shortcut:
     /// the rotations run on the matrix as given.
     Jacobi(JacobiOptions),
+    /// Householder tridiagonalization and faer's self-adjoint solve, on the matrix scaled by its largest entry (a
+    /// unit-free spectrum: unscaled entries of order 1e12 spoil small Ritz residuals). Eigenvalues ascending.
+    Tridiagonal,
 }
 
 /// Which off-diagonal entries a Jacobi pass rotates away.
@@ -169,6 +172,7 @@ pub fn symmetric_eigen(
         vectors[i * n + i] = 1.0;
     }
     let max_sweeps = match method {
+        SymmetricEigenMethod::Tridiagonal => return tridiagonal(matrix, n),
         SymmetricEigenMethod::CyclicJacobi { max_sweeps } => max_sweeps,
         SymmetricEigenMethod::Jacobi(options) => {
             return jacobi(matrix.to_vec(), vectors, n, &options)
@@ -347,6 +351,25 @@ fn rotate(work: &mut [f64], vectors: &mut [f64], n: usize, p: usize, q: usize) {
         vectors[kp] = c * x - s * y;
         vectors[kq] = s * x + c * y;
     }
+}
+
+/// [`SymmetricEigenMethod::Tridiagonal`]: faer's self-adjoint eigensolve on the max-scaled lower triangle.
+fn tridiagonal(matrix: &[f64], n: usize) -> Result<(Vec<f64>, Vec<f64>), String> {
+    let largest = matrix.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    let scale = if largest == 0.0 { 1.0 } else { largest };
+    let scaled = faer::Mat::from_fn(n, n, |i, j| if j <= i { matrix[i * n + j] / scale } else { 0.0 });
+    let eigen = scaled
+        .self_adjoint_eigen(faer::Side::Lower)
+        .map_err(|e| format!("symmetric eigenpairs: the tridiagonal solve refused ({e:?})"))?;
+    let (u, s) = (eigen.U(), eigen.S().column_vector());
+    let mut order: Vec<_> = (0..n).collect();
+    order.sort_by(|&i, &j| s[i].total_cmp(&s[j]));
+    let values: Vec<_> = order.iter().map(|&k| s[k] * scale).collect();
+    if values.iter().any(|x| !x.is_finite()) {
+        return Err("symmetric eigenpairs: an eigenvalue is outside the finite range".into());
+    }
+    let vectors = (0..n).flat_map(|i| order.iter().map(move |&k| u[(i, k)])).collect();
+    Ok((values, vectors))
 }
 
 fn ordered(

@@ -82,3 +82,37 @@ fn invalid_input_and_exhausted_sweeps_are_named() {
         .unwrap_err()
         .contains("range"));
 }
+
+#[test]
+fn the_tridiagonal_method_resolves_a_repeated_spectrum_at_any_unit() {
+    // 2 I + v v^T with |v|^2 = 1 has n - 1 eigenvalues 2 and one 3, at every scale of the operator's unit.
+    let n = 144;
+    for scale in [1e-140, 1.0, 1e140] {
+        let matrix: Vec<f64> = (0..n)
+            .flat_map(|i| (0..n).map(move |j| scale * (2.0 * f64::from(i == j) + 1.0 / n as f64)))
+            .collect();
+        let (values, vectors) = symmetric_eigen(&matrix, n, SymmetricEigenMethod::Tridiagonal).unwrap();
+        let mut worst: f64 = 0.0;
+        for j in 0..n {
+            let lambda = values[j] / scale;
+            let expected = if j == n - 1 { 3.0 } else { 2.0 };
+            worst = worst.max((lambda - expected).abs());
+            let mean = (0..n).map(|i| vectors[i * n + j]).sum::<f64>() / n as f64;
+            for i in 0..n {
+                worst = worst.max(((2.0 - lambda) * vectors[i * n + j] + mean).abs());
+            }
+        }
+        eprintln!("tridiagonal, scale {scale:e}: worst eigen error {worst:.3e}");
+        assert!(worst < 2e-13, "{worst:.3e}");
+    }
+}
+
+#[test]
+fn the_tridiagonal_and_jacobi_methods_agree() {
+    let coupled = [2.0, 0.2, 0.5, 0.2, 5.0, 1.0, 0.5, 1.0, 1.0];
+    let (a, _) = symmetric_eigen(&coupled, 3, JACOBI).unwrap();
+    let (b, _) = symmetric_eigen(&coupled, 3, SymmetricEigenMethod::Tridiagonal).unwrap();
+    for (x, y) in a.iter().zip(&b) {
+        assert!((x - y).abs() <= 1e-14 * 6.0, "{x} vs {y}");
+    }
+}
