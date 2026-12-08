@@ -54,9 +54,7 @@ fn a_fixed_fixed_chain_has_the_closed_form_spectrum() {
     let n = 199;
     let k = chain(n, 1e10, 2.0);
     let m = diagonal(vec![1.0; n]);
-    let modes = nearest(&k, &m, 4, 0.0, &ModesOptions::default())
-        .unwrap()
-        .unwrap();
+    let modes = nearest(&k, &m, 4, 0.0, &ModesOptions::default()).unwrap();
     let mut worst: f64 = 0.0;
     for (j, actual) in modes.values.iter().enumerate() {
         let theta = PI * (j + 1) as f64 / (2 * (n + 1)) as f64;
@@ -82,9 +80,7 @@ fn a_free_free_chain_keeps_its_rigid_mode_through_the_declared_kernel() {
         .unwrap()
         .unwrap();
     assert_eq!(kernel, vec![vec![1.0; n]]);
-    let modes = nearest_with_kernel(&k, &m, 4, -1.0, &kernel, &opts)
-        .unwrap()
-        .unwrap();
+    let modes = nearest_with_kernel(&k, &m, 4, -1.0, &kernel, &opts).unwrap();
     let rigid = modes.values[0].abs() / scale;
     let mut worst: f64 = 0.0;
     for (j, value) in modes.values.iter().enumerate().skip(1) {
@@ -97,9 +93,62 @@ fn a_free_free_chain_keeps_its_rigid_mode_through_the_declared_kernel() {
     // A false kernel is refused, not deflated.
     let mut false_kernel = vec![1.0; n];
     false_kernel[0] += 0.01;
-    assert!(nearest_with_kernel(&k, &m, 4, -1.0, &[false_kernel], &opts)
-        .unwrap()
-        .is_none());
+    let refusal = nearest_with_kernel(&k, &m, 4, -1.0, &[false_kernel], &opts);
+    eprintln!("false kernel: {}", refusal.as_ref().unwrap_err());
+    assert!(
+        matches!(refusal, Err(ModesError::FalseKernel { index: 0, residual }) if residual > 1.0)
+    );
+    // A kernel missing a component: two disconnected chains declared with only the first one's constant.
+    let mut two = Coo::new(2 * n, 2 * n);
+    for (offset, block) in [(0, &k), (n, &k)] {
+        for (row, bounds) in block.indptr().windows(2).enumerate() {
+            for p in bounds[0] as usize..bounds[1] as usize {
+                two.push(
+                    (row + offset) as u32,
+                    block.indices()[p] + offset as u32,
+                    block.values()[p],
+                )
+                .unwrap();
+            }
+        }
+    }
+    let two = two.to_csr().unwrap();
+    let first: Vec<f64> = (0..2 * n).map(|i| f64::from(i < n)).collect();
+    let refusal = nearest_with_kernel(&two, &diagonal(vec![1.0; 2 * n]), 4, -1.0, &[first], &opts);
+    eprintln!("undeclared mechanism: {}", refusal.as_ref().unwrap_err());
+    assert!(matches!(refusal, Err(ModesError::UndeclaredMechanism)));
+    // Only a negative shift is admitted (see nearest_with_kernel's docs).
+    for shift in [0.0, 1.0] {
+        let refusal = nearest_with_kernel(&k, &m, 4, shift, &kernel_of(n), &opts);
+        assert!(
+            matches!(refusal, Err(ModesError::KernelShift { .. })),
+            "{refusal:?}"
+        );
+    }
+    // A kernel past max_deflation_rank names the limit and the option.
+    let tight = ModesOptions {
+        max_deflation_rank: 0,
+        ..opts
+    };
+    let refusal = nearest_with_kernel(&k, &m, 4, -1.0, &kernel_of(n), &tight);
+    eprintln!("deflation rank: {}", refusal.as_ref().unwrap_err());
+    assert!(matches!(
+        refusal,
+        Err(ModesError::Capacity {
+            limit: 0,
+            requested: 1,
+            option: "max_deflation_rank"
+        })
+    ));
+    // An indefinite mass is named, not silently declined.
+    let mut negative = vec![1.0; n];
+    negative[3] = -1.0;
+    let refusal = nearest_with_kernel(&k, &diagonal(negative), 4, -1.0, &kernel_of(n), &opts);
+    assert!(matches!(refusal, Err(ModesError::IndefiniteMass)));
+}
+
+fn kernel_of(n: usize) -> Vec<Vec<f64>> {
+    vec![vec![1.0; n]]
 }
 
 #[test]
@@ -168,7 +217,7 @@ fn the_sparse_pencil_matches_the_dense_whitened_eigensolve() {
             projected: method,
             ..ModesOptions::default()
         };
-        let modes = nearest(&k, &m, 3, 0.0, &opts).unwrap().unwrap();
+        let modes = nearest(&k, &m, 3, 0.0, &opts).unwrap();
         let worst = modes
             .values
             .iter()
@@ -189,9 +238,7 @@ fn shift_invert_picks_the_modes_nearest_an_interior_shift() {
     eigen[101] = 102.0;
     let k = diagonal(mass.iter().zip(&eigen).map(|(m, x)| m * x).collect());
     let m = diagonal(mass);
-    let modes = nearest(&k, &m, 3, 101.4, &ModesOptions::default())
-        .unwrap()
-        .unwrap();
+    let modes = nearest(&k, &m, 3, 101.4, &ModesOptions::default()).unwrap();
     let worst = modes
         .values
         .iter()
@@ -213,7 +260,7 @@ fn a_semidefinite_mass_has_only_its_finite_modes() {
             .collect(),
     );
     let opts = ModesOptions::default();
-    let modes = nearest_finite(&k, &m, 3, 17.2, &opts).unwrap().unwrap();
+    let modes = nearest_finite(&k, &m, 3, 17.2, &opts).unwrap();
     for (actual, exact) in modes.values.iter().zip([16.0, 18.0, 20.0]) {
         assert!((actual - exact).abs() < 1e-10);
     }
@@ -232,15 +279,18 @@ fn a_semidefinite_mass_has_only_its_finite_modes() {
     .to_csr()
     .unwrap();
     let m = diagonal(vec![1.0, 0.0, 3.0]);
-    let modes = nearest_finite(&k, &m, 2, 0.0, &opts).unwrap().unwrap();
+    let modes = nearest_finite(&k, &m, 2, 0.0, &opts).unwrap();
     assert!((modes.values[0] - 3.0).abs() < 1e-13 && (modes.values[1] - 3.5).abs() < 1e-13);
     let x = &modes.vectors[1];
     assert!((x[1] + 0.5 * x[0]).abs() < 1e-13);
-    assert!(
-        nearest_finite(&k, &diagonal(vec![1.0, -1.0, 3.0]), 1, 0.0, &opts)
-            .unwrap()
-            .is_none()
-    );
+    assert!(matches!(
+        nearest_finite(&k, &diagonal(vec![1.0, -1.0, 3.0]), 1, 0.0, &opts),
+        Err(ModesError::IndefiniteMass)
+    ));
+    assert!(matches!(
+        nearest_finite(&diagonal(vec![1.0, -1.0, 3.0]), &m, 1, 0.0, &opts),
+        Err(ModesError::IndefiniteStiffness)
+    ));
     for (order, count) in [(3, 2), (513, 512)] {
         let err = nearest_decay(
             &diagonal(vec![1.0; order]),
@@ -269,9 +319,7 @@ fn pinned_decay_eliminates_rows_and_admits_only_roundoff_asymmetry() {
         .unwrap()
     };
     let opts = ModesOptions::default();
-    let modes = pinned_decay(&stiffness(-1.0 + f64::EPSILON), &mass, &[2], 1, 0.0, &opts)
-        .unwrap()
-        .unwrap();
+    let modes = pinned_decay(&stiffness(-1.0 + f64::EPSILON), &mass, &[2], 1, 0.0, &opts).unwrap();
     assert!((modes.values[0] - 1.0).abs() < 1e-13);
     assert_eq!(modes.vectors[0][2], 0.0);
     assert!(matches!(
@@ -284,9 +332,13 @@ fn pinned_decay_eliminates_rows_and_admits_only_roundoff_asymmetry() {
 fn admission_refusals_and_the_dense_route() {
     let opts = ModesOptions::default();
     let k = diagonal(vec![1.0, 2.0, 3.0]);
-    assert!(nearest(&k, &diagonal(vec![1.0, 0.0, 1.0]), 2, 0.0, &opts)
-        .unwrap()
-        .is_none());
+    assert!(matches!(
+        nearest(&k, &diagonal(vec![1.0, 0.0, 1.0]), 2, 0.0, &opts),
+        Err(ModesError::IndefiniteMass)
+    ));
+    // ... and nearest_decay takes that refusal as its door to the finite-mass route.
+    let decay = nearest_decay(&k, &diagonal(vec![1.0, 0.0, 1.0]), 1, 0.0, &opts).unwrap();
+    assert!((decay.values[0] - 1.0).abs() < 1e-13);
     let singular = nearest(&k, &diagonal(vec![1.0; 3]), 2, 2.0, &opts);
     // The factor may refuse, or accept and return a non-finite action: both name the shift as the cause.
     assert!(matches!(
@@ -294,9 +346,19 @@ fn admission_refusals_and_the_dense_route() {
         Err(ModesError::Shift { .. } | ModesError::NonFiniteAction)
     ));
     let big = diagonal((1..=513).map(f64::from).collect());
-    assert!(nearest(&big, &diagonal(vec![1.0; 513]), 512, 0.0, &opts)
-        .unwrap()
-        .is_none());
+    let refusal = nearest(&big, &diagonal(vec![1.0; 513]), 512, 0.0, &opts);
+    eprintln!(
+        "near-full sparse request: {}",
+        refusal.as_ref().unwrap_err()
+    );
+    assert!(matches!(
+        refusal,
+        Err(ModesError::Capacity {
+            limit: 512,
+            requested: 513,
+            option: "max_dense_order"
+        })
+    ));
     // A near-full request within the dense bound keeps a repeated target at an exact shift (block congruence).
     let n = 40;
     let mut truth: Vec<f64> = (1..=n as u32).map(f64::from).collect();
@@ -316,9 +378,7 @@ fn admission_refusals_and_the_dense_route() {
         }
         coo.to_csr().unwrap()
     };
-    let modes = nearest(&pencil(&truth), &pencil(&vec![1.0; n]), 39, 17.0, &opts)
-        .unwrap()
-        .unwrap();
+    let modes = nearest(&pencil(&truth), &pencil(&vec![1.0; n]), 39, 17.0, &opts).unwrap();
     let worst = modes
         .values
         .iter()
@@ -343,9 +403,7 @@ fn constrained_modes_recover_the_multiplier() {
         .unwrap()
         .to_csr()
         .unwrap();
-    let result = constrained_nearest(&k, &m, &c, 1, 0.25, &ModesOptions::default())
-        .unwrap()
-        .unwrap();
+    let result = constrained_nearest(&k, &m, &c, 1, 0.25, &ModesOptions::default()).unwrap();
     let x = &result.modes.vectors[0];
     let errors = [
         (result.modes.values[0] - 8.0 / 3.0).abs(),

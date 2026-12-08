@@ -16,9 +16,11 @@
 //!   [`constant_component_basis`]), deflated through a low-rank bordered Schur solve.
 //! * [`constrained_nearest`]: `K x + C^T y = lambda M x, C x = 0`, with the multipliers `y`.
 //!
-//! `Ok(None)` means the route does not admit the pencil (a non-definite factor where one is required, a request
-//! the sparse extractor cannot bound); the caller chooses another route. Every numerical choice is a field of
-//! [`ModesOptions`].
+//! A route that does not admit a pencil refuses with a named [`ModesError`]: [`ModesError::IndefiniteMass`] (the
+//! door is [`nearest_finite`], which [`nearest_decay`] takes by itself), [`ModesError::Capacity`] (the option to
+//! raise, or fewer modes), [`ModesError::FalseKernel`], [`ModesError::UndeclaredMechanism`]. A near-full request
+//! within [`ModesOptions::max_dense_order`] is not a refusal: [`nearest`] takes the dense route itself. Every
+//! numerical choice is a field of [`ModesOptions`].
 
 mod kernel;
 #[cfg(test)]
@@ -116,6 +118,24 @@ pub enum ModesError {
     NonFiniteAction,
     /// The mass is zero: there is no finite mode.
     ZeroMass,
+    /// The mass is not positive definite where the route needs it definite, or not even positive semidefinite for
+    /// [`nearest_finite`].
+    IndefiniteMass,
+    /// The stiffness is not positive definite, which [`nearest_finite`] whitens by.
+    IndefiniteStiffness,
+    /// A declared kernel vector is not null: `|K q|_inf` is `residual` times its roundoff bound.
+    FalseKernel { index: usize, residual: f64 },
+    /// The stiffness on the kernel's section is not definite: a null mode (a floating component, a mechanism) was
+    /// not declared in the kernel.
+    UndeclaredMechanism,
+    /// [`nearest_with_kernel`] got a shift that is not negative.
+    KernelShift { shift: f64 },
+    /// A request beyond a bound of [`ModesOptions`]: `requested` against `limit`, set by the field `option`.
+    Capacity {
+        limit: usize,
+        requested: usize,
+        option: &'static str,
+    },
     /// Fewer finite modes resolved above the mass nullspace than requested.
     TooFewFinite { requested: usize, resolved: usize },
     /// A physical pencil is not symmetric even to assembly roundoff.
@@ -149,6 +169,41 @@ impl fmt::Display for ModesError {
                 "a shift-invert action produced a non-finite vector; the shift is (nearly) an eigenvalue -- move it"
             ),
             Self::ZeroMass => write!(f, "mass is zero; the pencil has no finite modes"),
+            Self::IndefiniteMass => write!(
+                f,
+                "the mass is not positive definite; for a semidefinite mass use nearest_finite (nearest_decay \
+                 dispatches to it), and check the mass assembly for a negative entry"
+            ),
+            Self::IndefiniteStiffness => write!(
+                f,
+                "the stiffness is not positive definite, which the finite-mass route whitens by; pin or declare its \
+                 null modes (pinned_decay, nearest_with_kernel)"
+            ),
+            Self::FalseKernel { index, residual } => write!(
+                f,
+                "declared kernel vector {index} is not null: |K q| is {residual:.3e} times its roundoff bound; \
+                 declare only exact null modes (e.g. constant_component_basis)"
+            ),
+            Self::UndeclaredMechanism => write!(
+                f,
+                "the stiffness is singular beyond the declared kernel: a floating component or mechanism is \
+                 undeclared; add its null vector to the kernel or pin it"
+            ),
+            Self::KernelShift { shift } => write!(
+                f,
+                "the declared-kernel route needs a negative shift, got {shift}: the deflation border carries \
+                 -1/shift (undefined at 0), and only below the null modes do nearest-to-shift and ascending order \
+                 agree; use a shift below zero, or nearest for an interior target"
+            ),
+            Self::Capacity {
+                limit,
+                requested,
+                option,
+            } => write!(
+                f,
+                "requested {requested} exceeds the limit {limit} set by ModesOptions::{option}; raise it or \
+                 request fewer modes"
+            ),
             Self::TooFewFinite {
                 requested,
                 resolved,
@@ -284,7 +339,7 @@ pub fn constrained_nearest(
     count: usize,
     shift: f64,
     opts: &ModesOptions,
-) -> Result<Option<ConstrainedModes>, ModesError> {
+) -> Result<ConstrainedModes, ModesError> {
     let n = k.shape().0;
     let border = c.shape().0;
     if k.shape() != (n, n)
@@ -303,14 +358,15 @@ pub fn constrained_nearest(
             "expected a finite constrained pencil, 0 < count < n - constraints, and a finite shift",
         ));
     }
-    if !k.is_symmetric(0.0)
-        || !m.is_symmetric(0.0)
-        || (n > opts.min_capacity
-            && (count + opts.guard).saturating_mul(opts.capacity_factor) >= n - border)
-        || !positive_definite(m)?
-    {
-        return Ok(None);
+    if !k.is_symmetric(0.0) || !m.is_symmetric(0.0) {
+        return Err(ModesError::NotSymmetric);
     }
+    if n > opts.min_capacity
+        && (count + opts.guard).saturating_mul(opts.capacity_factor) >= n - border
+    {
+        return Err(sparse_capacity(n - border, count, opts));
+    }
+    require_definite(m, ModesError::IndefiniteMass)?;
     let saddle = saddle_operator(&shifted(k, m, shift)?, c)?;
     let factor = factor(&saddle, shift)?;
     let unit = n + border;
@@ -401,7 +457,7 @@ pub fn constrained_nearest(
             }))
         },
     )?;
-    Ok(Some(modes))
+    Ok(modes)
 }
 
 struct Vector {
@@ -654,8 +710,26 @@ fn near_full(order: usize, count: usize, opts: &ModesOptions) -> bool {
     order > opts.min_capacity && (count + opts.guard).saturating_mul(opts.capacity_factor) >= order
 }
 
-/// The `count` modes nearest `shift` of a pencil with definite mass. `Ok(None)` for a non-definite mass, or a
-/// near-full request above [`ModesOptions::max_dense_order`].
+/// The [`ModesError::Capacity`] of a near-full sparse request: the largest count the extractor bounds.
+fn sparse_capacity(order: usize, count: usize, opts: &ModesOptions) -> ModesError {
+    ModesError::Capacity {
+        limit: (order.saturating_sub(1) / opts.capacity_factor.max(1)).saturating_sub(opts.guard),
+        requested: count,
+        option: "capacity_factor",
+    }
+}
+
+fn require_definite(matrix: &Csr, refusal: ModesError) -> Result<(), ModesError> {
+    if positive_definite(matrix)? {
+        Ok(())
+    } else {
+        Err(refusal)
+    }
+}
+
+/// The `count` modes nearest `shift` of a pencil with definite mass. A near-full request is solved densely up to
+/// [`ModesOptions::max_dense_order`] and refused above it as [`ModesError::Capacity`]; a mass that is not definite
+/// is [`ModesError::IndefiniteMass`] (the door: [`nearest_finite`] / [`nearest_decay`]).
 ///
 /// # Errors
 /// [`ModesError::Invalid`] (see the module docs), [`ModesError::Shift`] for a singular shift, and the dense and
@@ -666,19 +740,21 @@ pub fn nearest(
     count: usize,
     shift: f64,
     opts: &ModesOptions,
-) -> Result<Option<Modes>, ModesError> {
+) -> Result<Modes, ModesError> {
     check_pencil(k, m, count, shift)?;
     let n = k.shape().0;
     if near_full(n, count, opts) {
         return if n <= opts.max_dense_order {
             dense_nearest(k, m, count, shift, false, opts)
         } else {
-            Ok(None)
+            Err(ModesError::Capacity {
+                limit: opts.max_dense_order,
+                requested: n,
+                option: "max_dense_order",
+            })
         };
     }
-    if !positive_definite(m)? {
-        return Ok(None);
-    }
+    require_definite(m, ModesError::IndefiniteMass)?;
     let inverse = factor(&shifted(k, m, shift)?, shift)?;
     let scale = row_scale(k);
     extract(
@@ -695,7 +771,6 @@ pub fn nearest(
         },
         |q, worst| certify(k, scale, q, count, worst, opts),
     )
-    .map(Some)
 }
 
 /// The finite modes nearest `shift` of a pencil with definite stiffness and semidefinite mass; the mass nullspace
@@ -710,7 +785,7 @@ pub fn nearest_finite(
     count: usize,
     shift: f64,
     opts: &ModesOptions,
-) -> Result<Option<Modes>, ModesError> {
+) -> Result<Modes, ModesError> {
     check_pencil(k, m, count, shift)?;
     if m.values().iter().all(|&value| value == 0.0) {
         return Err(ModesError::ZeroMass);
@@ -719,16 +794,15 @@ pub fn nearest_finite(
     if n <= opts.max_dense_order {
         return dense_nearest(k, m, count, shift, true, opts);
     }
-    if (count + opts.guard).saturating_mul(opts.capacity_factor) >= n || !positive_definite(k)? {
-        return Ok(None);
+    if (count + opts.guard).saturating_mul(opts.capacity_factor) >= n {
+        return Err(sparse_capacity(n, count, opts));
     }
+    require_definite(k, ModesError::IndefiniteStiffness)?;
     // A roundoff-sized diagonal is used only to test semidefiniteness, never in the operator or the certificate.
     let ids: Vec<_> = (0..n as u32).collect();
     let eye = Coo::from_triplets(n, n, ids.clone(), ids, vec![1.0; n])?.to_csr()?;
     let check = shifted(m, &eye, -opts.roundoff_factor * f64::EPSILON * row_scale(m))?;
-    if !positive_definite(&check)? {
-        return Ok(None);
-    }
+    require_definite(&check, ModesError::IndefiniteMass)?;
     let inverse = factor(&shifted(k, m, shift)?, shift)?;
     let scale = row_scale(k);
     extract(
@@ -745,10 +819,10 @@ pub fn nearest_finite(
         },
         |q, worst| certify(k, scale, q, count, worst, opts),
     )
-    .map(Some)
 }
 
-/// [`nearest`] when the mass is definite, else [`nearest_finite`].
+/// [`nearest`], and [`nearest_finite`] when [`nearest`] refuses with [`ModesError::IndefiniteMass`] or
+/// [`ModesError::Capacity`] (the finite route then gives its own verdict).
 ///
 /// # Errors
 /// As the route taken.
@@ -758,10 +832,12 @@ pub fn nearest_decay(
     count: usize,
     shift: f64,
     opts: &ModesOptions,
-) -> Result<Option<Modes>, ModesError> {
-    match nearest(k, m, count, shift, opts)? {
-        Some(modes) => Ok(Some(modes)),
-        None => nearest_finite(k, m, count, shift, opts),
+) -> Result<Modes, ModesError> {
+    match nearest(k, m, count, shift, opts) {
+        Err(ModesError::IndefiniteMass | ModesError::Capacity { .. }) => {
+            nearest_finite(k, m, count, shift, opts)
+        }
+        other => other,
     }
 }
 
@@ -778,7 +854,7 @@ pub fn pinned_decay(
     count: usize,
     shift: f64,
     opts: &ModesOptions,
-) -> Result<Option<Modes>, ModesError> {
+) -> Result<Modes, ModesError> {
     fn symmetric(a: &Csr) -> Result<std::borrow::Cow<'_, Csr>, ModesError> {
         if a.is_symmetric(0.0) {
             return Ok(std::borrow::Cow::Borrowed(a));
@@ -804,22 +880,21 @@ pub fn pinned_decay(
     let free: Vec<_> = (0..n).filter(|&i| !fixed[i]).collect();
     let (kr, mr) = (restrict(k, &free)?, restrict(m, &free)?);
     let (kr, mr) = (symmetric(&kr)?, symmetric(&mr)?);
-    Ok(
-        nearest_decay(&kr, &mr, count, shift, opts)?.map(|modes| Modes {
-            values: modes.values,
-            vectors: modes
-                .vectors
-                .into_iter()
-                .map(|mode| {
-                    let mut lifted = vec![0.0; n];
-                    for (&i, value) in free.iter().zip(mode) {
-                        lifted[i] = value;
-                    }
-                    lifted
-                })
-                .collect(),
-        }),
-    )
+    let modes = nearest_decay(&kr, &mr, count, shift, opts)?;
+    Ok(Modes {
+        values: modes.values,
+        vectors: modes
+            .vectors
+            .into_iter()
+            .map(|mode| {
+                let mut lifted = vec![0.0; n];
+                for (&i, value) in free.iter().zip(mode) {
+                    lifted[i] = value;
+                }
+                lifted
+            })
+            .collect(),
+    })
 }
 
 fn check_pencil(k: &Csr, m: &Csr, count: usize, shift: f64) -> Result<(), ModesError> {
@@ -861,11 +936,15 @@ fn dense_nearest(
     shift: f64,
     reciprocal: bool,
     opts: &ModesOptions,
-) -> Result<Option<Modes>, ModesError> {
+) -> Result<Modes, ModesError> {
     let n = k.shape().0;
     let (operator, metric) = if reciprocal { (m, k) } else { (k, m) };
     let Ok(factor) = dense_from_csr(metric).llt(faer::Side::Lower) else {
-        return Ok(None);
+        return Err(if reciprocal {
+            ModesError::IndefiniteStiffness
+        } else {
+            ModesError::IndefiniteMass
+        });
     };
     let l = factor.L();
     let mut whitened = dense_from_csr(operator);
@@ -882,7 +961,7 @@ fn dense_nearest(
         let scale = values.iter().map(|v| v.abs()).fold(0.0, f64::max);
         let cutoff = 8.0 * n as f64 * f64::EPSILON * scale;
         if values.iter().any(|&v| v < -cutoff) {
-            return Ok(None);
+            return Err(ModesError::IndefiniteMass);
         }
         rank.retain(|&i| values[i] > cutoff);
         if rank.len() < count {
@@ -918,13 +997,11 @@ fn dense_nearest(
         .map(|j| Vector::new((0..n).map(|i| modes[(i, j)]).collect(), m))
         .collect::<Result<Vec<_>, _>>()?;
     let mut worst = f64::INFINITY;
-    certify(k, row_scale(k), &modes, count, &mut worst, opts)?
-        .ok_or(ModesError::Uncertified {
-            count,
-            shift,
-            worst,
-        })
-        .map(Some)
+    certify(k, row_scale(k), &modes, count, &mut worst, opts)?.ok_or(ModesError::Uncertified {
+        count,
+        shift,
+        worst,
+    })
 }
 
 /// Independent rows of the declared kernel, pivoting on residual row norm: removing those coordinates is a
@@ -979,12 +1056,17 @@ fn restrict(matrix: &Csr, free: &[usize]) -> Result<Csr, ModesError> {
 
 /// The low end of a positive spectrum with a DECLARED kernel (one vector per null mode): the kernel is locked as
 /// zero modes and deflated out of the shift-invert action through a bordered Schur solve on a coordinate section.
-/// The shift must be negative, so null and elastic modes order as in the untransformed pencil. `Ok(None)` when the
-/// kernel is not null to roundoff (a false kernel), exceeds [`ModesOptions::max_deflation_rank`], leaves an
-/// undeclared mechanism, or the mass is not definite.
+///
+/// The shift must be NEGATIVE ([`ModesError::KernelShift`] otherwise): the deflation border carries `-1/shift`,
+/// undefined at zero, and only a shift below the null modes makes "nearest the shift" the ascending low end, null
+/// modes first. For an interior target use [`nearest`].
 ///
 /// # Errors
-/// [`ModesError::Invalid`], [`ModesError::DependentKernel`], [`ModesError::Schur`], and as [`nearest`].
+/// [`ModesError::FalseKernel`] (a kernel vector not null to roundoff), [`ModesError::UndeclaredMechanism`] (the
+/// stiffness is singular beyond the kernel), [`ModesError::Capacity`] (a kernel past
+/// [`ModesOptions::max_deflation_rank`], or a near-full elastic request), [`ModesError::IndefiniteMass`],
+/// [`ModesError::KernelShift`], [`ModesError::Invalid`], [`ModesError::DependentKernel`], [`ModesError::Schur`], and
+/// as [`nearest`].
 #[allow(clippy::too_many_lines, clippy::many_single_char_names)] // one deflated extraction; K, M, b, f as in the text
 pub fn nearest_with_kernel(
     k: &Csr,
@@ -993,11 +1075,13 @@ pub fn nearest_with_kernel(
     shift: f64,
     kernel: &[Vec<f64>],
     opts: &ModesOptions,
-) -> Result<Option<Modes>, ModesError> {
+) -> Result<Modes, ModesError> {
     let n = k.shape().0;
     let rank = kernel.len();
+    if shift.is_finite() && shift >= 0.0 {
+        return Err(ModesError::KernelShift { shift });
+    }
     if !shift.is_finite()
-        || shift >= 0.0
         || rank == 0
         || rank >= n
         || count == 0
@@ -1015,12 +1099,17 @@ pub fn nearest_with_kernel(
             "expected a symmetric pencil, a finite declared kernel of n-vectors, and a negative shift",
         ));
     }
-    if rank > opts.max_deflation_rank || !positive_definite(m)? {
-        return Ok(None);
+    if rank > opts.max_deflation_rank {
+        return Err(ModesError::Capacity {
+            limit: opts.max_deflation_rank,
+            requested: rank,
+            option: "max_deflation_rank",
+        });
     }
+    require_definite(m, ModesError::IndefiniteMass)?;
     let mut locked = Vec::with_capacity(rank);
     let scale = row_scale(k);
-    for candidate in kernel {
+    for (index, candidate) in kernel.iter().enumerate() {
         let mut q = Vector::new(candidate.clone(), m)?;
         if !q.orthonormalize(&locked, m, opts.dependence_tol)? {
             return Err(ModesError::DependentKernel);
@@ -1028,7 +1117,10 @@ pub fn nearest_with_kernel(
         let kq = k.matvec(&q.x)?;
         let bound = opts.roundoff_factor * f64::EPSILON * scale * norm(&q.x);
         if !bound.is_finite() || kq.iter().any(|v| !v.is_finite() || v.abs() > bound) {
-            return Ok(None);
+            return Err(ModesError::FalseKernel {
+                index,
+                residual: norm(&kq) / bound,
+            });
         }
         locked.push(q);
     }
@@ -1036,13 +1128,11 @@ pub fn nearest_with_kernel(
     let free = section(&locked, n)?;
     let f = free.len();
     if near_full(f, elastic_count, opts) {
-        return Ok(None);
+        return Err(sparse_capacity(f, elastic_count, opts));
     }
     let kf = restrict(k, &free)?;
     // This also refuses undeclared disconnected rigid components or mechanisms.
-    if !positive_definite(&kf)? {
-        return Ok(None);
-    }
+    require_definite(&kf, ModesError::UndeclaredMechanism)?;
     let mut selected = physical_ritz(k, m, &locked, count.min(rank), shift, opts)?;
     if elastic_count != 0 {
         let mf = restrict(m, &free)?;
@@ -1106,13 +1196,11 @@ pub fn nearest_with_kernel(
         }
     }
     let mut worst = f64::INFINITY;
-    certify(k, scale, &selected, count, &mut worst, opts)?
-        .ok_or(ModesError::Uncertified {
-            count,
-            shift,
-            worst,
-        })
-        .map(Some)
+    certify(k, scale, &selected, count, &mut worst, opts)?.ok_or(ModesError::Uncertified {
+        count,
+        shift,
+        worst,
+    })
 }
 
 /// Where the start and reinjected vectors live.
