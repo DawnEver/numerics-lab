@@ -36,6 +36,7 @@ pub mod amg;
 pub mod condense;
 pub mod constrained;
 pub mod direct;
+pub mod gradient_projection;
 pub mod harmonic;
 pub mod krylov;
 pub mod nnls;

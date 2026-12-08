@@ -5,6 +5,7 @@ mod complex;
 mod direct;
 mod eliminate_pins;
 mod fixed_values;
+mod gradient_projection;
 mod harmonic;
 mod iccg;
 mod krylov;
