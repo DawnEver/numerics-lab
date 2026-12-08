@@ -20,6 +20,7 @@
 //! at all.
 
 pub mod dormand_prince;
+pub mod staggered;
 pub mod stochastic;
 
 use crate::weights::{DerivativeWeights, NEWMARK_BETA, NEWMARK_GAMMA};
