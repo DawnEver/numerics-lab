@@ -22,7 +22,7 @@ pub use lookup::{
     Between, BreakpointTable, LookupError, OutOfRange, RegularGrid, Side, TableOrder,
 };
 pub use nurbs::{
-    rational_basis_derivatives, NurbsError, NurbsSurface, PatchPoint, PatchQuadraturePoint,
+    chart, rational_basis_derivatives, NurbsError, NurbsSurface, PatchPoint, PatchQuadraturePoint,
 };
 pub use pchip::pchip_slopes;
 pub use ppoly::PiecewisePoly;

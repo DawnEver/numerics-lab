@@ -1,5 +1,5 @@
 //! Quadrature rules on reference domains: Gauss-Legendre on an interval, its tensor products on the square and
-//! cube, and symmetric rules on the triangle and tetrahedron.
+//! cube, symmetric rules on the triangle and tetrahedron, and step-ordered accumulation ([`integrate_steps`]).
 //!
 //! Only the rules live here; mapping a rule onto a physical element (Jacobians, element geometry) belongs to the
 //! caller. Every rule states its domain explicitly: [`Interval`] picks `[-1, 1]` or `[0, 1]`, and a
@@ -8,12 +8,14 @@
 
 mod gauss;
 mod simplex;
+mod step;
 
 pub use gauss::{gauss_legendre, tensor_cube, tensor_square, Interval};
 pub use simplex::{
     collapsed_tetrahedron, grundmann_moeller, tetrahedron_of_degree, triangle_of_degree,
     SimplexRule,
 };
+pub use step::integrate_steps;
 
 /// A selectable rule family; the `order` passed to [`rule`] means what the variant says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,6 +95,12 @@ pub fn rule(family: RuleFamily, order: u32) -> Result<Rule, QuadratureError> {
 pub enum QuadratureError {
     /// A rule with zero points was asked for.
     ZeroPoints,
+    /// Step `step` of [`integrate_steps`] carries `got` samples where the accumulator holds `expected`.
+    Width {
+        step: usize,
+        expected: usize,
+        got: usize,
+    },
     /// No implemented rule on `shape` reaches `degree`; `highest` is the largest degree available.
     UnsupportedDegree {
         shape: &'static str,
@@ -105,6 +113,14 @@ impl std::fmt::Display for QuadratureError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::ZeroPoints => write!(f, "a quadrature rule needs at least one point"),
+            Self::Width {
+                step,
+                expected,
+                got,
+            } => write!(
+                f,
+                "step {step} has {got} samples, the accumulator {expected}"
+            ),
             Self::UnsupportedDegree {
                 shape,
                 degree,

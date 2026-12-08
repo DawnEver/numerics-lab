@@ -4,6 +4,11 @@
 //!
 //! The quadrature reuses [`crate::quadrature::gauss_legendre`] on `[0, 1]`, mapped onto each span
 //! `[u_i, u_(i+1)] x [v_j, v_(j+1)]`; the points per axis are the caller's option.
+//!
+//! [`chart`] pulls back any basis jets (1 to 3 axes, with Hessians) through a chart under selectable singularity
+//! and orientation conventions.
+
+pub mod chart;
 
 use super::bspline::{KnotError, KnotVector};
 use crate::quadrature::{gauss_legendre, Interval, QuadratureError};
