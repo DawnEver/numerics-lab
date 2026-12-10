@@ -1,4 +1,4 @@
-//! The generic kernels moved from motronics-studio (2026-11-19): dense `expm` / `solve` / `cond`, the
+//! The generic kernels moved from a downstream consumer (2026-11-19): dense `expm` / `solve` / `cond`, the
 //! symbolic fill of a direct factor, block static condensation, PCHIP / piecewise polynomials and NNLS.
 //! Thin glue over [`numerics`].
 

@@ -1,6 +1,6 @@
 """An iterate change the residual cannot see is rounding in the iterate, however large its |J| |du| bound.
 
-THE MEASURED CASE (motronics, 2026-11-08): the three-phase transformer chopper's 330 A trip. Every event
+THE MEASURED CASE (a downstream consumer, 2026-11-08): the three-phase transformer chopper's 330 A trip. Every event
 probe of the step 1.0 -> 1.5036 ms was refused 50 times and the march stopped with "event probe at
 t=0.00150363 did not converge". Every residual row sat at ~1e-5 of its own bar from the first iteration;
 what refused was the local check on the nodal A field, which moved 1e-8 relative per iteration -- the

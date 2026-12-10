@@ -1,6 +1,6 @@
 """A capacitor cluster with no capacitor to ground stores one charge fewer than it has nodes.
 
-THE MEASURED CASE (motronics, 2026-11-02): a level-1 JFET with RD and RS whose drain and source pins
+THE MEASURED CASE (a downstream consumer, 2026-11-02): a level-1 JFET with RD and RS whose drain and source pins
 are both on ground. Its gate node ``a`` reaches the internal drain/source nodes ``d'``/``s'`` only
 through Cgd and Cgs, and those nodes reach ground only through RD/RS. The stamped mass is
 

@@ -1,4 +1,4 @@
-"""FORMATS-MIGRATE-ONCE for the sealed transient checkpoint (user ruling D51, 2026-11-11).
+"""FORMATS-MIGRATE-ONCE for the sealed transient checkpoint (user ruling, 2026-11-11).
 
 The reader keeps only the current envelope. An older one is refused BY NAME with its migration instruction
 (re-run the march), never upgraded on read; an unknown or newer one is refused as unknown.
@@ -37,7 +37,7 @@ def test_the_current_envelope_round_trips(tmp_path) -> None:
     assert read_checkpoint_file(_write(tmp_path / 'd.json', module.CHECKPOINT_FILE_SCHEMA)).time == 0.5
 
 
-@pytest.mark.parametrize('schema', ['motronics-transient-checkpoint/v1', 'numerics-lab-transient-checkpoint/v1'])
+@pytest.mark.parametrize('schema', ['legacy-transient-checkpoint/v1', 'numerics-lab-transient-checkpoint/v1'])
 def test_an_older_envelope_is_refused_by_name_with_its_migration(tmp_path, schema) -> None:
     with pytest.raises(ValueError, match='older envelope') as refusal:
         read_checkpoint_file(_write(tmp_path / 'c.json', schema))
@@ -62,7 +62,7 @@ def test_an_unknown_or_newer_envelope_is_refused_by_name(tmp_path, schema) -> No
 
 
 def test_an_edited_file_is_refused_before_its_envelope_is_read(tmp_path) -> None:
-    path = _write(tmp_path / 'c.json', 'motronics-transient-checkpoint/v1')
+    path = _write(tmp_path / 'c.json', 'legacy-transient-checkpoint/v1')
     data = json.loads(path.read_text(encoding='utf-8'))
     data['checkpoint']['time'] = 0.75
     path.write_text(json.dumps(data), encoding='utf-8')

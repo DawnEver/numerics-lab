@@ -1,4 +1,4 @@
-"""The kernels moved from motronics-studio answer through ``numerics_lab.kernels`` as their Rust tests say.
+"""The kernels moved from a downstream consumer answer through ``numerics_lab.kernels`` as their Rust tests say.
 
 Bit identity with SciPy is the Rust fixture's (``crates/numerics/tests/expm_is_scipy.rs``); here the seam is
 checked: shapes in and out, refusals as ``ValueError``, and each result against its definition.

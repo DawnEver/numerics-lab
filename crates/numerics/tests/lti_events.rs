@@ -1,5 +1,5 @@
-//! The exact-trajectory event kernels (`numerics::lti`), moved from motronics-studio's `laplace_net`
-//! (a74923ef38) on 2026-11-19, reached through the public API: an armed guard scan and a first crossing
+//! The exact-trajectory event kernels (`numerics::lti`), moved from a downstream consumer's
+//! control-network crate on 2026-11-19, reached through the public API: an armed guard scan and a first crossing
 //! each find the zero of `1 - t` on the exponential trajectory, and a segment that ends early finds none.
 
 use numerics::dense::matrix::Dense;
