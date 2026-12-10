@@ -1,6 +1,6 @@
-//! The sparse matrix, as a type BOTH sides own — the keystone of ruling D3.
+//! The sparse matrix, as a type BOTH sides own — the keystone of the data-ownership ruling.
 //!
-//! D3 (2026-09-03) is that Rust owns the data structures rather than marshaling numpy across
+//! The ruling of 2026-09-03 is that Rust owns the data structures rather than marshaling numpy across
 //! the FFI on every call. For the solve path that decision reduces almost entirely to this
 //! file: an assembly produces a sparse operator, a nonlinear iteration re-produces it every
 //! step, and a linear solve consumes it. If that operator is a numpy object, every one of
@@ -248,7 +248,7 @@ impl<T: Scalar> Coo<T> {
 
     /// Accumulate one contribution. Unchecked on purpose — see [`Coo::push`] for the checked
     /// form. This is the innermost line of an element-assembly loop and a bounds check per
-    /// triplet is the cost the whole D3 ruling exists to remove; the shape is verified once,
+    /// triplet is the cost the whole data-ownership ruling exists to remove; the shape is verified once,
     /// in [`Coo::to_csr`], where an out-of-range index still cannot escape.
     pub fn push_unchecked(&mut self, row: u32, col: u32, value: T) {
         self.rows.push(row);

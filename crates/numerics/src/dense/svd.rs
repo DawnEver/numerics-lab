@@ -1,6 +1,6 @@
 //! A thin dense SVD by one-sided (Hestenes) Jacobi, std only: singular values, the rank at a relative tolerance, a
 //! null-space basis, and the damped least-squares step over the spectrum (the minimum-norm Gauss-Newton step at zero
-//! damping). Moved from the motronics sketch solver (D79 line of the geometry moves).
+//! damping). Moved from a downstream sketch solver (the geometry moves).
 //!
 //! The matrix is given by its COLUMNS (`columns[j]` is column `j`, every column the same length), the convention of
 //! [`crate::nonlinear::levenberg_marquardt`]. Each sweep rotates every column pair `(p, q)` by the Jacobi rotation of

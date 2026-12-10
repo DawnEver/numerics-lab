@@ -1,5 +1,5 @@
 //! `numerics::dense::expm::expm` against `scipy.linalg.expm` (SciPy 1.18.1 over its bundled OpenBLAS, SKYLAKEX) BIT FOR BIT
-//! on the fixture motronics-studio's `tests/unit/laplace/control/test_the_native_expm_is_scipys_bit_for_bit.py` wrote (carried over byte-identical, 2026-11-19) and re-checks
+//! on the fixture a downstream consumer's `tests/unit/laplace/control/test_the_native_expm_is_scipys_bit_for_bit.py` wrote (carried over byte-identical, 2026-11-19) and re-checks
 //! against live SciPy: every matrix size 2..12, every Pade degree, dense and triangular, stiff, nilpotent, and the
 //! held march's own matrices. Sizes past `MAX_N` (16) are not bit-identical: they must agree to round-off
 //! (`PAST_MAX_N_REL`), since a march larger than sixteen states (an MMC phase) has no other exponential. Planted: one

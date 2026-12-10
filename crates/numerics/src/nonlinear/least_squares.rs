@@ -1,5 +1,5 @@
 //! Least-squares steps on the SVD of the Jacobian, std only (feature `dense_least_squares`), each method an option
-//! beside [`super::levenberg_marquardt`] (moved from the motronics sketch solver):
+//! beside [`super::levenberg_marquardt`] (moved from a downstream sketch solver):
 //!
 //! * [`levenberg_marquardt_step`]: Levenberg's damped step over the spectrum; the damping falls by 3 on an accepted
 //!   step and rises by 4 on a rejected one.

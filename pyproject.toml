@@ -8,7 +8,7 @@ name = "numerics-lab"
 dynamic = ["version"]
 description = "Equation-solving numerics: linear and nonlinear solves, time integration (Python + Rust)."
 readme = "README.md"
-# family CPython 3.14 pin (learn-lab #75, optimi-lab #238)
+# family CPython 3.14 pin
 requires-python = "==3.14.*"
 license = "MIT"
 authors = [{ name = "Mingyang Bao" }]
@@ -70,7 +70,7 @@ pr_merges_since = "7dbdfb3a9c67d0408d29e36b121f37989f172731"  # INTEGRATION-TAKE
 # repo admin (integrator ruling 2026-11-10). `python -m dev_lab.dev.forge protect plan|check|apply`.
 [tool.dev_lab.protection]
 [tool.dev_lab.protection.forges."github.com"]
-breakglass = ["app:5704921", "role:admin"]  # the ops App (motronics-ops) merges break-glass; admin stays
+breakglass = ["app:5704921", "role:admin"]  # the family ops App merges break-glass; admin stays
 
 # GitHub Actions: the family's one PR lifecycle (dev_lab/dev/ci_base.toml) as is; rendered to
 # .github/workflows/ci.yml by `python -m dev_lab.dev.ciworkflows render`, never hand-edited.
@@ -79,8 +79,8 @@ breakglass = ["app:5704921", "role:admin"]  # the ops App (motronics-ops) merges
 # Git hooks: the family base (dev_lab/dev/githooks/base.toml) plus numerics-lab's one row.
 [tool.dev_lab.hooks]
 
-# PUBLIC-ROOT-ONLY (integrator guard D78/D86): a GitHub push publishes only history descending from the
-# public root, never a second (private Gitea) root. A security control; see scripts/public_root.py.
+# PUBLIC-ROOT-ONLY (integrator guard): a GitHub push publishes only history descending from the
+# public root, never a second (private forge) root. A security control; see scripts/public_root.py.
 [[tool.dev_lab.hooks.pre-push]]
 id = "public-root"
 run = ["python", "scripts/public_root.py"]
@@ -102,7 +102,7 @@ NETWORK-VERB = "<venv python> -m dev_lab.dev.netverb -- <git push|fetch|pull|clo
 ENV-MUTATION-THROUGH-THE-DOOR = "<any family venv python> -m dev_lab.dev.dep --bootstrap <this checkout> --extra dev  (run from this checkout)"
 
 [tool.dev_lab.native]
-# Wheels for external users only, built from the trunk on GitHub and published as GitHub Releases (D17, D19).
+# Wheels for external users only, built from the trunk on GitHub and published as GitHub Releases.
 wheels = ["linux", "windows", "macos"]
 versioned = true
 existing = "keep"

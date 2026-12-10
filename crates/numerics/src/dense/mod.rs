@@ -6,7 +6,7 @@
 //! * [`lapack`]: `np.linalg.solve` (`dgesv`, its reusable [`DenseLu`]) and `np.linalg.cond` (`dgesdd`, `n <= COND_MAX_N`).
 //! * `svd` (feature `dense_least_squares`): the one-sided Jacobi SVD -- rank, null space, damped least-squares step.
 //!
-//! Moved here from motronics-studio's `core_num` crate on 2026-11-19 (the family's one numerics engine).
+//! Moved here from a downstream consumer's `core_num` crate on 2026-11-19 (the family's one numerics engine).
 
 pub mod cholesky;
 pub mod expm;

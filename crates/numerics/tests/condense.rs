@@ -1,4 +1,4 @@
-//! Block static condensation's own identities, carried over from motronics-studio's
+//! Block static condensation's own identities, carried over from a downstream consumer's
 //! `rust/crates/hamilton_sdm/tests/coupled.rs` (a74923ef38): the condensed step is the dense solve
 //! (which also pins the LU's row permutation), and `block_matvec` is each block's own product.
 

@@ -1,4 +1,4 @@
-//! Unit tests for the PCHIP slope rule (carried from motronics-studio `core_num::bh::tests`, 2026-11-19).
+//! Unit tests for the PCHIP slope rule (carried from a downstream consumer's `core_num::bh::tests`, 2026-11-19).
 //!
 //! These are the claims that do NOT need the golden: the PCHIP derivative RULE tested against
 //! its own definition rather than against interpolated values.

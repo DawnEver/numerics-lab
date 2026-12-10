@@ -1,6 +1,6 @@
 """A field with no conductive bulk is algebraic: its accelerations are fixed by its differentiated rows.
 
-THE MEASURED CASE (motronics, 2026-11-07): a magnetostatic three-phase transformer winding in an
+THE MEASURED CASE (a downstream consumer, 2026-11-07): a magnetostatic three-phase transformer winding in an
 ISOLATED star. The star point voltage is algebraic and fixed by ``d lambda / dt``, so its RATE needs
 the field's second jet. Every field acceleration is a free (non-stored) acceleration, and the rate
 completion put all of them -- 21160 -- into its dense border, past the bounded 512-column contract:

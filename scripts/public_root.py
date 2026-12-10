@@ -1,7 +1,7 @@
 """PUBLIC-ROOT-ONLY: a push to GitHub publishes only history descending from the public root, and no second root.
 
-numerics-lab's public history on GitHub starts at the parentless commit `PUBLIC_ROOT`; the Gitea history
-before it holds private business data and must never be published (integrator guard D78/D86, 2026-10-29).
+numerics-lab's public history on GitHub starts at the parentless commit `PUBLIC_ROOT`; the private-forge history
+before it holds private business data and must never be published (integrator guard, 2026-10-29).
 Declared as the `public-root` pre-push row in pyproject.toml, so it runs with the family hooks wherever
 they are installed. Git's ref lines arrive on stdin; the remote url is git's second hook argument.
 
@@ -49,7 +49,7 @@ def refusals(root: Path, url: str | None, ref_lines: str, public_root: str = PUB
         if _git(root, 'merge-base', '--is-ancestor', public_root, local_sha).returncode != 0:
             found.append(
                 f'refused: {local_ref} ({local_sha}) does not descend from the public root {public_root} -- '
-                'it carries the private Gitea history. Port the change onto GitHub integrate/main instead.'
+                'it carries the private forge history. Port the change onto GitHub integrate/main instead.'
             )
             continue
         roots = _git(root, 'rev-list', '--max-parents=0', local_sha).stdout.split()

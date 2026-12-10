@@ -1,6 +1,6 @@
 """A joint border answer carries the Schur formation error; the actual rows refine it away.
 
-THE MEASURED CASE (motronics, 2026-11-07): ``transformer_3ph_distributed``, a magnetostatic field in an
+THE MEASURED CASE (a downstream consumer, 2026-11-07): ``transformer_3ph_distributed``, a magnetostatic field in an
 isolated star. A linkage-rate row ``lambda' - b^T a' = 0`` sums 236 field-rate terms of 4.5e-9 that
 cancel to the linkage rate. The border answer (``lambda'``) and the field rates reconstructed from it
 met that row 3.2e-17 apart -- 1.6x its bar -- and the initial pair was refused: "joint stored state

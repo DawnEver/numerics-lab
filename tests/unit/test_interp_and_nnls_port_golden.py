@@ -1,6 +1,6 @@
 """SciPy's PCHIP / piecewise polynomial and NNLS, frozen as the goldens the Rust ports judge themselves by.
 
-Moved from motronics-studio's ``core_num`` (``bh::pchip_slopes``, ``ppoly::PiecewisePoly``) on 2026-11-19, with
+Moved from a downstream consumer's ``core_num`` (``bh::pchip_slopes``, ``ppoly::PiecewisePoly``) on 2026-11-19, with
 ``nnls`` new beside them. The reference is SciPy itself, not a Python twin: ``PchipInterpolator`` and
 ``PPoly.antiderivative`` for ``crates/numerics/tests/golden_interp.rs``, ``scipy.optimize.nnls`` for
 ``crates/numerics/tests/golden_nnls.rs``. This file asserts the live SciPy still produces both goldens and that each
