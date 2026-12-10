@@ -5,7 +5,7 @@
 //! march larger than sixteen states (an MMC phase) has no other exponential. Planted: one input ulp moved is seen.
 //!
 //! The contract (`expm.rs`) is BIT FOR BIT on the reference machine, the one the fixture was captured on. A run declares
-//! itself that machine with the environment variable `NUMERICS_REFERENCE_HOST=1` (read here only); every entry is then
+//! itself that machine with the environment variable `NUMERICS_EXPM_REFERENCE_BOX=1` (read here only); every entry is then
 //! compared bit for bit. Any other host is held to `OTHER_HOST_ULP`: the triangular re-exponentiation calls `f64::exp`,
 //! the platform libm, whose last bit differs between libms.
 
@@ -23,9 +23,9 @@ const PAST_MAX_N_REL: f64 = 1e-12;
 /// the bound takes a factor 2 of margin.
 const OTHER_HOST_ULP: u64 = 16;
 
-/// Whether this run declares itself the fixture's reference machine (`NUMERICS_REFERENCE_HOST=1`).
+/// Whether this run declares itself the fixture's reference machine (`NUMERICS_EXPM_REFERENCE_BOX=1`).
 fn reference_host() -> bool {
-    std::env::var("NUMERICS_REFERENCE_HOST").is_ok_and(|v| v == "1")
+    std::env::var("NUMERICS_EXPM_REFERENCE_BOX").is_ok_and(|v| v == "1")
 }
 
 struct Case {
