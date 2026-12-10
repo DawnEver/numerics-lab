@@ -11,9 +11,13 @@
 //!   a larger `n` meets the iterative dqds, untranscribed, and is refused by the caller.
 
 use super::expm::{getrf, ExpmError};
+#[cfg(feature = "threaded")]
 use crate::parallel::Parallelism;
+#[cfg(feature = "threaded")]
 use faer::dyn_stack::{MemBuffer, MemStack};
+#[cfg(feature = "threaded")]
 use faer::linalg::lu::partial_pivoting::factor::{lu_in_place, lu_in_place_scratch};
+#[cfg(feature = "threaded")]
 use faer::MatMut;
 
 /// [`solve`] with a near-singular refusal: `None` also when the solution is not finite or its relative backward
@@ -88,6 +92,7 @@ impl DenseLu {
     /// many threads -- the same `P A = L U` to rounding (its pivots may differ on ties), not bit for bit numpy.
     /// The solves are shared: the faer row permutation is stored as the equivalent LAPACK interchange sequence.
     #[must_use]
+    #[cfg(feature = "threaded")]
     pub fn factor_with(a: &[f64], n: usize, par: &Parallelism) -> Option<Self> {
         if matches!(par, Parallelism::Serial) {
             return Self::factor(a, n);
@@ -166,6 +171,7 @@ impl DenseLu {
 
 /// The LAPACK interchange sequence (`ipiv[i]`: swap rows `i` and `ipiv[i]`, in order) that applies the row
 /// permutation `perm` (row `i` of `P A` is row `perm[i]` of `A`).
+#[cfg(feature = "threaded")]
 fn interchanges(perm: &[usize]) -> Vec<usize> {
     let n = perm.len();
     // at[k]: the original row now at position k; pos[r]: the position of original row r

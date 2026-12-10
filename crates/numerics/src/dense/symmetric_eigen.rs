@@ -286,22 +286,30 @@ fn jacobi(
     Ok((values, columns))
 }
 
-/// One Jacobi rotation in the `(p, q)` plane zeroing `work[p][q]`, applied to the full matrix (rows then columns)
-/// and accumulated into `vectors`' columns -- the arithmetic of the geometry crate's solver, kept for its callers.
+/// The `(cosine, sine)` of the Jacobi rotation zeroing the off-diagonal `off` of the symmetric 2 x 2
+/// `[[at_p, off], [off, at_q]]`: the smaller angle, `tan = sign(theta) / (|theta| + sqrt(theta^2 + 1))` with
+/// `theta = (at_q - at_p) / (2 off)`; an exact tie takes the 45-degree turn. Shared by [`rotate_full`] and the
+/// one-sided Jacobi SVD (`dense::svd`, where the 2 x 2 is the Gram matrix of two columns).
 #[allow(clippy::float_cmp)] // an exact tie takes the 45-degree turn
-fn rotate_full(work: &mut [f64], vectors: &mut [f64], n: usize, p: usize, q: usize) {
-    let off = work[p * n + q];
-    if off.abs() <= f64::MIN_POSITIVE {
-        return;
-    }
-    let theta = (work[q * n + q] - work[p * n + p]) / (2.0 * off);
+pub(crate) fn jacobi_rotation(at_p: f64, at_q: f64, off: f64) -> (f64, f64) {
+    let theta = (at_q - at_p) / (2.0 * off);
     let tangent = if theta == 0.0 {
         1.0
     } else {
         theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt())
     };
     let cosine = 1.0 / (tangent * tangent + 1.0).sqrt();
-    let sine = tangent * cosine;
+    (cosine, tangent * cosine)
+}
+
+/// One Jacobi rotation in the `(p, q)` plane zeroing `work[p][q]`, applied to the full matrix (rows then columns)
+/// and accumulated into `vectors`' columns -- the arithmetic of the geometry crate's solver, kept for its callers.
+fn rotate_full(work: &mut [f64], vectors: &mut [f64], n: usize, p: usize, q: usize) {
+    let off = work[p * n + q];
+    if off.abs() <= f64::MIN_POSITIVE {
+        return;
+    }
+    let (cosine, sine) = jacobi_rotation(work[p * n + p], work[q * n + q], off);
     for row in work.chunks_exact_mut(n) {
         let (at_p, at_q) = (row[p], row[q]);
         row[p] = cosine * at_p - sine * at_q;

@@ -7,11 +7,15 @@
 use core::fmt;
 
 use super::lapack::per_column;
+#[cfg(feature = "threaded")]
 use crate::parallel::Parallelism;
+#[cfg(feature = "threaded")]
 use faer::dyn_stack::{MemBuffer, MemStack};
+#[cfg(feature = "threaded")]
 use faer::linalg::cholesky::llt::factor::{
     cholesky_in_place, cholesky_in_place_scratch, LltError, LltRegularization,
 };
+#[cfg(feature = "threaded")]
 use faer::MatMut;
 
 /// How [`DenseCholesky::factor`] treats its input.
@@ -115,6 +119,7 @@ impl DenseCholesky {
     ///
     /// # Panics
     /// When `a.len() != n * n`.
+    #[cfg(feature = "threaded")]
     pub fn factor_with(
         a: &[f64],
         n: usize,

@@ -11,17 +11,23 @@
 #![forbid(unsafe_code)]
 
 pub mod dense;
+#[cfg(feature = "threaded")]
 pub mod integrators;
 pub mod interp;
+#[cfg(feature = "threaded")]
 pub mod linear;
 pub mod lti;
+#[cfg(feature = "threaded")]
 pub mod marching;
 pub mod nonlinear;
+#[cfg(feature = "threaded")]
 pub mod parallel;
 pub mod quadrature;
 pub mod refinement;
+#[cfg(feature = "threaded")]
 pub mod sparse;
 pub mod spectral;
 pub mod statistics;
 pub mod structural;
+#[cfg(feature = "threaded")]
 pub mod weights;

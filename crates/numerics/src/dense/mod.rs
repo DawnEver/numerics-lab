@@ -4,6 +4,7 @@
 //! * [`expm`](fn@expm): `scipy.linalg.expm` (Al-Mohy & Higham 2009), bit-identical up to [`expm::MAX_N`], round-off past it.
 //! * [`cholesky`]: a reusable SPD factor with triangular and multi-right-hand-side solves.
 //! * [`lapack`]: `np.linalg.solve` (`dgesv`, its reusable [`DenseLu`]) and `np.linalg.cond` (`dgesdd`, `n <= COND_MAX_N`).
+//! * `svd` (feature `dense_least_squares`): the one-sided Jacobi SVD -- rank, null space, damped least-squares step.
 //!
 //! Moved here from motronics-studio's `core_num` crate on 2026-11-19 (the family's one numerics engine).
 
@@ -11,7 +12,10 @@ pub mod cholesky;
 pub mod expm;
 pub mod lapack;
 pub mod matrix;
+#[cfg(feature = "threaded")]
 pub mod pencil;
+#[cfg(feature = "dense_least_squares")]
+pub mod svd;
 mod symmetric_eigen;
 
 pub use cholesky::{CholeskyError, CholeskyOptions, DenseCholesky};
