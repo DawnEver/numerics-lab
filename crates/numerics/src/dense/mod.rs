@@ -5,7 +5,7 @@
 //! * [`cholesky`]: a reusable SPD factor with triangular and multi-right-hand-side solves.
 //! * [`lapack`]: `np.linalg.solve` (`dgesv`, its reusable [`DenseLu`]) and `np.linalg.cond` (`dgesdd`, `n <= COND_MAX_N`).
 //!
-//! Moved here from motronics-studio's `core_num` crate on 2026-11-19 (the family's one numerics engine).
+//! Moved here from a downstream consumer's numerics crate on 2026-11-19 (the family's one numerics engine).
 
 pub mod cholesky;
 pub mod expm;

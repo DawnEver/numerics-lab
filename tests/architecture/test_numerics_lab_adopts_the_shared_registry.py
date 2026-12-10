@@ -28,7 +28,7 @@ _HOOKS: Final = TestPath('tests/architecture/test_the_hooks_are_the_family_base.
 _MECHANISMS: Final = {
     'PROJECT-FILES-HAVE-ONE-SOURCE': (TestPath('tests/architecture/test_the_family_config_is_rendered.py'),),
     'RETIRED-NAMES-REGISTERED': (TestPath('tests/architecture/test_retired_names_stay_retired.py'),),
-    # Adopted 2026-11-13 (user ruling D51): the checkpoint reader keeps only the current envelope.
+    # Adopted 2026-11-13 (user ruling): the checkpoint reader keeps only the current envelope.
     'FORMATS-MIGRATE-ONCE': (TestPath('tests/unit/test_an_older_checkpoint_file_is_refused_by_name.py'),),
     'NO-LAZY-IMPORT': (LintRule(code='PLC0415'),),
     'ONE-BRANCH-PER-SESSION': (_BRANCHES,),

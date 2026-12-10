@@ -1,7 +1,7 @@
 //! The GUARD scan of one exact segment: the first tied threshold arrivals of affine guard reads along a trajectory,
 //! on any [`GuardRead`] -- [`AffineGuards`] reads `G expm(M (t - t0)) y0` exactly.
 //!
-//! Moved from motronics-studio's `laplace_net::control::affine_scan` (a74923ef38) on 2026-11-19, where it transcribes
+//! Moved from a downstream consumer's control-network affine scan on 2026-11-19, where it transcribes
 //! that repo's Python crossing scan line for line; that repo's Python golden holds the equivalence through the door.
 //!
 //! A guard read at `t` is `G expm(M (t - t0)) y0` ([`AffineGuards`]); a scan walks the segment's crossing-sample grid,
@@ -17,7 +17,7 @@
 //! propagated state and the guard rows in its own order. A
 //! crossing's identity, side and every history's arming are exact; its instant agrees within `tie` (s) (Brent's
 //! iterates move with the reads, and a root is only ever located to the tie); an amplitude (a guard's own numeric
-//! coordinate) agrees to the reads' round-off. motronics-studio's `test_an_affine_segment_scan_is_its_golden.py`
+//! coordinate) agrees to the reads' round-off. A downstream affine-segment-scan golden
 //! holds both bounds.
 //!
 //! # Units
@@ -511,7 +511,7 @@ struct Scanner<'a> {
 }
 
 impl Scanner<'_> {
-    /// `_sample`: one read of every guard, `count` of them, none infinite (a NaN is a false relation, D45).
+    /// `_sample`: one read of every guard, `count` of them, none infinite (a NaN is a false relation).
     fn sample(&mut self, time: f64, count: usize) -> Result<Sample, GuardScanError> {
         let (values, certificates) = self.read.sample(time)?;
         if values.len() != count || certificates.len() != count {
