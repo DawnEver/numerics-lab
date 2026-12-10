@@ -7,15 +7,66 @@ rust-version.workspace = true
 
 # The Rust core of numerics-lab, exposed to Python by crates/pybind as numerics_lab._native.
 [dependencies]
-# Direct sparse LU (ruling D4 -- scipy may be replaced). Pure Rust, no SuiteSparse build step.
+# Direct sparse LU (ruling: scipy may be replaced). Pure Rust, no SuiteSparse build step.
 # It is faer that raises the workspace rust-version floor to 1.84; see ../../Cargo.toml.
-faer = { version = "0.24.4", default-features = false, features = ["std", "rayon"] }
+faer = { version = "0.24.4", default-features = false, features = ["std", "rayon"], optional = true }
 # `rayon` above: the selectable threaded factorizations (`crate::parallel`); serial stays the default.
 # Block condensation runs one task per independent block (`linear::condense`).
-rayon = "1"
+rayon = { version = "1", optional = true }
+
+[features]
+default = ["threaded", "dense_least_squares"]
+# faer and rayon: the sparse and linear stacks, the time integrators and marching over them, the threaded dense
+# factorizations and the generalized pencil. Without it the crate is thread-free and builds for wasm32-unknown-unknown.
+threaded = ["dep:faer", "dep:rayon"]
+# The dense least-squares toolkit, std only: the one-sided Jacobi SVD (`dense::svd`) and the Levenberg-Marquardt,
+# Gauss-Newton and dogleg steps on it (`nonlinear::least_squares`).
+dense_least_squares = []
 
 [dev-dependencies]
 serde_json = { version = "1", features = ["float_roundtrip"] }
+
+
+# The integration tests over the faer/rayon stacks (the rest run thread-free).
+[[test]]
+name = "amg"
+required-features = ["threaded"]
+
+[[test]]
+name = "condense"
+required-features = ["threaded"]
+
+[[test]]
+name = "csr_transpose"
+required-features = ["threaded"]
+
+[[test]]
+name = "descriptor_pencil"
+required-features = ["threaded"]
+
+[[test]]
+name = "direct_threads_timing"
+required-features = ["threaded"]
+
+[[test]]
+name = "golden_complex_linear"
+required-features = ["threaded"]
+
+[[test]]
+name = "golden_linear"
+required-features = ["threaded"]
+
+[[test]]
+name = "golden_nnls"
+required-features = ["threaded"]
+
+[[test]]
+name = "stochastic"
+required-features = ["threaded"]
+
+[[test]]
+name = "threaded_factors"
+required-features = ["threaded"]
 
 [lints]
 workspace = true

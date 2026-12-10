@@ -15,7 +15,7 @@ def _pivot_matching(block):
     """Per column of ``block``, its matched row (``-1`` when none): maximum cardinality, then maximum pivot product.
 
     A STRUCTURAL maximum matching is any one of many, chosen by storage order; it can pair a column with a
-    negligible entry while the row that actually pins it stays unmatched (the motronics chopper paired an
+    negligible entry while the row that actually pins it stays unmatched (a downstream chopper case paired an
     open node's acceleration with a 2e-9 coupling, leaving its own unit row ``a = 0`` out). Weights are the
     MC64 row-scaled ``log(row_max / |a_ij|)`` (0 at each row's largest entry), shifted by one so no edge is a
     structural zero. Each column also has a private slack row of weight ``slack``, larger than any

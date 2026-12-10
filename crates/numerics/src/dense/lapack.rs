@@ -1,5 +1,5 @@
 //! numpy's dense `np.linalg.solve` and `np.linalg.cond` of a small square matrix, bit for bit as the OpenBLAS numpy
-//! links calls them (MEASURED against numpy by motronics-studio's
+//! links calls them (MEASURED against numpy by a downstream consumer's
 //! `tests/unit/laplace/control/test_a_wide_algebraic_loop_solves_natively_as_python.py`).
 //!
 //! * [`solve`]: `dgesv` = OpenBLAS `getrf_single` (the [`expm`](mod@super::expm) transcription, `getf2` at these sizes) then
@@ -11,15 +11,19 @@
 //!   a larger `n` meets the iterative dqds, untranscribed, and is refused by the caller.
 
 use super::expm::{getrf, ExpmError};
+#[cfg(feature = "threaded")]
 use crate::parallel::Parallelism;
+#[cfg(feature = "threaded")]
 use faer::dyn_stack::{MemBuffer, MemStack};
+#[cfg(feature = "threaded")]
 use faer::linalg::lu::partial_pivoting::factor::{lu_in_place, lu_in_place_scratch};
+#[cfg(feature = "threaded")]
 use faer::MatMut;
 
 /// [`solve`] with a near-singular refusal: `None` also when the solution is not finite or its relative backward
 /// error `max_i |Ax - b|_i / max_i (|A||x| + |b|)_i` exceeds `max_backward_error` -- the systems a pivot threshold
-/// would refuse although no pivot is exactly zero (pivot growth, overflow). The motronics geometry crate's fits use
-/// `1e-10` (D79 move of its `solve_dense`).
+/// would refuse although no pivot is exactly zero (pivot growth, overflow). A downstream geometry crate's fits use
+/// `1e-10` (the move of its `solve_dense`).
 #[must_use]
 pub fn solve_backward_checked(
     a: &[f64],
@@ -88,6 +92,7 @@ impl DenseLu {
     /// many threads -- the same `P A = L U` to rounding (its pivots may differ on ties), not bit for bit numpy.
     /// The solves are shared: the faer row permutation is stored as the equivalent LAPACK interchange sequence.
     #[must_use]
+    #[cfg(feature = "threaded")]
     pub fn factor_with(a: &[f64], n: usize, par: &Parallelism) -> Option<Self> {
         if matches!(par, Parallelism::Serial) {
             return Self::factor(a, n);
@@ -166,6 +171,7 @@ impl DenseLu {
 
 /// The LAPACK interchange sequence (`ipiv[i]`: swap rows `i` and `ipiv[i]`, in order) that applies the row
 /// permutation `perm` (row `i` of `P A` is row `perm[i]` of `A`).
+#[cfg(feature = "threaded")]
 fn interchanges(perm: &[usize]) -> Vec<usize> {
     let n = perm.len();
     // at[k]: the original row now at position k; pos[r]: the position of original row r

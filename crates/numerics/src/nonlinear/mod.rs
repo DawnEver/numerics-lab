@@ -28,6 +28,8 @@ mod budget;
 pub mod circle_root;
 mod convergence;
 pub mod illinois;
+#[cfg(feature = "dense_least_squares")]
+pub mod least_squares;
 pub mod levenberg_marquardt;
 mod local;
 mod newton;

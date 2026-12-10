@@ -211,7 +211,7 @@ pub(crate) fn canonical_csr(
 /// [`py_solve_linear_system`] pays colamd and the symbolic factorization on every call, which is
 /// 34% / 46% of a faer solve at the two production sizes and is IDENTICAL between Newton
 /// iterations. This class is that half held: the constructor analyses the pattern once and
-/// [`PyDirectFactorization::solve`] pays only the numeric factorization and the triangular solve.
+/// its `solve` pays only the numeric factorization and the triangular solve.
 ///
 /// It exists because the comparison that decides whether faer replaces SuperLU is only meaningful
 /// in this shape — a wiring would hold the factorization across the loop, so a benchmark that

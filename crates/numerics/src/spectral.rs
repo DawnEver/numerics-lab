@@ -64,10 +64,10 @@ pub fn time_weighted_mean(times: &[f64], samples: &[f64]) -> Result<f64, WindowM
     if samples.iter().any(|sample| !sample.is_finite()) {
         return Err(WindowMeanError::NonfiniteSample);
     }
-    let mut mean = samples[0].midpoint(samples[1]);
+    let mut mean = midpoint(samples[0], samples[1]);
     for (time, value) in times.windows(2).zip(samples.windows(2)).skip(1) {
         let width = (time[1] - time[0]) / (time[1] - start);
-        let segment = value[0].midpoint(value[1]);
+        let segment = midpoint(value[0], value[1]);
         // Same-sign endpoints have a finite difference; opposite signs have a finite sum.
         mean = if mean.is_sign_positive() == segment.is_sign_positive() {
             (segment - mean).mul_add(width, mean)
@@ -207,7 +207,7 @@ fn resample_period(series: &[f64], grid: usize) -> Vec<f64> {
     let mut spectrum = dft(series, 0..=count / 2);
     let dc = spectrum[0][0];
     spectrum[0] = [0.0, 0.0];
-    if count.is_multiple_of(2) {
+    if count % 2 == 0 {
         let nyquist = &mut spectrum[count / 2];
         nyquist[0] *= 0.5;
         nyquist[1] *= 0.5;
@@ -221,6 +221,23 @@ fn resample_period(series: &[f64], grid: usize) -> Vec<f64> {
             (dc + 2.0 * positive) / count as f64
         })
         .collect()
+}
+
+/// `f64::midpoint` (stable since 1.85, past the 1.84 MSRV), transcribed from std: the exact half-sum, without
+/// overflow near `f64::MAX` and without underflow near zero.
+fn midpoint(a: f64, b: f64) -> f64 {
+    const LO: f64 = f64::MIN_POSITIVE * 2.0;
+    const HI: f64 = f64::MAX / 2.0;
+    let (abs_a, abs_b) = (a.abs(), b.abs());
+    if abs_a <= HI && abs_b <= HI {
+        (a + b) / 2.0
+    } else if abs_a < LO {
+        a + b / 2.0
+    } else if abs_b < LO {
+        a / 2.0 + b
+    } else {
+        a / 2.0 + b / 2.0
+    }
 }
 
 #[cfg(test)]

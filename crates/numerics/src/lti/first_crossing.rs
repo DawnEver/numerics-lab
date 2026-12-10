@@ -3,7 +3,7 @@
 //! barycentric interpolants of exact inner samples, placed by [`brentq`], then one exact Newton polish. The
 //! exponentials are cached per [`span_key`] ([`Propagators`]).
 //!
-//! Moved from motronics-studio's `laplace_net::control::first_crossing` (a74923ef38) on 2026-11-19: the generic half.
+//! Moved from a downstream consumer's `laplace_net::control::first_crossing` (a74923ef38) on 2026-11-19: the generic half.
 //! What builds the rows from a circuit's devices (`augmented`, `guard_rows`, `guard_band`) stays there.
 //!
 //! The algorithm is the Python's line for line: the guards sampled on the exact solution at the lattice, each guard's

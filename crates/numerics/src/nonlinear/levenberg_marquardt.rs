@@ -1,4 +1,4 @@
-//! Levenberg-Marquardt least squares (D79 move of the motronics geometry crate's three solvers), each choice an
+//! Levenberg-Marquardt least squares (moved from a downstream geometry crate's three solvers), each choice an
 //! option:
 //!
 //! * [`bounded_least_squares`]: box-bounded Marquardt on `sum r(x)^2` with a finite-difference Jacobian -- the view

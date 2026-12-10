@@ -486,7 +486,7 @@ def _has_converged(
     strategy that never forms a residual passes ``None`` and keeps the energy half described below.
     The increment and state halves are shared, so neither can call a wandering iterate converged.
 
-    THE STATE TERM (D4, 2026-09-25). A reversible law (steel B-H) is a function of the iterate,
+    THE STATE TERM (2026-09-25). A reversible law (steel B-H) is a function of the iterate,
     so the iterate test already sees it settle and its change is ``0``. A one-way remanence clamp
     is NOT: its state is history, and an iterate can sit still for a step while the clamp is still
     walking down the recoil line. ``state_change`` is that state's relative change on this

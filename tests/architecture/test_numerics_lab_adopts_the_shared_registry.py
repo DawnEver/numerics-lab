@@ -28,7 +28,7 @@ _HOOKS: Final = TestPath('tests/architecture/test_the_hooks_are_the_family_base.
 _MECHANISMS: Final = {
     'PROJECT-FILES-HAVE-ONE-SOURCE': (TestPath('tests/architecture/test_the_family_config_is_rendered.py'),),
     'RETIRED-NAMES-REGISTERED': (TestPath('tests/architecture/test_retired_names_stay_retired.py'),),
-    # Adopted 2026-11-13 (user ruling D51): the checkpoint reader keeps only the current envelope.
+    # Adopted 2026-11-13 (user ruling): the checkpoint reader keeps only the current envelope.
     'FORMATS-MIGRATE-ONCE': (TestPath('tests/unit/test_an_older_checkpoint_file_is_refused_by_name.py'),),
     'NO-LAZY-IMPORT': (LintRule(code='PLC0415'),),
     'ONE-BRANCH-PER-SESSION': (_BRANCHES,),
@@ -55,15 +55,15 @@ _MECHANISMS: Final = {
     'DOCS-ONLY-CARRIES': (TestPath('pyproject.toml'),),
     # Adopted 2026-11-03 with dev-lab integrate/main: three more PR-flow rows of the forge's own admission over
     # the same declared integrator table (a PR opens as a draft, forge writes go through its doors, no push
-    # lands on a merged PR -- retired 2026-11-08 by dev-lab #320, see LANDED-BRANCH-CONTINUES below).
+    # lands on a merged PR -- retired 2026-11-08 by dev-lab, see LANDED-BRANCH-CONTINUES below).
     'DRAFT-UNTIL-READY': (TestPath('pyproject.toml'),),
     'FORGE-DOORS-ARE-CONSENT': (TestPath('pyproject.toml'),),
-    # Adopted 2026-11-08 with dev-lab #320: a push onto a landed branch is carried by a continuation PR, opened by
+    # Adopted 2026-11-08 with dev-lab: a push onto a landed branch is carried by a continuation PR, opened by
     # the rendered `continue.yml` push job (it replaces NO-PUSH-ONTO-A-LANDED-PR).
     'LANDED-BRANCH-CONTINUES': (TestPath('.github/workflows/continue.yml'),),
-    # Adopted 2026-11-08 with dev-lab #320: the base pre-push row `closed-push` this pyproject's hooks table runs.
+    # Adopted 2026-11-08 with dev-lab: the base pre-push row `closed-push` this pyproject's hooks table runs.
     'NO-PUSH-ONTO-A-CLOSED-PR': (TestPath('pyproject.toml'),),
-    # Adopted 2026-11-07 with dev-lab #304: the base pre-push row `pr-current` this pyproject's hooks table runs.
+    # Adopted 2026-11-07 with dev-lab: the base pre-push row `pr-current` this pyproject's hooks table runs.
     'PR-HEAD-IS-CURRENT': (TestPath('pyproject.toml'),),
     # Adopted 2026-11-13 (user ruling): the base pre-push row `milestone-base` this pyproject's hooks table runs.
     'BASE-HOLDS-THE-MILESTONE': (TestPath('pyproject.toml'),),
@@ -93,7 +93,7 @@ _MECHANISMS: Final = {
             'WRITES-STAY-IN-THE-TREE',
             # Adopted 2026-11-13 (user ruling): the same live wiring runs `dev_lab.dev.walls` post-tool and stop.
             'WALLS-ARE-RECORDED',
-            # Adopted 2026-11-17 with dev-lab integrate/main (#670): the engine refuses a journal line citing an
+            # Adopted 2026-11-17 with dev-lab integrate/main: the engine refuses a journal line citing an
             # ephemeral path, and a subagent's heavy or full selection, each by its own rule.
             'TRACKED-CITES-NO-EPHEMERAL',
             'HEAVY-IS-THE-MAIN-SESSIONS',
