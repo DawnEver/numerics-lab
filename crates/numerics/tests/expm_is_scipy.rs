@@ -57,7 +57,10 @@ fn misses(moved: bool) -> Vec<String> {
                 .iter()
                 .zip(&c.e)
                 .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()));
-            if !(worst <= PAST_MAX_N_REL * scale) {
+            if !matches!(
+                worst.partial_cmp(&(PAST_MAX_N_REL * scale)),
+                Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
+            ) {
                 out.push(format!(
                     "{}: past MAX_N off by {worst:e} of {scale:e}",
                     c.name
