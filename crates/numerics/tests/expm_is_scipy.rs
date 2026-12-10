@@ -1,14 +1,32 @@
-//! `numerics::dense::expm::expm` against `scipy.linalg.expm` (SciPy 1.18.1 over its bundled OpenBLAS, SKYLAKEX) BIT FOR BIT
-//! on the fixture motronics-studio's `tests/unit/laplace/control/test_the_native_expm_is_scipys_bit_for_bit.py` wrote (carried over byte-identical, 2026-11-19) and re-checks
-//! against live SciPy: every matrix size 2..12, every Pade degree, dense and triangular, stiff, nilpotent, and the
-//! held march's own matrices. Sizes past `MAX_N` (16) are not bit-identical: they must agree to round-off
-//! (`PAST_MAX_N_REL`), since a march larger than sixteen states (an MMC phase) has no other exponential. Planted: one
-//! input ulp moved is seen.
+//! `numerics::dense::expm::expm` against `scipy.linalg.expm` (SciPy 1.18.1 over its bundled OpenBLAS, SKYLAKEX) on the
+//! fixture a downstream consumer's SciPy golden test wrote (carried over byte-identical, 2026-11-19) and re-checks against
+//! live SciPy: every matrix size 2..12, every Pade degree, dense and triangular, stiff, nilpotent, and the held march's
+//! own matrices. Sizes past `MAX_N` (16) are not bit-identical: they must agree to round-off (`PAST_MAX_N_REL`), since a
+//! march larger than sixteen states (an MMC phase) has no other exponential. Planted: one input ulp moved is seen.
+//!
+//! The contract (`expm.rs`) is BIT FOR BIT on the reference machine, the one the fixture was captured on. A run declares
+//! itself that machine with the environment variable `NUMERICS_REFERENCE_HOST=1` (read here only); every entry is then
+//! compared bit for bit. Any other host is held to `OTHER_HOST_ULP`: the triangular re-exponentiation calls `f64::exp`,
+//! the platform libm, whose last bit differs between libms.
 
 use numerics::dense::expm::{expm, MAX_N};
 
 /// Past `MAX_N`, the largest entry error relative to the exponential's largest entry (measured 4..512 ulp on 20..33).
 const PAST_MAX_N_REL: f64 = 1e-12;
+
+/// The ulp bound off the reference machine. Only the triangular path depends on the libm: after the last squaring it
+/// overwrites each diagonal entry with one `f64::exp` and each first off-diagonal entry with a divided difference of
+/// two (`(exp(dj) - exp(di)) / (dj - di)`); a farther entry is the last squaring's product of entries that were set the
+/// same way one step earlier. A correctly rounded `exp` is within 1 ulp and common libms (glibc, Apple, the MSVC CRT)
+/// within a few, so the two calls of the longest path give a few ulp, amplified by the cancellation of the difference
+/// and the one squaring behind it. Measured worst on Linux, macOS and Windows CI: 8 ulp (three triangular fixtures);
+/// the bound takes a factor 2 of margin.
+const OTHER_HOST_ULP: u64 = 16;
+
+/// Whether this run declares itself the fixture's reference machine (`NUMERICS_REFERENCE_HOST=1`).
+fn reference_host() -> bool {
+    std::env::var("NUMERICS_REFERENCE_HOST").is_ok_and(|v| v == "1")
+}
 
 struct Case {
     name: String,
@@ -41,7 +59,7 @@ fn cases() -> Vec<Case> {
         .collect()
 }
 
-fn misses(moved: bool) -> Vec<String> {
+fn misses(moved: bool, allowed_ulp: u64) -> Vec<String> {
     let mut out = Vec::new();
     for c in cases() {
         let mut a = c.a.clone();
@@ -72,7 +90,7 @@ fn misses(moved: bool) -> Vec<String> {
             .map(|(x, y)| x.to_bits().abs_diff(y.to_bits()))
             .max()
             .unwrap_or(0);
-        if worst != 0 {
+        if worst > allowed_ulp {
             let k = got
                 .iter()
                 .zip(&c.e)
@@ -88,8 +106,9 @@ fn misses(moved: bool) -> Vec<String> {
 }
 
 #[test]
-fn every_fixture_exponential_is_scipys_bit_for_bit() {
-    let m = misses(false);
+fn every_fixture_exponential_is_scipys_to_the_host_bound() {
+    let allowed = if reference_host() { 0 } else { OTHER_HOST_ULP };
+    let m = misses(false, allowed);
     assert!(m.is_empty(), "{} misses: {}", m.len(), m.join("; "));
 }
 
@@ -114,7 +133,7 @@ fn planted_past_max_n_a_relative_move_of_1e_10_is_seen() {
 
 #[test]
 fn planted_a_one_ulp_input_move_is_seen() {
-    let moved = misses(true);
+    let moved = misses(true, 0);
     let dense = moved
         .iter()
         .filter(|m| m.starts_with("dense") && !m.contains("past MAX_N"))
