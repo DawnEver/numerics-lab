@@ -6,7 +6,7 @@
 //! analysis is O(nnz(A)) in memory and names `nnz(L)` exactly for the ordering it chose, so a caller
 //! can refuse BEFORE allocating.
 //!
-//! Moved here from motronics-studio's `core_num::fill` on 2026-11-19.
+//! Symbolic fill-in counting for sparse direct factorizations.
 
 use faer::sparse::linalg::cholesky::{
     factorize_symbolic_cholesky, CholeskySymbolicParams, SymmetricOrdering,

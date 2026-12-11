@@ -605,8 +605,8 @@ def _absent_state(state_directions, width, n):
 def _refined_joint_correction(matrix, rhs, correction, *, original_rows, selected, remaining, coupling, fixed, bars):
     """Iterative refinement of the block elimination against the ACTUAL rows, never a looser bar.
 
-    MEASURED 2026-11-07 (motronics ``transformer_3ph_distributed``, a magnetostatic field in an
-    isolated star): a linkage-rate row sums 236 field-rate terms of 4.5e-9 that cancel to the
+    Measured on a three-phase distributed magnetostatic field in an
+    isolated star: a linkage-rate row sums 236 field-rate terms of 4.5e-9 that cancel to the
     linkage rate, and the border answer and the reconstructed field rates met it 3.2e-17 apart --
     1.6x its bar. The Schur border is formed in floating point, so its answer carries that
     formation error; one pass on the actual residual (eliminated rows keep their admitted slack)
