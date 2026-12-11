@@ -40,6 +40,7 @@ pub mod hmatrix;
 pub mod krylov;
 pub mod nnls;
 pub mod precond;
+pub mod subspace_correction;
 
 #[cfg(test)]
 mod tests;
