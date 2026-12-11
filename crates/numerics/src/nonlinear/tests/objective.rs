@@ -206,7 +206,7 @@ fn solution_reports_objective_scaled_decrement_for_every_stop_mode() {
     // step = -g/h = -1, slope = g*step = -2, decrement = -0.5 * (-2) / max(|4|, 1) = 0.25.
     assert!((stalled.decrement - 0.25).abs() < 1e-15);
 
-    let capped = minimize(
+    let capped = minimize::<Infallible>(
         vec![0.0],
         Controls {
             max_iterations: 0,
