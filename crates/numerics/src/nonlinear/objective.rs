@@ -81,7 +81,7 @@ pub enum Stop {
     IterationLimit,
 }
 
-/// Last valid iterate and the number of accepted steps.
+/// Last valid iterate, number of accepted steps, termination reason, and final objective-scaled decrement.
 #[derive(Debug)]
 pub struct Solution {
     /// The initial or most recently accepted point.
@@ -90,6 +90,10 @@ pub struct Solution {
     pub iterations: usize,
     /// Termination reason.
     pub stop: Stop,
+    /// Objective-scaled Newton decrement `-0.5 * g^T p / max(|f|, 1)` at termination
+    /// (`0.0` for an exact zero gradient, scaled gradient energy `0.5 * ||g||^2 / (scale * max(|f|, 1))`
+    /// on `Stop::DescentLimit`, or `f64::INFINITY` when `max_iterations == 0`).
+    pub decrement: f64,
 }
 
 /// A malformed policy or a failure evaluating the current iterate (not a rejected trial).
@@ -188,6 +192,7 @@ pub fn minimize<E>(
         return Err(Error::NonFiniteInitialPoint);
     }
     let n = point.len();
+    let mut last_decrement = f64::INFINITY;
     for iteration in 0..controls.max_iterations {
         let Evaluation {
             value,
@@ -205,22 +210,30 @@ pub fn minimize<E>(
                 point,
                 iterations: iteration,
                 stop: Stop::Converged,
+                decrement: 0.0,
             });
         }
         let Some((step, slope)) = descent(&hessian, &gradient, controls)
             .map_err(|()| Error::InvalidShiftScale { iteration })?
         else {
+            let scale = diagonal_scale(&hessian, n);
+            let grad_sq: f64 = gradient.iter().map(|g| g * g).sum();
+            let decrement = 0.5 * grad_sq / scale / value.abs().max(1.0);
             return Ok(Solution {
                 point,
                 iterations: iteration,
                 stop: Stop::DescentLimit,
+                decrement,
             });
         };
-        if -0.5 * slope <= controls.relative_tolerance * value.abs().max(1.0) {
+        let denom = value.abs().max(1.0);
+        last_decrement = -0.5 * slope / denom;
+        if -0.5 * slope <= controls.relative_tolerance * denom {
             return Ok(Solution {
                 point,
                 iterations: iteration,
                 stop: Stop::Converged,
+                decrement: last_decrement,
             });
         }
         let mut alpha = 1.0;
@@ -230,6 +243,7 @@ pub fn minimize<E>(
                     point,
                     iterations: iteration,
                     stop: Stop::BacktrackLimit,
+                    decrement: last_decrement,
                 });
             }
             let trial: Vec<f64> = point
@@ -243,6 +257,7 @@ pub fn minimize<E>(
                     point,
                     iterations: iteration,
                     stop: Stop::BacktrackLimit,
+                    decrement: last_decrement,
                 });
             }
             if trial.iter().all(|v| v.is_finite())
@@ -258,6 +273,7 @@ pub fn minimize<E>(
                     point,
                     iterations: iteration,
                     stop: Stop::BacktrackLimit,
+                    decrement: last_decrement,
                 });
             }
             alpha = next;
@@ -267,6 +283,7 @@ pub fn minimize<E>(
         point,
         iterations: controls.max_iterations,
         stop: Stop::IterationLimit,
+        decrement: last_decrement,
     })
 }
 
