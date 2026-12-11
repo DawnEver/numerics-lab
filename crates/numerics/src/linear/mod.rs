@@ -34,6 +34,7 @@
 
 pub mod amg;
 pub mod condense;
+pub mod congruence;
 pub mod constrained;
 pub mod direct;
 pub mod hmatrix;

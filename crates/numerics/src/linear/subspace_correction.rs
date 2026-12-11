@@ -16,6 +16,8 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+pub use crate::linear::congruence::AdjointKind;
+use crate::linear::congruence::{csr_adjoint, csr_spmm};
 use crate::linear::direct::{DirectFactorization, DirectFailure};
 use crate::sparse::{c64, Coo, Csr, Scalar, SparseError};
 
@@ -117,15 +119,6 @@ impl From<DirectFailure> for SubspaceCorrectionError {
     fn from(err: DirectFailure) -> Self {
         Self::Direct(err)
     }
-}
-
-/// How the restriction operator `R = G^*` is formed from the prolongation `G`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AdjointKind {
-    /// Plain transpose `G^T` (preserves complex symmetry `A = A^T`).
-    Transpose,
-    /// Conjugate transpose `G^H` (for Hermitian or general complex operators).
-    Hermitian,
 }
 
 /// How the fine smoother `S` and coarse subspace solve `G A_c^{-1} R` combine.
@@ -338,69 +331,6 @@ pub fn quotient_gradient(
         }
     }
     Ok(coo.to_csr()?)
-}
-
-/// Conjugate a scalar when `AdjointKind::Hermitian` is selected.
-fn conjugate_scalar<T: Scalar>(value: T, adjoint: AdjointKind) -> T {
-    match adjoint {
-        AdjointKind::Transpose => value,
-        AdjointKind::Hermitian => {
-            if T::TRANSPOSE_IS_ADJOINT {
-                value
-            } else {
-                faer::traits::ComplexField::conj_impl(&value)
-            }
-        }
-    }
-}
-
-/// Sparse matrix transpose or conjugate-transpose.
-fn csr_adjoint<T: Scalar>(a: &Csr<T>, adjoint: AdjointKind) -> Csr<T> {
-    let mut transposed = a.transpose();
-    if adjoint == AdjointKind::Hermitian && !T::TRANSPOSE_IS_ADJOINT {
-        for v in transposed.values_mut() {
-            *v = conjugate_scalar(*v, adjoint);
-        }
-    }
-    transposed
-}
-
-/// Sparse matrix-matrix product `C = A * B` in CSR format.
-fn csr_spmm<T: Scalar>(a: &Csr<T>, b: &Csr<T>) -> Result<Csr<T>, SparseError> {
-    let (m, k_a) = a.shape();
-    let (k_b, n) = b.shape();
-    if k_a != k_b {
-        return Err(SparseError::ShapeMismatch {
-            expected: k_a,
-            got: k_b,
-        });
-    }
-    let (a_ptr, a_idx, a_val) = (a.indptr(), a.indices(), a.values());
-    let (b_ptr, b_idx, b_val) = (b.indptr(), b.indices(), b.values());
-    let mut coo = Coo::with_capacity(m, n, a.nnz().max(b.nnz()));
-    let mut accum: BTreeMap<u32, T> = BTreeMap::new();
-    for row in 0..m {
-        accum.clear();
-        let (alo, ahi) = (a_ptr[row] as usize, a_ptr[row + 1] as usize);
-        for p in alo..ahi {
-            let mid = a_idx[p] as usize;
-            let av = a_val[p];
-            let (blo, bhi) = (b_ptr[mid] as usize, b_ptr[mid + 1] as usize);
-            for q in blo..bhi {
-                let col = b_idx[q];
-                let prod = av * b_val[q];
-                accum.entry(col).and_modify(|e| *e += prod).or_insert(prod);
-            }
-        }
-        #[allow(clippy::cast_possible_truncation)]
-        let r_u32 = row as u32;
-        for (&col, &val) in &accum {
-            if val != T::ZERO {
-                coo.push_unchecked(r_u32, col, val);
-            }
-        }
-    }
-    coo.to_csr()
 }
 
 /// Lift a real sparse matrix `Csr<f64>` into `Csr<c64>`.
