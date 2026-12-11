@@ -51,7 +51,7 @@ pub enum JacobiCap {
     Refuse,
 }
 
-/// The options of [`SymmetricEigenMethod::Jacobi`]; the presets are the motronics geometry crate's callers (D79).
+/// The options of [`SymmetricEigenMethod::Jacobi`], including presets for small-matrix geometric and covariance fits.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct JacobiOptions {
     pub pivot: JacobiPivot,

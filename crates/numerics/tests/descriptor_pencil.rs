@@ -79,3 +79,48 @@ fn malformed_inputs_and_indeterminate_modes_are_refused() {
     assert!(generalized_modes(&[f64::NAN], &[1.0], 1).is_err());
     assert!(generalized_modes(&[0.0], &[0.0], 1).is_err());
 }
+
+#[test]
+fn small_pencils_from_1x1_through_8x8_solve_without_scratch_underflow() {
+    // Regression for faer-0.24.4 gevd_scratch omitting qz_to_gevd_cplx scratch on tiny n (e.g. 1x1).
+    let scalar = generalized_modes(&[6.0], &[2.0], 1).unwrap();
+    assert_eq!(scalar.len(), 1);
+    let lam = complex(scalar[0].alpha) / complex(scalar[0].beta);
+    assert!((lam.re - 3.0).abs() < 1e-12 && lam.im.abs() < 1e-12);
+
+    // 1x1 infinite mode (singular E with nonzero A) must also work without panicking.
+    let inf = generalized_modes(&[5.0], &[0.0], 1).unwrap();
+    assert_eq!(inf.len(), 1);
+    assert!(complex(inf[0].beta).norm() < 1e-12);
+    assert!(complex(inf[0].alpha).norm() > 0.0);
+
+    // Non-trivial real pencils with distinct eigenvalues 2..=n+1 across n = 1..=8.
+    for n in 1..=8 {
+        let mut a = vec![0.0; n * n];
+        let mut e = vec![0.0; n * n];
+        for i in 0..n {
+            let mass = (i + 1) as f64;
+            let eig = (i + 2) as f64;
+            a[i * n + i] = eig * mass;
+            e[i * n + i] = mass;
+            if i + 1 < n {
+                a[i * n + (i + 1)] = 0.25;
+            }
+        }
+        let modes = generalized_modes(&a, &e, n).unwrap();
+        assert_eq!(modes.len(), n);
+        let mut eigs: Vec<f64> = modes
+            .iter()
+            .map(|mode| {
+                let lam = complex(mode.alpha) / complex(mode.beta);
+                assert!(lam.im.abs() < 1e-10, "n={n}: unexpected imag {lam}");
+                lam.re
+            })
+            .collect();
+        eigs.sort_by(f64::total_cmp);
+        for (i, &got) in eigs.iter().enumerate() {
+            let want = (i + 2) as f64;
+            assert!((got - want).abs() < 1e-10, "n={n}: got {got}, want {want}");
+        }
+    }
+}

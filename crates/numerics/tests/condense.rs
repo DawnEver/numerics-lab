@@ -1,5 +1,4 @@
-//! Block static condensation's own identities, carried over from motronics-studio's
-//! `rust/crates/hamilton_sdm/tests/coupled.rs` (a74923ef38): the condensed step is the dense solve
+//! Block static condensation identities: the condensed step matches the full coupled dense solve.
 //! (which also pins the LU's row permutation), and `block_matvec` is each block's own product.
 
 use numerics::linear::condense::{block_matvec, CondensedCells};

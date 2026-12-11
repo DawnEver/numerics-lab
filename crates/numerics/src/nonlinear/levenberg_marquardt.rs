@@ -1,8 +1,8 @@
-//! Levenberg-Marquardt least squares (D79 move of the motronics geometry crate's three solvers), each choice an
+//! Levenberg-Marquardt nonlinear least-squares solvers (unbounded, box-bounded, and damped descent), each choice an
 //! option:
 //!
-//! * [`bounded_least_squares`]: box-bounded Marquardt on `sum r(x)^2` with a finite-difference Jacobian -- the view
-//!   fit's solver (v0 `scipy.optimize.least_squares` defaults, [`BoundedOptions`]). Marquardt's diagonal scaling makes
+//! * [`bounded_least_squares`]: box-bounded Marquardt on `sum r(x)^2` with a finite-difference Jacobian
+//!   (matching standard `scipy.optimize.least_squares` defaults, [`BoundedOptions`]). Marquardt's diagonal scaling makes
 //!   the step invariant to each parameter's unit; a parameter at a bound whose gradient pushes outward is held
 //!   (active set) and every trial point is clipped into the box.
 //! * [`damped_descent`]: the damping schedule alone, generic over the state, with the linearization and the damped
@@ -266,7 +266,7 @@ pub struct DescentOptions {
 }
 
 impl DescentOptions {
-    /// The closed periodic B-spline orthogonal fit (v0 `barrier_outline.py`): 2000 iterations, damping from and
+    /// Preset for closed periodic B-spline orthogonal curve fitting: 2000 iterations, damping from and
     /// floored at `1e-12`, x4 on rejection, /3 on acceptance, given up at `1e12`, strict decrease, stop at a relative
     /// progress of `1e-14`.
     pub const SPLINE_ODR: Self = Self {

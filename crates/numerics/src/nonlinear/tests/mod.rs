@@ -366,3 +366,4 @@ fn the_default_bar_is_newton_rtol_for_a_residual_stop_and_the_fixed_point_one_ot
 mod hooks;
 mod local;
 mod regressions;
+mod stop_reference;

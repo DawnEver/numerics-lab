@@ -1,6 +1,5 @@
-//! numpy's dense `np.linalg.solve` and `np.linalg.cond` of a small square matrix, bit for bit as the OpenBLAS numpy
-//! links calls them (MEASURED against numpy by motronics-studio's
-//! `tests/unit/laplace/control/test_a_wide_algebraic_loop_solves_natively_as_python.py`).
+//! numpy's dense `np.linalg.solve` and `np.linalg.cond` of a small square matrix, matching OpenBLAS LAPACK
+//! (`dgesv` / `dgesdd`) bit-for-bit on small dense systems.
 //!
 //! * [`solve`]: `dgesv` = OpenBLAS `getrf_single` (the [`expm`](mod@super::expm) transcription, `getf2` at these sizes) then
 //!   `getrs_N_single` for one right-hand side: the row interchanges, `trsv_NLU` and `trsv_NUN` (each update one
@@ -18,8 +17,8 @@ use faer::MatMut;
 
 /// [`solve`] with a near-singular refusal: `None` also when the solution is not finite or its relative backward
 /// error `max_i |Ax - b|_i / max_i (|A||x| + |b|)_i` exceeds `max_backward_error` -- the systems a pivot threshold
-/// would refuse although no pivot is exactly zero (pivot growth, overflow). The motronics geometry crate's fits use
-/// `1e-10` (D79 move of its `solve_dense`).
+/// would refuse although no pivot is exactly zero (pivot growth, overflow). Nonlinear geometry curve fits typically
+/// use `1e-10`.
 #[must_use]
 pub fn solve_backward_checked(
     a: &[f64],

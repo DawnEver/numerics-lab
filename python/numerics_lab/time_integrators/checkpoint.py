@@ -517,8 +517,8 @@ CHECKPOINT_FILE_SCHEMA_VERSION = 2
 _CHECKPOINT_FILE_PREFIX = 'numerics-lab-transient-checkpoint/v'
 CHECKPOINT_FILE_SCHEMA = f'{_CHECKPOINT_FILE_PREFIX}{CHECKPOINT_FILE_SCHEMA_VERSION}'
 
-#: FORMATS-MIGRATE-ONCE (user ruling D51, 2026-11-11): the reader keeps ONLY the current envelope. An older
-#: envelope of this lineage (or the predecessor package's) is refused by name with its migration instruction:
+#: Single-schema policy: the reader accepts ONLY the current checkpoint envelope. Any older
+#: envelope of this lineage (or a legacy predecessor) is refused by name with its migration instruction:
 #: a checkpoint is regenerable state, so it migrates by re-running its march from the start.
 _OLDER_ENVELOPES: frozenset[str] = frozenset(
     {'motronics-transient-checkpoint/v1'}

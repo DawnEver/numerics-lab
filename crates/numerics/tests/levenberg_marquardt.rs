@@ -1,4 +1,4 @@
-//! The Levenberg-Marquardt family (D79 geometry move) against analytic least-squares optima.
+//! The Levenberg-Marquardt solver family verified against analytic least-squares optima.
 use numerics::dense::solve_backward_checked;
 use numerics::nonlinear::levenberg_marquardt::{
     bounded_least_squares, damped_descent, separable_odr_step, BoundedOptions, DescentOptions,
