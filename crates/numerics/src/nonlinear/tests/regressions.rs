@@ -173,7 +173,12 @@ const PLATEAU_DRIVABLE: [&str; 8] = [
 ];
 
 /// The three registry names of the ONE Newton, which judges the RESIDUAL and needs a tangent.
-const NEWTON_NAMES: [&str; 3] = ["newton", "newton-linesearch", "newton-held-factor"];
+const NEWTON_NAMES: [&str; 4] = [
+    "newton",
+    "newton-linesearch",
+    "newton-held-factor",
+    "newton-directional",
+];
 
 #[test]
 fn newton_refuses_a_system_with_no_tangent() {
