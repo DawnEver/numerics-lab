@@ -44,6 +44,8 @@ pub enum PreconditionerError {
     Sparse(SparseError),
     /// IC0 requires symmetry and positive finite pivots; no diagonal shift is substituted.
     InvalidIc0 { row: usize },
+    /// A low-rank correction preconditioner has mismatched dimensions, ranks, or non-finite entries.
+    InvalidCorrection { reason: String },
 }
 
 impl std::fmt::Display for PreconditionerError {
@@ -58,6 +60,9 @@ impl std::fmt::Display for PreconditionerError {
                 f,
                 "IC0 requires symmetry and a positive finite pivot at row {row}"
             ),
+            Self::InvalidCorrection { reason } => {
+                write!(f, "invalid low-rank preconditioner correction: {reason}")
+            }
         }
     }
 }
@@ -399,6 +404,233 @@ impl Preconditioner {
             Self::Jacobi { .. } | Self::Ssor { .. } | Self::Ic0 { .. } => self.apply(v),
             Self::Ilu0 { lower, upper } => lower.solve_transpose(&upper.solve_transpose(v)),
         }
+    }
+}
+
+/// Linear preconditioner interface accepted by every Krylov method in [`crate::linear::krylov`].
+///
+/// Built-in matrix factorizations ([`Preconditioner`]) implement this trait alongside caller-supplied
+/// matrix-free or data-driven operators ([`OperatorPreconditioner`], [`LowRankCorrectionPreconditioner`]).
+/// Returning `None` from [`LinearPreconditioner::apply_transpose`] is valid for methods that never
+/// touch `M^{-T}` (`cg`, `minres`, `gmres`, `bicgstab`); `qmr` refuses such an operator cleanly.
+pub trait LinearPreconditioner {
+    /// Apply `M^{-1} v`.
+    fn apply(&self, v: &[f64]) -> Vec<f64>;
+
+    /// Apply `M^{-T} v`, if the transpose action is defined.
+    fn apply_transpose(&self, _v: &[f64]) -> Option<Vec<f64>> {
+        None
+    }
+}
+
+impl LinearPreconditioner for Preconditioner {
+    fn apply(&self, v: &[f64]) -> Vec<f64> {
+        Self::apply(self, v)
+    }
+
+    fn apply_transpose(&self, v: &[f64]) -> Option<Vec<f64>> {
+        Some(Self::apply_transpose(self, v))
+    }
+}
+
+/// Matrix-free preconditioner backed by caller-supplied closures (for learned, surrogate, or
+/// external operator preconditioners).
+pub struct OperatorPreconditioner<F, FT = fn(&[f64]) -> Vec<f64>> {
+    apply: F,
+    apply_transpose: Option<FT>,
+    symmetric: bool,
+}
+
+impl<F> OperatorPreconditioner<F>
+where
+    F: Fn(&[f64]) -> Vec<f64>,
+{
+    /// Wrap a one-sided operator `v -> M^{-1} v` (no transpose action).
+    #[must_use]
+    pub fn new(apply: F) -> Self {
+        Self {
+            apply,
+            apply_transpose: None,
+            symmetric: false,
+        }
+    }
+
+    /// Wrap a self-adjoint operator `v -> M^{-1} v` where `M^{-T} = M^{-1}`.
+    #[must_use]
+    pub fn symmetric(apply: F) -> Self {
+        Self {
+            apply,
+            apply_transpose: None,
+            symmetric: true,
+        }
+    }
+}
+
+impl<F, FT> OperatorPreconditioner<F, FT>
+where
+    F: Fn(&[f64]) -> Vec<f64>,
+    FT: Fn(&[f64]) -> Vec<f64>,
+{
+    /// Wrap a pair of operators `(M^{-1}, M^{-T})`.
+    #[must_use]
+    pub fn with_transpose(apply: F, apply_transpose: FT) -> Self {
+        Self {
+            apply,
+            apply_transpose: Some(apply_transpose),
+            symmetric: false,
+        }
+    }
+}
+
+impl<F, FT> LinearPreconditioner for OperatorPreconditioner<F, FT>
+where
+    F: Fn(&[f64]) -> Vec<f64>,
+    FT: Fn(&[f64]) -> Vec<f64>,
+{
+    fn apply(&self, v: &[f64]) -> Vec<f64> {
+        (self.apply)(v)
+    }
+
+    fn apply_transpose(&self, v: &[f64]) -> Option<Vec<f64>> {
+        if let Some(ref f_t) = self.apply_transpose {
+            Some(f_t(v))
+        } else if self.symmetric {
+            Some((self.apply)(v))
+        } else {
+            None
+        }
+    }
+}
+
+/// Low-rank additive correction on top of an optional base [`Preconditioner`]:
+///
+/// `M^{-1} v = M_base^{-1} v + sum_{k=0}^{r-1} left[k] * (right[k]^T v)`.
+///
+/// Covers reduced-basis, spectral-deflation, and learned low-rank operator updates while keeping
+/// an exact transpose `M^{-T} v = M_base^{-T} v + sum_k right[k] * (left[k]^T v)`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LowRankCorrectionPreconditioner {
+    base: Option<Preconditioner>,
+    dim: usize,
+    left: Vec<Vec<f64>>,
+    right: Vec<Vec<f64>>,
+}
+
+impl LowRankCorrectionPreconditioner {
+    /// Build a general low-rank correction `M_base^{-1} + sum_k left[k] right[k]^T`.
+    ///
+    /// # Errors
+    /// [`PreconditionerError::InvalidCorrection`] if `left` and `right` differ in rank, any vector
+    /// differs from `dim`, or any entry is non-finite.
+    pub fn new(
+        dim: usize,
+        base: Option<Preconditioner>,
+        left: Vec<Vec<f64>>,
+        right: Vec<Vec<f64>>,
+    ) -> Result<Self, PreconditionerError> {
+        if left.len() != right.len() {
+            return Err(PreconditionerError::InvalidCorrection {
+                reason: format!(
+                    "left rank {} differs from right rank {}",
+                    left.len(),
+                    right.len()
+                ),
+            });
+        }
+        for (side, vecs) in [("left", &left), ("right", &right)] {
+            for (k, v) in vecs.iter().enumerate() {
+                if v.len() != dim {
+                    return Err(PreconditionerError::InvalidCorrection {
+                        reason: format!("{side}[{k}] has length {}, expected {dim}", v.len()),
+                    });
+                }
+                if v.iter().any(|x| !x.is_finite()) {
+                    return Err(PreconditionerError::InvalidCorrection {
+                        reason: format!("{side}[{k}] contains a non-finite entry"),
+                    });
+                }
+            }
+        }
+        Ok(Self {
+            base,
+            dim,
+            left,
+            right,
+        })
+    }
+
+    /// Build a symmetric low-rank correction `M_base^{-1} + sum_k weights[k] basis[k] basis[k]^T`.
+    ///
+    /// # Errors
+    /// [`PreconditionerError::InvalidCorrection`] on length, rank, or finiteness violations.
+    pub fn symmetric(
+        dim: usize,
+        base: Option<Preconditioner>,
+        basis: Vec<Vec<f64>>,
+        weights: &[f64],
+    ) -> Result<Self, PreconditionerError> {
+        if basis.len() != weights.len() {
+            return Err(PreconditionerError::InvalidCorrection {
+                reason: format!(
+                    "basis rank {} differs from weights length {}",
+                    basis.len(),
+                    weights.len()
+                ),
+            });
+        }
+        if weights.iter().any(|w| !w.is_finite()) {
+            return Err(PreconditionerError::InvalidCorrection {
+                reason: "weights contain a non-finite entry".to_owned(),
+            });
+        }
+        let left: Vec<Vec<f64>> = basis
+            .iter()
+            .zip(weights)
+            .map(|(u, &w)| u.iter().map(|&x| w * x).collect())
+            .collect();
+        Self::new(dim, base, left, basis)
+    }
+
+    /// Vector dimension this correction acts on.
+    #[must_use]
+    pub const fn dim(&self) -> usize {
+        self.dim
+    }
+
+    /// Number of rank-1 correction terms.
+    #[must_use]
+    pub fn rank(&self) -> usize {
+        self.left.len()
+    }
+}
+
+impl LinearPreconditioner for LowRankCorrectionPreconditioner {
+    fn apply(&self, v: &[f64]) -> Vec<f64> {
+        let mut out = self
+            .base
+            .as_ref()
+            .map_or_else(|| vec![0.0; self.dim], |b| b.apply(v));
+        for (u, w) in self.left.iter().zip(&self.right) {
+            let coeff: f64 = w.iter().zip(v).map(|(wi, vi)| wi * vi).sum();
+            for (dst, &ui) in out.iter_mut().zip(u) {
+                *dst += coeff * ui;
+            }
+        }
+        out
+    }
+
+    fn apply_transpose(&self, v: &[f64]) -> Option<Vec<f64>> {
+        let mut out = self
+            .base
+            .as_ref()
+            .map_or_else(|| vec![0.0; self.dim], |b| b.apply_transpose(v));
+        for (u, w) in self.left.iter().zip(&self.right) {
+            let coeff: f64 = u.iter().zip(v).map(|(ui, vi)| ui * vi).sum();
+            for (dst, &wi) in out.iter_mut().zip(w) {
+                *dst += coeff * wi;
+            }
+        }
+        Some(out)
     }
 }
 

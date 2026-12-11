@@ -18,7 +18,7 @@
 //! and cannot certify a solution that does not satisfy the system — which is the same failure
 //! mode the direct backend's residual guard exists to catch, so the two halves agree.
 
-use crate::linear::precond::Preconditioner;
+use crate::linear::precond::{LinearPreconditioner, Preconditioner};
 use crate::sparse::{Csr, SparseError};
 
 /// Krylov convergence target.
@@ -79,6 +79,8 @@ pub enum KrylovFailure {
     },
     /// The operator or the vectors do not agree on a shape.
     Shape(SparseError),
+    /// The method requires `M^{-T}`, which the supplied preconditioner does not implement.
+    MissingTranspose,
 }
 
 impl From<SparseError> for KrylovFailure {
@@ -160,6 +162,45 @@ impl Method {
         b: &[f64],
         x0: Option<&[f64]>,
         m: Option<&Preconditioner>,
+        rtol: f64,
+        atol: f64,
+    ) -> Result<KrylovOutcome, KrylovFailure> {
+        self.solve_with_operator_and_tolerances(
+            a,
+            b,
+            x0,
+            m.map(|pc| pc as &dyn LinearPreconditioner),
+            rtol,
+            atol,
+        )
+    }
+
+    /// Run the method with an arbitrary [`LinearPreconditioner`] (matrix-free, learned, or composite).
+    ///
+    /// # Errors
+    /// [`KrylovFailure`] on non-convergence within `4n`, breakdown, shape mismatch, or
+    /// [`KrylovFailure::MissingTranspose`] when `Qmr` receives a one-sided operator.
+    pub fn solve_with_operator(
+        self,
+        a: &Csr,
+        b: &[f64],
+        x0: Option<&[f64]>,
+        m: Option<&dyn LinearPreconditioner>,
+    ) -> Result<KrylovOutcome, KrylovFailure> {
+        self.solve_with_operator_and_tolerances(a, b, x0, m, KRYLOV_RTOL, KRYLOV_ATOL)
+    }
+
+    /// Run the method with an arbitrary [`LinearPreconditioner`] and explicit tolerances.
+    ///
+    /// # Errors
+    /// [`KrylovFailure`] on invalid tolerances, non-convergence, breakdown, shape mismatch, or
+    /// [`KrylovFailure::MissingTranspose`] when `Qmr` receives a one-sided operator.
+    pub fn solve_with_operator_and_tolerances(
+        self,
+        a: &Csr,
+        b: &[f64],
+        x0: Option<&[f64]>,
+        m: Option<&dyn LinearPreconditioner>,
         rtol: f64,
         atol: f64,
     ) -> Result<KrylovOutcome, KrylovFailure> {
@@ -271,7 +312,7 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
-fn precondition(m: Option<&Preconditioner>, v: &[f64]) -> Vec<f64> {
+fn precondition(m: Option<&dyn LinearPreconditioner>, v: &[f64]) -> Vec<f64> {
     m.map_or_else(|| v.to_vec(), |p| p.apply(v))
 }
 
@@ -295,7 +336,7 @@ fn matvec_transpose(a: &Csr, x: &[f64]) -> Vec<f64> {
 // -- the methods ------------------------------------------------------------------------------
 
 /// Preconditioned conjugate gradients. Assumes `A` SPD and `M` SPD.
-fn cg(mut st: State, m: Option<&Preconditioner>) -> Result<KrylovOutcome, KrylovFailure> {
+fn cg(mut st: State, m: Option<&dyn LinearPreconditioner>) -> Result<KrylovOutcome, KrylovFailure> {
     let (mut r, mut r_norm) = st.residual_of(&st.x)?;
     let tol = st.tolerance();
     if r_norm <= tol {
@@ -343,7 +384,10 @@ fn cg(mut st: State, m: Option<&Preconditioner>) -> Result<KrylovOutcome, Krylov
 ///
 /// The Paige-Saunders Lanczos recurrence with Givens rotations. The stop uses the TRUE residual
 /// rather than the `|eta|` estimate the recurrence carries, for the reason in the module docs.
-fn minres(mut st: State, m: Option<&Preconditioner>) -> Result<KrylovOutcome, KrylovFailure> {
+fn minres(
+    mut st: State,
+    m: Option<&dyn LinearPreconditioner>,
+) -> Result<KrylovOutcome, KrylovFailure> {
     let (v_init, mut r_norm) = st.residual_of(&st.x)?;
     let tol = st.tolerance();
     if r_norm <= tol {
@@ -424,7 +468,10 @@ fn minres(mut st: State, m: Option<&Preconditioner>) -> Result<KrylovOutcome, Kr
 /// The inner loop tracks the Givens residual estimate of the PRECONDITIONED system; the outer
 /// loop verifies the TRUE residual before declaring convergence, so a preconditioner that makes
 /// the preconditioned residual small without solving the system cannot pass.
-fn gmres(mut st: State, m: Option<&Preconditioner>) -> Result<KrylovOutcome, KrylovFailure> {
+fn gmres(
+    mut st: State,
+    m: Option<&dyn LinearPreconditioner>,
+) -> Result<KrylovOutcome, KrylovFailure> {
     let tol = st.tolerance();
     let restart = GMRES_RESTART.min(st.n).max(1);
     let mut used = 0usize;
@@ -514,7 +561,10 @@ fn gmres(mut st: State, m: Option<&Preconditioner>) -> Result<KrylovOutcome, Kry
 }
 
 /// Preconditioned BiCGSTAB — general (non-symmetric) operators.
-fn bicgstab(mut st: State, m: Option<&Preconditioner>) -> Result<KrylovOutcome, KrylovFailure> {
+fn bicgstab(
+    mut st: State,
+    m: Option<&dyn LinearPreconditioner>,
+) -> Result<KrylovOutcome, KrylovFailure> {
     let (mut r, mut r_norm) = st.residual_of(&st.x)?;
     let tol = st.tolerance();
     if r_norm <= tol {
@@ -582,7 +632,10 @@ fn bicgstab(mut st: State, m: Option<&Preconditioner>) -> Result<KrylovOutcome, 
 /// The Python passes the registry's preconditioner as scipy's `M1` and leaves `M2` the identity,
 /// so this does the same: `M1 = M`, `M2 = I`. It is the only method here that applies `A^T` and
 /// `M^{-T}`, which is why [`Preconditioner::apply_transpose`] exists.
-fn qmr(mut st: State, m: Option<&Preconditioner>) -> Result<KrylovOutcome, KrylovFailure> {
+fn qmr(
+    mut st: State,
+    m: Option<&dyn LinearPreconditioner>,
+) -> Result<KrylovOutcome, KrylovFailure> {
     let (mut r, mut r_norm) = st.residual_of(&st.x)?;
     let tol = st.tolerance();
     if r_norm <= tol {
@@ -622,7 +675,12 @@ fn qmr(mut st: State, m: Option<&Preconditioner>) -> Result<KrylovOutcome, Krylo
         }
         // M2 = I so yt = y; M1^{-T} z is the transposed preconditioner apply.
         let yt = y.clone();
-        let zt = m.map_or_else(|| z.clone(), |pc| pc.apply_transpose(&z));
+        let zt = match m {
+            None => z.clone(),
+            Some(pc) => pc
+                .apply_transpose(&z)
+                .ok_or(KrylovFailure::MissingTranspose)?,
+        };
         if k == 1 {
             p.clone_from(&yt);
             q.clone_from(&zt);
