@@ -43,8 +43,8 @@ pub use convergence::{
 };
 pub use local::{local_change, newton_linear_tolerance, LocalFields};
 pub use newton::{
-    ContinuationStrategy, HeldFactorNewtonStrategy, ModifiedNewtonStrategy, NewtonKrylovStrategy,
-    NewtonLineSearchStrategy, NewtonStrategy,
+    ContinuationStrategy, HeldFactorNewtonStrategy, ModifiedNewtonStrategy,
+    NewtonDirectionalStrategy, NewtonKrylovStrategy, NewtonLineSearchStrategy, NewtonStrategy,
 };
 pub use picard::{CoefficientDampedPicardStrategy, DampedPicardStrategy, PicardStrategy};
 pub use quasi::{AndersonStrategy, BfgsStrategy, BroydenStrategy, LbfgsStrategy};
@@ -126,13 +126,14 @@ pub const STAGNATION_MAX_MIN_RATIO: f64 = 2.0;
 pub const DEFAULT_SOLVE_BUDGET_S: f64 = 500.0;
 
 /// The registry's spellings, in one place so the resolver and its error cannot drift.
-pub const KNOWN_STRATEGIES: [&str; 13] = [
+pub const KNOWN_STRATEGIES: [&str; 14] = [
     "anderson",
     "bfgs",
     "continuation",
     "l-bfgs",
     "modified-newton",
     "newton",
+    "newton-directional",
     "newton-held-factor",
     "newton-krylov",
     "newton-linesearch",
@@ -665,6 +666,7 @@ pub fn get_strategy<S: NonlinearSystem + 'static>(
         "bfgs" => Box::new(BfgsStrategy::default()),
         "l-bfgs" => Box::new(LbfgsStrategy::default()),
         "newton-linesearch" => Box::new(NewtonLineSearchStrategy::default()),
+        "newton-directional" => Box::new(NewtonDirectionalStrategy::default()),
         "newton-held-factor" => Box::new(HeldFactorNewtonStrategy::default()),
         "newton-krylov" => Box::new(NewtonKrylovStrategy::default()),
         "continuation" => Box::new(ContinuationStrategy::<S>::default()),

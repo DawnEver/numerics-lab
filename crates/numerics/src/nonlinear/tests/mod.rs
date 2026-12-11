@@ -330,7 +330,12 @@ fn the_newton_family_declares_the_residual_stop_and_every_other_strategy_the_ene
         .collect();
     assert_eq!(
         residual,
-        ["newton", "newton-held-factor", "newton-linesearch"]
+        [
+            "newton",
+            "newton-directional",
+            "newton-held-factor",
+            "newton-linesearch"
+        ]
     );
 }
 
@@ -363,6 +368,7 @@ fn the_default_bar_is_newton_rtol_for_a_residual_stop_and_the_fixed_point_one_ot
     }
 }
 
+mod directional;
 mod hooks;
 mod local;
 mod regressions;
