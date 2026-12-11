@@ -397,6 +397,7 @@ fn every_strategy_walks_the_python_trajectory_on_every_fixture() {
                 max_iter,
                 rtol_energy_pct: rtol_pct,
                 seed: None,
+                ..SolveOptions::default()
             };
             let strategy: Box<dyn IterationStrategy<Affine>> =
                 get_strategy(Some(name)).unwrap_or_else(|e| panic!("{fixture_name}/{name}: {e}"));
@@ -460,6 +461,7 @@ fn the_saturating_fixture_walks_the_python_recovery() {
             max_iter,
             rtol_energy_pct: rtol_pct,
             seed: None,
+            ..SolveOptions::default()
         };
         let strategy: Box<dyn IterationStrategy<Saturating>> =
             get_strategy(Some(name)).unwrap_or_else(|e| panic!("saturating/{name}: {e}"));
@@ -509,6 +511,7 @@ fn coefficient_damped_mixes_the_raw_arrays_the_way_the_python_does() {
         max_iter: nu["max_iter"].as_u64().expect("max_iter") as usize,
         rtol_energy_pct: g["rtol_energy_pct"].as_f64().expect("rtol"),
         seed: None,
+        ..SolveOptions::default()
     };
     let strategy: Box<dyn IterationStrategy<NuMix>> =
         get_strategy(Some("coefficient-damped")).unwrap();

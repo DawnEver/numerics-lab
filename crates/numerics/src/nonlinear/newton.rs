@@ -4,7 +4,7 @@ use super::{
     energy_error_pct, has_converged, has_converged_residual, increment_ratio, local_change,
     newton_linear_tolerance, norm, state_settled, DampedPicardStrategy, Factor, IterationResult,
     IterationStrategy, NonlinearError, NonlinearSystem, ResultOf, SolveOptions, StagnationWatch,
-    StateOf, StopRule,
+    StateOf, StopReference, StopRule,
 };
 
 /// `a + s * b`, elementwise.
@@ -24,21 +24,59 @@ pub(crate) fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(p, q)| p * q).sum()
 }
 
-/// The scale Newton's relative residual is taken against: `max(||r(x_0)||, ||rhs||)`.
-///
-/// Mirrors the Python `_residual_reference`: the seed residual alone is the right-hand side only
-/// for a ZERO seed, so a warm start near the root would otherwise be held to a bar that tightens
-/// the better the guess. A system that knows its free-DOF source norm returns it from
-/// [`NonlinearSystem::rhs_norm`]; one that does not is judged against its seed residual.
-fn residual_reference<S: NonlinearSystem>(
+/// Base residual scale fixed at the seed: `||r(x_0)||` under [`StopReference::InitialResidual`],
+/// else `max(||r(x_0)||, ||rhs||)` (falling back to `||r(x_0)||` when
+/// [`NonlinearSystem::rhs_norm`] is `None`).
+fn base_residual_reference<S: NonlinearSystem>(
     system: &mut S,
     state: &StateOf<S>,
     seed_norm: f64,
+    mode: StopReference,
 ) -> Result<f64, NonlinearError> {
-    Ok(match system.rhs_norm(state)? {
-        Some(rhs) => seed_norm.max(rhs),
-        None => seed_norm,
-    })
+    match mode {
+        StopReference::InitialResidual => Ok(seed_norm),
+        StopReference::RightHandSide | StopReference::BackwardError => {
+            Ok(match system.rhs_norm(state)? {
+                Some(rhs) => seed_norm.max(rhs),
+                None => seed_norm,
+            })
+        }
+    }
+}
+
+/// Step-level residual reference scale for `mode`: adds `||K|| * ||x||` under
+/// [`StopReference::BackwardError`] and refuses missing/invalid operator norms rather than
+/// silently dropping the backward-error scale or letting overflow claim convergence.
+fn step_residual_reference<S: NonlinearSystem>(
+    name: &'static str,
+    system: &mut S,
+    x: &[f64],
+    state: &StateOf<S>,
+    base_reference: f64,
+    mode: StopReference,
+) -> Result<f64, NonlinearError> {
+    if mode != StopReference::BackwardError {
+        return Ok(base_reference);
+    }
+    let op_norm = system.operator_norm(state)?.ok_or_else(|| {
+        NonlinearError::UnsupportedSystem {
+            strategy: name,
+            need: "an operator norm ||K|| via NonlinearSystem::operator_norm for StopReference::BackwardError"
+                .to_owned(),
+        }
+    })?;
+    if !op_norm.is_finite() || op_norm < 0.0 {
+        return Err(NonlinearError::Equation(format!(
+            "operator_norm returned invalid scale {op_norm} (expected finite >= 0)"
+        )));
+    }
+    let kx = op_norm * norm(x);
+    if !kx.is_finite() {
+        return Err(NonlinearError::Equation(format!(
+            "backward-error scale ||K|| * ||x|| overflowed (||K|| = {op_norm})"
+        )));
+    }
+    Ok(base_reference.max(kx))
 }
 
 /// Newton-Raphson with a backtracking line search -- THE Newton every family runs.
@@ -213,7 +251,15 @@ impl NewtonStrategy {
         }
         let mut state = system.assemble(&x)?;
         let mut r_norm = system.residual_norm(&x, &state)?;
-        let reference = residual_reference(system, &state, r_norm)?;
+        let base_reference = base_residual_reference(system, &state, r_norm, opts.stop_reference)?;
+        let mut reference = step_residual_reference(
+            name,
+            system,
+            &x,
+            &state,
+            base_reference,
+            opts.stop_reference,
+        )?;
         if r_norm == 0.0 || !reference.is_finite() {
             return Ok(IterationResult {
                 x,
@@ -288,6 +334,14 @@ impl NewtonStrategy {
                 );
             x = next;
             r_norm = next_norm;
+            reference = step_residual_reference(
+                name,
+                system,
+                &x,
+                &next_state,
+                base_reference,
+                opts.stop_reference,
+            )?;
             let err = energy_error_pct(next_state.total_energy, last_energy);
             last_energy = Some(next_state.total_energy);
             let increment = increment_ratio(&x_prev, &x);
