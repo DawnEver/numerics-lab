@@ -28,6 +28,13 @@ use std::fmt;
 mod readback;
 pub use readback::{bdf_rates, bdf_row, BdfRow};
 
+/// Maximum zero-stable step-size ratio `dt / h` for variable-step [`Bdf2`].
+///
+/// On a geometric grid with ratio `r = dt / h`, the spurious root of the homogeneous test equation
+/// `u' = 0` is `rho = r^2 / (1 + 2 r)`, which satisfies `|rho| < 1` if and only if
+/// `r < 1 + sqrt(2)`. Ratios at or above this threshold are refused by [`Bdf2::prepare`].
+pub const BDF2_MAX_STEP_RATIO: f64 = 1.0 + std::f64::consts::SQRT_2;
+
 /// Every way an integrator can refuse.
 #[derive(Debug, Clone, PartialEq)]
 pub enum IntegratorError {
@@ -37,6 +44,13 @@ pub enum IntegratorError {
     MissingSecondOrderHistory { name: &'static str },
     /// A non-positive step.
     NonPositiveStep { dt: f64 },
+    /// Variable-step BDF2 step-size ratio at or above the zero-stability bound `1 + sqrt(2)`.
+    UnstableStepRatio {
+        dt: f64,
+        previous: f64,
+        ratio: f64,
+        max_ratio: f64,
+    },
     /// An unknown integrator name.
     UnknownKind { kind: String, known: &'static str },
     /// Vectors of disagreeing length.
@@ -59,6 +73,17 @@ impl fmt::Display for IntegratorError {
             Self::NonPositiveStep { dt } => {
                 write!(f, "the step dt must be positive; got {dt}")
             }
+            Self::UnstableStepRatio {
+                dt,
+                previous,
+                ratio,
+                max_ratio,
+            } => write!(
+                f,
+                "variable-step BDF2 step ratio dt/h = {dt}/{previous} = {ratio} meets or exceeds \
+                 the zero-stability limit {max_ratio} (1 + sqrt(2)); reduce dt or restart with a \
+                 single-step BDF1 bootstrap"
+            ),
             Self::UnknownKind { kind, known } => {
                 write!(f, "unknown integrator {kind:?}; known: {known}")
             }
@@ -148,7 +173,8 @@ pub trait TimeIntegrator: fmt::Debug {
     /// The affine form for the next step.
     ///
     /// # Errors
-    /// [`IntegratorError::NonPositiveStep`] or [`IntegratorError::MissingSecondOrderHistory`].
+    /// [`IntegratorError::NonPositiveStep`], [`IntegratorError::MissingSecondOrderHistory`], or
+    /// [`IntegratorError::UnstableStepRatio`].
     fn prepare(
         &self,
         state: &IntegratorState,
@@ -301,9 +327,18 @@ fn variable_spacing_bdf2(
     t_new: f64,
 ) -> Result<StepForm, IntegratorError> {
     for step in [dt, h] {
-        if step.is_nan() || step <= 0.0 {
+        if !step.is_finite() || step <= 0.0 {
             return Err(IntegratorError::NonPositiveStep { dt: step });
         }
+    }
+    let ratio = dt / h;
+    if !ratio.is_finite() || ratio >= BDF2_MAX_STEP_RATIO {
+        return Err(IntegratorError::UnstableStepRatio {
+            dt,
+            previous: h,
+            ratio,
+            max_ratio: BDF2_MAX_STEP_RATIO,
+        });
     }
     let u_n = &state.us[state.us.len() - 1];
     let u_nm1 = &state.us[state.us.len() - 2];
