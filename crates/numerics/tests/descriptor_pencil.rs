@@ -1,5 +1,5 @@
 use faer::c64;
-use numerics::dense::pencil::{generalized_modes, PencilMode};
+use numerics::dense::pencil::{generalized_eigenvalues, generalized_modes, PencilMode};
 
 fn complex([re, im]: [f64; 2]) -> c64 {
     c64::new(re, im)
@@ -78,4 +78,61 @@ fn malformed_inputs_and_indeterminate_modes_are_refused() {
     assert!(generalized_modes(&[1.0], &[], 1).is_err());
     assert!(generalized_modes(&[f64::NAN], &[1.0], 1).is_err());
     assert!(generalized_modes(&[0.0], &[0.0], 1).is_err());
+}
+
+/// Two identical decoupled oscillators (an isotropic rotor's whirl pair): every eigenvalue is exactly double, which
+/// faer's triangular back-solve turns into nonfinite vectors; each double pair gets independent null vectors.
+#[test]
+fn an_exactly_repeated_eigenvalue_gets_independent_finite_vectors() {
+    let n = 4;
+    let (k, m) = (4.0e4, 4.0);
+    let mut a = vec![0.0; n * n];
+    let mut e = vec![0.0; n * n];
+    for i in 0..2 {
+        a[i * n + 2 + i] = 1.0;
+        a[(2 + i) * n + i] = -k;
+        e[i * n + i] = 1.0;
+        e[(2 + i) * n + 2 + i] = m;
+    }
+    let modes = generalized_modes(&a, &e, n).unwrap();
+    assert_eq!(modes.len(), 4);
+    let exact = (k / m).sqrt();
+    for mode in &modes {
+        let (alpha, beta) = (complex(mode.alpha), complex(mode.beta));
+        let s = alpha / beta;
+        assert!(s.re.abs() <= 1e-9 * exact && (s.im.abs() - exact).abs() <= 1e-12 * exact, "{s:?}");
+        for i in 0..n {
+            let (mut right, mut left) = (c64::new(0.0, 0.0), c64::new(0.0, 0.0));
+            for j in 0..n {
+                right += (beta * a[i * n + j] - alpha * e[i * n + j]) * complex(mode.right[j]);
+                left += complex(mode.left[j]).conj() * (beta * a[j * n + i] - alpha * e[j * n + i]);
+            }
+            assert!(right.norm() < 1e-10 && left.norm() < 1e-10, "residuals {right:?} {left:?}");
+        }
+    }
+    // The two modes at +j omega span a two-dimensional right eigenspace.
+    let upper: Vec<&PencilMode> = modes
+        .iter()
+        .filter(|mode| (complex(mode.alpha) / complex(mode.beta)).im > 0.0)
+        .collect();
+    assert_eq!(upper.len(), 2);
+    let overlap: c64 = (0..n)
+        .map(|i| complex(upper[0].right[i]).conj() * complex(upper[1].right[i]))
+        .sum();
+    let norms: f64 = upper
+        .iter()
+        .map(|mode| mode.right.iter().map(|&v| complex(v).norm_sqr()).sum::<f64>().sqrt())
+        .product();
+    assert!(overlap.norm() <= 1e-10 * norms, "dependent vectors: {overlap:?}");
+
+    // The spectrum alone is the same QZ reduction's.
+    let mut spectrum: Vec<f64> = generalized_eigenvalues(&a, &e, n)
+        .unwrap()
+        .into_iter()
+        .map(|(alpha, beta)| (complex(alpha) / complex(beta)).im)
+        .collect();
+    spectrum.sort_by(f64::total_cmp);
+    for (value, expected) in spectrum.iter().zip([-exact, -exact, exact, exact]) {
+        assert!((value - expected).abs() <= 1e-12 * exact, "{spectrum:?}");
+    }
 }
