@@ -37,7 +37,10 @@ fn admissible(a: &[f64], e: &[f64], n: usize) -> Result<(), String> {
     Ok(())
 }
 
-fn coefficients(mode: usize, alpha: c64, beta: c64) -> Result<([f64; 2], [f64; 2]), String> {
+/// One homogeneous eigenvalue `(alpha, beta)`, each `[real, imaginary]`; the eigenvalue is `alpha / beta`.
+pub type HomogeneousPair = ([f64; 2], [f64; 2]);
+
+fn coefficients(mode: usize, alpha: c64, beta: c64) -> Result<HomogeneousPair, String> {
     let (alpha, beta) = (packed(alpha), packed(beta));
     if is_zero(alpha) && is_zero(beta) {
         return Err(format!("QZ mode {mode} is indeterminate (alpha=beta=0); supply a regular descriptor pencil"));
@@ -56,7 +59,7 @@ fn coefficients(mode: usize, alpha: c64, beta: c64) -> Result<([f64; 2], [f64; 2
 /// # Errors
 /// Refuses non-square or nonfinite inputs, inaccessible QZ workspace, failed decomposition, or indeterminate
 /// homogeneous pairs.
-pub fn generalized_eigenvalues(a: &[f64], e: &[f64], n: usize) -> Result<Vec<([f64; 2], [f64; 2])>, String> {
+pub fn generalized_eigenvalues(a: &[f64], e: &[f64], n: usize) -> Result<Vec<HomogeneousPair>, String> {
     admissible(a, e, n)?;
     let (alpha, beta, _, _) = reduce(a, e, n)?;
     (0..n).map(|mode| coefficients(mode, alpha[mode], beta[mode])).collect()
@@ -180,7 +183,7 @@ fn repair_repeated(
             .map_err(|why| format!("QZ mode {mode}: null-space SVD failed: {why:?}; inspect the descriptor pencil"))?;
         let k = cluster.len();
         let smallest = svd.S().column_vector()[n - k].re;
-        if !(smallest <= tolerance * scale) {
+        if smallest.is_nan() || smallest > tolerance * scale {
             return Err(format!(
                 "QZ mode {mode} is defective (multiplicity {k}, singular value {smallest:.3e} above {:.3e}): \
                  it has no complete eigenvector set",

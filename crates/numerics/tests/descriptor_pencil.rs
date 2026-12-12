@@ -100,14 +100,20 @@ fn an_exactly_repeated_eigenvalue_gets_independent_finite_vectors() {
     for mode in &modes {
         let (alpha, beta) = (complex(mode.alpha), complex(mode.beta));
         let s = alpha / beta;
-        assert!(s.re.abs() <= 1e-9 * exact && (s.im.abs() - exact).abs() <= 1e-12 * exact, "{s:?}");
+        assert!(
+            s.re.abs() <= 1e-9 * exact && (s.im.abs() - exact).abs() <= 1e-12 * exact,
+            "{s:?}"
+        );
         for i in 0..n {
             let (mut right, mut left) = (c64::new(0.0, 0.0), c64::new(0.0, 0.0));
             for j in 0..n {
                 right += (beta * a[i * n + j] - alpha * e[i * n + j]) * complex(mode.right[j]);
                 left += complex(mode.left[j]).conj() * (beta * a[j * n + i] - alpha * e[j * n + i]);
             }
-            assert!(right.norm() < 1e-10 && left.norm() < 1e-10, "residuals {right:?} {left:?}");
+            assert!(
+                right.norm() < 1e-10 && left.norm() < 1e-10,
+                "residuals {right:?} {left:?}"
+            );
         }
     }
     // The two modes at +j omega span a two-dimensional right eigenspace.
@@ -121,9 +127,18 @@ fn an_exactly_repeated_eigenvalue_gets_independent_finite_vectors() {
         .sum();
     let norms: f64 = upper
         .iter()
-        .map(|mode| mode.right.iter().map(|&v| complex(v).norm_sqr()).sum::<f64>().sqrt())
+        .map(|mode| {
+            mode.right
+                .iter()
+                .map(|&v| complex(v).norm_sqr())
+                .sum::<f64>()
+                .sqrt()
+        })
         .product();
-    assert!(overlap.norm() <= 1e-10 * norms, "dependent vectors: {overlap:?}");
+    assert!(
+        overlap.norm() <= 1e-10 * norms,
+        "dependent vectors: {overlap:?}"
+    );
 
     // The spectrum alone is the same QZ reduction's.
     let mut spectrum: Vec<f64> = generalized_eigenvalues(&a, &e, n)
@@ -134,5 +149,52 @@ fn an_exactly_repeated_eigenvalue_gets_independent_finite_vectors() {
     spectrum.sort_by(f64::total_cmp);
     for (value, expected) in spectrum.iter().zip([-exact, -exact, exact, exact]) {
         assert!((value - expected).abs() <= 1e-12 * exact, "{spectrum:?}");
+    }
+}
+
+/// A 5-inertia free-free torsional chain (stiffness `k`), each inertia tied to a carrier (`kc`), with one algebraic
+/// output `y = x_0` making `E` singular: one infinite mode (`beta = 0`) beside the five finite
+/// `omega^2 = 4 sin^2(m pi / 10) k / J + kc / J`, which the spectrum-only sweep reports without refusing.
+#[test]
+fn eigenvalues_report_an_infinite_mode_beside_the_exact_chain_spectrum() {
+    let (k, kc, inertia, n) = (3.0e4, 5.0e2, 0.2, 6);
+    let mut a = vec![0.0; n * n];
+    let mut e = vec![0.0; n * n];
+    for i in 0..5 {
+        let links = if i == 0 || i == 4 { 1.0 } else { 2.0 };
+        a[i * n + i] = links * k + kc;
+        if i + 1 < 5 {
+            a[i * n + i + 1] = -k;
+            a[(i + 1) * n + i] = -k;
+        }
+        e[i * n + i] = inertia;
+    }
+    a[5 * n + 5] = 1.0;
+    a[5 * n] = -1.0;
+    let pairs = generalized_eigenvalues(&a, &e, n).unwrap();
+    let infinite = pairs.iter().filter(|(_, beta)| beta == &[0.0, 0.0]).count();
+    assert_eq!(infinite, 1, "{pairs:?}");
+    let mut finite: Vec<f64> = pairs
+        .iter()
+        .filter(|(_, beta)| beta != &[0.0, 0.0])
+        .map(|&(alpha, beta)| {
+            let value = complex(alpha) / complex(beta);
+            assert!(value.im.abs() <= 1e-9 * value.norm(), "{value:?}");
+            value.re
+        })
+        .collect();
+    finite.sort_by(f64::total_cmp);
+    let exact: Vec<f64> = (0..5)
+        .map(|m| {
+            4.0 * (m as f64 * std::f64::consts::PI / 10.0).sin().powi(2) * k / inertia
+                + kc / inertia
+        })
+        .collect();
+    assert_eq!(finite.len(), 5);
+    for (value, expected) in finite.iter().zip(&exact) {
+        assert!(
+            (value - expected).abs() <= 1e-10 * exact[4],
+            "{finite:?} vs {exact:?}"
+        );
     }
 }
