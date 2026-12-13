@@ -96,7 +96,7 @@ pub enum Method {
     Minres,
     /// Restarted GMRES — general.
     Gmres,
-    /// BiCGSTAB — general.
+    /// `BiCGSTAB` — general.
     BicgStab,
     /// QMR — general, and the only one that touches `A^T`.
     Qmr,
@@ -154,6 +154,10 @@ impl Method {
     }
 
     /// Solve with explicit relative and absolute targets, including original-RHS-scaled Newton tolerances.
+    ///
+    /// # Errors
+    /// [`KrylovFailure::InvalidTolerance`] for a non-finite, negative or all-zero tolerance, a shape mismatch, or the
+    /// method's own breakdown or non-convergence.
     pub fn solve_with_tolerances(
         self,
         a: &Csr,
@@ -343,6 +347,8 @@ fn cg(mut st: State, m: Option<&Preconditioner>) -> Result<KrylovOutcome, Krylov
 ///
 /// The Paige-Saunders Lanczos recurrence with Givens rotations. The stop uses the TRUE residual
 /// rather than the `|eta|` estimate the recurrence carries, for the reason in the module docs.
+// Mathematical notation of MINRES.
+#[allow(clippy::many_single_char_names, clippy::similar_names)]
 fn minres(mut st: State, m: Option<&Preconditioner>) -> Result<KrylovOutcome, KrylovFailure> {
     let (v_init, mut r_norm) = st.residual_of(&st.x)?;
     let tol = st.tolerance();
@@ -424,6 +430,8 @@ fn minres(mut st: State, m: Option<&Preconditioner>) -> Result<KrylovOutcome, Kr
 /// The inner loop tracks the Givens residual estimate of the PRECONDITIONED system; the outer
 /// loop verifies the TRUE residual before declaring convergence, so a preconditioner that makes
 /// the preconditioned residual small without solving the system cannot pass.
+// Mathematical notation of GMRES.
+#[allow(clippy::many_single_char_names, clippy::similar_names)]
 fn gmres(mut st: State, m: Option<&Preconditioner>) -> Result<KrylovOutcome, KrylovFailure> {
     let tol = st.tolerance();
     let restart = GMRES_RESTART.min(st.n).max(1);
@@ -513,7 +521,9 @@ fn gmres(mut st: State, m: Option<&Preconditioner>) -> Result<KrylovOutcome, Kry
     Err(st.exhausted(r_norm))
 }
 
-/// Preconditioned BiCGSTAB — general (non-symmetric) operators.
+/// Preconditioned `BiCGSTAB` — general (non-symmetric) operators.
+// Mathematical notation of BiCGSTAB.
+#[allow(clippy::many_single_char_names, clippy::similar_names)]
 fn bicgstab(mut st: State, m: Option<&Preconditioner>) -> Result<KrylovOutcome, KrylovFailure> {
     let (mut r, mut r_norm) = st.residual_of(&st.x)?;
     let tol = st.tolerance();
@@ -582,6 +592,12 @@ fn bicgstab(mut st: State, m: Option<&Preconditioner>) -> Result<KrylovOutcome, 
 /// The Python passes the registry's preconditioner as scipy's `M1` and leaves `M2` the identity,
 /// so this does the same: `M1 = M`, `M2 = I`. It is the only method here that applies `A^T` and
 /// `M^{-T}`, which is why [`Preconditioner::apply_transpose`] exists.
+// Mathematical notation of QMR; one algorithm kept whole.
+#[allow(
+    clippy::many_single_char_names,
+    clippy::similar_names,
+    clippy::too_many_lines
+)]
 fn qmr(mut st: State, m: Option<&Preconditioner>) -> Result<KrylovOutcome, KrylovFailure> {
     let (mut r, mut r_norm) = st.residual_of(&st.x)?;
     let tol = st.tolerance();

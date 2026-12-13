@@ -141,6 +141,8 @@ impl StagnationWatch {
 
     /// Record one iteration's pair; `true` iff the full window is settled AND stationary
     /// (inside the band AND not trending upward - see the body).
+    // Iteration counts convert to f64 exactly.
+    #[allow(clippy::cast_precision_loss)]
     pub fn observe(&mut self, err: f64, increment: f64) -> bool {
         if self.errs.len() == self.window {
             self.errs.pop_front();

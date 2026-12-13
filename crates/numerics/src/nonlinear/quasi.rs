@@ -102,7 +102,7 @@ impl<S: NonlinearSystem> IterationStrategy<S> for AndersonStrategy {
                 f_hist.remove(0);
             }
             if system.is_linear() {
-                x = gx.clone();
+                x.clone_from(&gx);
                 mixed = false;
             } else if f_hist.len() == 1 {
                 // Nothing to mix yet (first step, or just restarted): the relaxed substitution.
@@ -114,7 +114,7 @@ impl<S: NonlinearSystem> IterationStrategy<S> for AndersonStrategy {
                 let d_f: Vec<Vec<f64>> = (0..k).map(|j| sub(&f_hist[j + 1], &f_hist[j])).collect();
                 let d_x: Vec<Vec<f64>> = (0..k).map(|j| sub(&x_hist[j + 1], &x_hist[j])).collect();
                 match lstsq(&d_f, &f) {
-                    None => x = gx.clone(),
+                    None => x.clone_from(&gx),
                     Some(gamma) => {
                         // x = gx - dX gamma, then the beta relaxation on the mixed residual.
                         let mut next = gx.clone();
@@ -160,6 +160,8 @@ impl<S: NonlinearSystem> IterationStrategy<S> for AndersonStrategy {
 ///
 /// `a` is COLUMN-major (each entry is one column), which is how Anderson builds it. Sized by the
 /// history depth, so `k` is a handful and a dense QR is the right shape.
+// Mathematical notation of the least-squares solve.
+#[allow(clippy::many_single_char_names, clippy::similar_names)]
 fn lstsq(a: &[Vec<f64>], b: &[f64]) -> Option<Vec<f64>> {
     let k = a.len();
     let n = b.len();

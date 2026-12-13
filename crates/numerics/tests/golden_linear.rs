@@ -6,7 +6,7 @@
 //! # The one claim this file does NOT make
 //!
 //! The Python's `direct` backend is documented as bit-for-bit `scipy.sparse.linalg.spsolve`
-//! (SuperLU). The Rust `direct` is `faer`'s sparse LU. **They are different backends**, and no
+//! (`SuperLU`). The Rust `direct` is `faer`'s sparse LU. **They are different backends**, and no
 //! amount of care makes one bit-identical to the other: the pivot sequence, the column ordering
 //! and the accumulation order all differ, and bit-identity is a property of an implementation
 //! rather than of the mathematics. So this file CHARACTERIZES rather than equates, on two axes:
@@ -32,8 +32,11 @@
 //! picking the simplicial kernel. With supernodal forced, one reused numeric factor, Cholesky on an
 //! exactly symmetric operator, one refinement step and a Schur border for dense rows,
 //! `numerics::linear::direct::DirectFactorization` is the Python `direct` backend's default through
-//! `gauss.linear.native_direct` (SciPy stays the logged fallback). The refinement step makes this
+//! `gauss.linear.native_direct` (`SciPy` stays the logged fallback). The refinement step makes this
 //! side agree with the Python BETTER than before, so the bars below are unchanged.
+
+// Test fixtures: indices and counts are small, so every cast is exact.
+#![allow(clippy::cast_possible_truncation)]
 
 use numerics::linear::{
     check_direct_residual, direct, solve_linear_system, LinearSolveError, LinearSolver,

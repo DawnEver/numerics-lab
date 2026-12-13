@@ -111,7 +111,10 @@ pub fn positive_root<E>(
 ///
 /// # Panics
 /// Never: the accepted full step is read only after it was evaluated.
-#[allow(clippy::float_cmp)] // `s == 1.0` is the exact full-step sentinel
+#[allow(clippy::float_cmp)]
+// `s == 1.0` is the exact full-step sentinel
+// `f64::midpoint` rounds differently near overflow; the written form keeps the numerics.
+#[allow(clippy::manual_midpoint)]
 pub fn directional_step<E>(
     mut residual: impl FnMut(&[f64]) -> Result<Option<Vec<f64>>, E>,
     u: &[f64],

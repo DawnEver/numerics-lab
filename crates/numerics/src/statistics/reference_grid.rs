@@ -105,13 +105,15 @@ fn same_key(a: f64, b: f64, atol: f64) -> bool {
 }
 
 /// The median (mean of the middle two for an even count); NaN when any value is NaN. Sorts in place.
+// `f64::midpoint` rounds differently near overflow; the written form keeps the numerics.
+#[allow(clippy::manual_midpoint)]
 fn median(values: &mut [f64]) -> f64 {
     if values.iter().any(|x| x.is_nan()) {
         return f64::NAN;
     }
     values.sort_unstable_by(f64::total_cmp);
     let mid = values.len() / 2;
-    if values.len() % 2 == 0 {
+    if values.len().is_multiple_of(2) {
         (values[mid - 1] + values[mid]) / 2.0
     } else {
         values[mid]

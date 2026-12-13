@@ -49,7 +49,7 @@ const DEFECT: [f64; STAGES] = [
     0.0,
     71.0 / 16695.0,
     -71.0 / 1920.0,
-    17253.0 / 339200.0,
+    17253.0 / 339_200.0,
     -22.0 / 525.0,
     1.0 / 40.0,
 ];
@@ -197,6 +197,8 @@ pub fn dense_at(
 /// [`DopriError::Invalid`] for misaligned or non-finite inputs; [`DopriError::Rhs`] when the
 /// right-hand side fails.
 #[allow(clippy::too_many_lines, clippy::needless_pass_by_value)]
+// A step count converts to f64 exactly; landing on the bound is an exact test.
+#[allow(clippy::cast_precision_loss, clippy::float_cmp)]
 pub fn advance<E>(
     request: Trial<'_>,
     mut rhs: impl FnMut(f64, &[f64]) -> Result<Vec<f64>, E>,

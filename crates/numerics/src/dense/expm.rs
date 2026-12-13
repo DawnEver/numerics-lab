@@ -1,26 +1,26 @@
-//! The dense matrix exponential, transcribed from `scipy.linalg.expm` (SciPy 1.18.1, `scipy/linalg/src/
+//! The dense matrix exponential, transcribed from `scipy.linalg.expm` (`SciPy` 1.18.1, `scipy/linalg/src/
 //! _matfuncs_expm.c`, `matrix_exponential_d`; Al-Mohy & Higham 2009) so that its result is `scipy.linalg.expm`'s BIT
 //! FOR BIT on the reference box (user ruling 2026-11-17: held-march partitions match the Python march exactly).
 //!
-//! Bit identity needs more than the algorithm: SciPy calls OpenBLAS (`scipy_openblas`, SKYLAKEX kernels on the
+//! Bit identity needs more than the algorithm: `SciPy` calls `OpenBLAS` (`scipy_openblas`, SKYLAKEX kernels on the
 //! reference Xeon W-2223), so each BLAS/LAPACK call below reproduces that kernel's summation order and fused
 //! multiply-adds -- `gemm` (one FMA chain over `k`, then `fma(beta, C, acc)`: the small-matrix kernel), `getrf`
 //! (`getrf_single`: `getf2` up to `2 * GEMM_UNROLL_N` blocking -- left-looking, `ddot` and `dgemv_n` orders,
 //! reciprocal pivot -- else the recursive blocked LU) and `getrs_t` (the `trsm` LT/LN kernels' remainder blocking
 //! with the inverted diagonal). Storage follows the C: column-major work arrays, `swap_cf` the transposing copy.
-//! Sources: OpenBLAS 0.3.30's x86_64 `ddot`, `dgemv_n_4` with its SKYLAKEX microkernel, the generic
+//! Sources: `OpenBLAS` 0.3.30's `x86_64` `ddot`, `dgemv_n_4` with its SKYLAKEX microkernel, the generic
 //! `trsm_kernel_LT` / `trsm_kernel_LN`, `getrf_single` and `getrs_single`.
 //!
-//! Bit identity holds up to [`MAX_N`], the largest MEASURED identical: past it OpenBLAS changes path again (the
-//! small-matrix `dgemm` permit ends at `n^3 > 1e6`, the `trsm` driver blocks at `GEMM_P = 192`, from 400 SciPy
-//! estimates its norms), so a larger `n` runs the same transcription and agrees with SciPy to round-off, not to the
+//! Bit identity holds up to [`MAX_N`], the largest MEASURED identical: past it `OpenBLAS` changes path again (the
+//! small-matrix `dgemm` permit ends at `n^3 > 1e6`, the `trsm` driver blocks at `GEMM_P = 192`, from 400 `SciPy`
+//! estimates its norms), so a larger `n` runs the same transcription and agrees with `SciPy` to round-off, not to the
 //! bit. It is not refused: a march with more than sixteen states (an MMC phase reaches 64) has no other exponential.
 //!
 //! Row-major `n x n` slices in and out; dimensionless (the caller has already multiplied `A` by its time step).
-//! `crates/numerics/tests/expm_is_scipy.rs` holds the identity against SciPy's own outputs (the fixture
+//! `crates/numerics/tests/expm_is_scipy.rs` holds the identity against `SciPy`'s own outputs (the fixture
 //! motronics-studio's `tests/unit/laplace/control/test_the_native_expm_is_scipys_bit_for_bit.py` writes and re-checks).
 
-/// The largest size measured bit-identical to SciPy (`tests/expm_is_scipy.rs`: every size 2..16). Sizes 20..32 of the
+/// The largest size measured bit-identical to `SciPy` (`tests/expm_is_scipy.rs`: every size 2..16). Sizes 20..32 of the
 /// same fixture miss by 4..512 ulp (a second recursion level of the blocked LU and a full 16-row `trsm` block meet
 /// there; not yet followed): they are computed to round-off, not to the bit.
 pub const MAX_N: usize = 16;
@@ -52,22 +52,22 @@ impl std::error::Error for ExpmError {}
 
 /// `THETA` of `pick_pade_structure_d`.
 const THETA: [f64; 5] = [
-    1.495585217958292e-002,
+    1.495_585_217_958_292e-002,
     2.539_398_330_063_23e-1,
-    9.504178996162932e-001,
-    2.097847961257068e+000,
+    9.504_178_996_162_932e-001,
+    2.097_847_961_257_068e+_000,
     4.25,
 ];
 /// `coeff` of `pick_pade_structure_d` (the `ell` bounds of Al-Mohy & Higham).
 const COEFF: [f64; 5] = [
-    1.1191048088221578e-11,
-    1.1167770708198077e-06,
+    1.119_104_808_822_157_8e-11,
+    1.116_777_070_819_807_7e-06,
     4.982_612_431_049_347e-1,
     6.566_286_25e5,
-    1.2573361865339437e+19,
+    1.257_336_186_533_943_7e+19,
 ];
 
-/// OpenBLAS SKYLAKEX `DGEMM_DEFAULT_UNROLL_M`: the `trsm` kernels' row blocking.
+/// `OpenBLAS` SKYLAKEX `DGEMM_DEFAULT_UNROLL_M`: the `trsm` kernels' row blocking.
 const UNROLL_M: usize = 16;
 
 /// `swap_cf_d`: `dst[j + i n] = src[i + j n]` (the transposing copy; its recursion for `n >= 16` only reorders).
@@ -80,7 +80,7 @@ fn swap_cf(src: &[f64], dst: &mut [f64], n: usize) {
 }
 
 /// `dgemm("N", "N", n, n, n, 1.0, a, n, b, n, beta, c, n)`, column-major: `c = beta c + acc`, `acc` one FMA chain
-/// over `k` from zero (OpenBLAS's packed kernel: the beta pass scales `c` first, the kernel adds `alpha acc`).
+/// over `k` from zero (`OpenBLAS`'s packed kernel: the beta pass scales `c` first, the kernel adds `alpha acc`).
 fn gemm(a: &[f64], b: &[f64], beta: f64, c: &mut [f64], n: usize) {
     for j in 0..n {
         for i in 0..n {
@@ -128,6 +128,8 @@ fn max_of(v: &[f64]) -> f64 {
 }
 
 /// `lm = max(0, (int)ceil(log2(temp / normA / coeff) / div))`.
+// Transcribes C's `(int)` cast of a small, finite `ceil(log2(.))`.
+#[allow(clippy::cast_possible_truncation)]
 fn ell(temp: f64, norm_a: f64, coeff: f64, div: f64) -> i32 {
     let lm = ((temp / norm_a / coeff).log2() / div).ceil() as i32;
     lm.max(0)
@@ -145,6 +147,8 @@ impl Work {
     }
 
     /// `c = a @ b` (or `beta c + a @ b`) between slots.
+    // Mathematical notation of the BLAS `dgemm` transcription.
+    #[allow(clippy::many_single_char_names, clippy::similar_names)]
     fn gemm(&mut self, a: usize, b: usize, beta: f64, c: usize) {
         let (ra, rb, rc) = (self.slot(a), self.slot(b), self.slot(c));
         let (x, y) = (self.am[ra].to_vec(), self.am[rb].to_vec());
@@ -176,6 +180,8 @@ impl Work {
 }
 
 /// `pick_pade_structure_d`: `(m, s)`; scales slots 0..4 by `2^-s, 4^-s, 16^-s, 64^-s` when `m = 13`.
+// Transcribes C's `(int)` cast of a small, finite `ceil(log2(.))`.
+#[allow(clippy::cast_possible_truncation)]
 fn pick_pade_structure(w: &mut Work) -> (usize, i32) {
     let n = w.n;
     let base = 6 * n * n;
@@ -245,6 +251,12 @@ fn pick_pade_structure(w: &mut Work) -> (usize, i32) {
 }
 
 /// `pade_UV_calc_d` up to the solve: `U` in slot 3, `V` in slot 1.
+// Mathematical notation of the Pade approximant; one transcribed routine kept whole.
+#[allow(
+    clippy::many_single_char_names,
+    clippy::similar_names,
+    clippy::too_many_lines
+)]
 fn pade_uv(w: &mut Work, m: usize) {
     let n = w.n;
     let n2 = n * n;
@@ -287,7 +299,13 @@ fn pade_uv(w: &mut Work, m: usize) {
         }
         7 => {
             let b = [
-                17297280.0, 8648640.0, 1995840.0, 277200.0, 25200.0, 1512.0, 56.0,
+                17_297_280.0,
+                8_648_640.0,
+                1_995_840.0,
+                277_200.0,
+                25200.0,
+                1512.0,
+                56.0,
             ];
             for i in 0..n {
                 for j in 0..n {
@@ -311,13 +329,13 @@ fn pade_uv(w: &mut Work, m: usize) {
         }
         9 => {
             let b = [
-                17643225600.0,
-                8821612800.0,
-                2075673600.0,
-                302702400.0,
-                30270240.0,
-                2162160.0,
-                110880.0,
+                17_643_225_600.0,
+                8_821_612_800.0,
+                2_075_673_600.0,
+                302_702_400.0,
+                30_270_240.0,
+                2_162_160.0,
+                110_880.0,
                 3960.0,
                 90.0,
             ];
@@ -338,17 +356,17 @@ fn pade_uv(w: &mut Work, m: usize) {
         }
         _ => {
             let b = [
-                64764752532480000.0,
-                32382376266240000.0,
-                7771770303897600.0,
-                1187353796428800.0,
-                129060195264000.0,
-                10559470521600.0,
-                670442572800.0,
-                33522128640.0,
-                1323241920.0,
-                40840800.0,
-                960960.0,
+                64_764_752_532_480_000.0,
+                32_382_376_266_240_000.0,
+                7_771_770_303_897_600.0,
+                1_187_353_796_428_800.0,
+                129_060_195_264_000.0,
+                10_559_470_521_600.0,
+                670_442_572_800.0,
+                33_522_128_640.0,
+                1_323_241_920.0,
+                40_840_800.0,
+                960_960.0,
                 16380.0,
                 182.0,
             ];
@@ -373,7 +391,7 @@ fn pade_uv(w: &mut Work, m: usize) {
     }
 }
 
-/// OpenBLAS `ddot` on a strided `x` (the `getf2` row of `L`): pairs of four into two partial sums, an FMA tail.
+/// `OpenBLAS` `ddot` on a strided `x` (the `getf2` row of `L`): pairs of four into two partial sums, an FMA tail.
 fn dot_strided(x: &[f64], inc_x: usize, y: &[f64], len: usize) -> f64 {
     let (mut t1, mut t2) = (0.0f64, 0.0f64);
     let mut i = 0;
@@ -391,10 +409,12 @@ fn dot_strided(x: &[f64], inc_x: usize, y: &[f64], len: usize) -> f64 {
     t1 + t2
 }
 
-/// OpenBLAS `dgemv_n` with `alpha = -1` on rows `rows` of column-major `a` (`lda = n`), columns `0..cols`:
+/// `OpenBLAS` `dgemv_n` with `alpha = -1` on rows `rows` of column-major `a` (`lda = n`), columns `0..cols`:
 /// `y[r] -= (A x)[r]`. The leading `rows & !3` rows go through `dgemv_n_4.c`'s 4-row kernels -- column blocks of 4
 /// (`dgemv_n_microk_skylakex-4.c`: `a0 x0 + a1 x1 + a2 x2 + a3 x3` as GCC contracts it), then 2 (`a0 x0 + a1 x1`),
 /// then 1 (the asm `a (alpha x)`) -- the last `rows & 3` through the scalar remainder (one FMA chain).
+// Mathematical notation of the BLAS `dgemv_n` transcription.
+#[allow(clippy::many_single_char_names, clippy::similar_names)]
 fn gemv_n_minus(
     a: &[f64],
     n: usize,
@@ -435,7 +455,7 @@ fn gemv_n_minus(
     }
 }
 
-/// OpenBLAS `getf2` (left-looking, reciprocal pivot) on a column-major `m x nc` panel (`lda = m`); `ipiv` zero-based
+/// `OpenBLAS` `getf2` (left-looking, reciprocal pivot) on a column-major `m x nc` panel (`lda = m`); `ipiv` zero-based
 /// and relative to the panel.
 fn getf2(a: &mut [f64], m: usize, nc: usize, ipiv: &mut [usize]) -> Result<(), ExpmError> {
     for j in 0..nc.min(m) {
@@ -486,10 +506,10 @@ fn getf2(a: &mut [f64], m: usize, nc: usize, ipiv: &mut [usize]) -> Result<(), E
     Ok(())
 }
 
-/// OpenBLAS SKYLAKEX `GEMM_UNROLL_N`: `getrf_single`'s blocking unit.
+/// `OpenBLAS` SKYLAKEX `GEMM_UNROLL_N`: `getrf_single`'s blocking unit.
 const UNROLL_N: usize = 2;
 
-/// OpenBLAS `getrf_single` on the `m x nc` block of column-major `a` (`lda`) at diagonal offset `off`; `ipiv`
+/// `OpenBLAS` `getrf_single` on the `m x nc` block of column-major `a` (`lda`) at diagonal offset `off`; `ipiv`
 /// absolute. Up to `2 * UNROLL_N` blocking it is [`getf2`]; past it, a recursive panel LU, the row interchanges on
 /// the trailing columns, a unit-lower `trsm` (LT kernel blocking) and a `GEMM_KERNEL` update (one FMA chain, then
 /// `C - acc`), and last the later interchanges on the earlier columns.
@@ -695,6 +715,15 @@ fn bandwidth(a: &[f64], n: usize) -> (usize, usize) {
 
 /// `exp(A)` of the row-major `n x n` matrix `a`: `scipy.linalg.expm(a)` bit for bit through [`MAX_N`], to
 /// round-off past it.
+///
+/// # Errors
+/// [`ExpmError::Shape`] when `a.len() != n * n`, [`ExpmError::NonFinite`] on a non-finite entry.
+// Mathematical notation of scaling and squaring; one transcribed routine kept whole.
+#[allow(
+    clippy::many_single_char_names,
+    clippy::similar_names,
+    clippy::too_many_lines
+)]
 pub fn expm(a: &[f64], n: usize) -> Result<Vec<f64>, ExpmError> {
     if a.len() != n * n {
         return Err(ExpmError::Shape { len: a.len(), n });
@@ -860,6 +889,8 @@ mod tests {
     }
 
     #[test]
+    // Mathematical notation of the LU solve `A x = b`.
+    #[allow(clippy::many_single_char_names, clippy::similar_names)]
     fn planted_a_perturbed_lu_solve_misses_the_closed_form() {
         // the blocked solve must see every row: drop the forward update and a 3 x 3 dense case misses
         let lu = [2.0, 0.5, 0.25, 1.0, 3.0, 0.5, 1.0, 1.0, 4.0];

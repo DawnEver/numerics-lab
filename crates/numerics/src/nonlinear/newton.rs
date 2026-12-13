@@ -194,6 +194,8 @@ impl NewtonStrategy {
         Ok((lam, None, full_trial, full_norm))
     }
 
+    // A full step is detected by exact equality on purpose; one Newton loop kept whole.
+    #[allow(clippy::float_cmp, clippy::too_many_lines)]
     fn drive<S: NonlinearSystem>(
         &self,
         name: &'static str,
@@ -234,7 +236,7 @@ impl NewtonStrategy {
         // Only a HELD tangent is worth factorizing once: full Newton solves each tangent once.
         let factorize = self.refactor_every.is_some();
         let mut age = 0_usize;
-        let mut stale = false;
+        let mut factor_stale = false;
         for i in 0..opts.max_iter {
             ran = i + 1;
             let previous_local = system.local_values(&state)?;
@@ -242,7 +244,8 @@ impl NewtonStrategy {
                 .set_linear_tolerance(reference * newton_linear_tolerance(r_norm / reference)?)?;
             // FULL NEWTON refreshes every iteration; the held (modified) one when its tangent is
             // `k` old or the last step stalled -- the Python `NewtonStrategy.solve`, rule for rule.
-            let fresh = held.is_none() || self.refactor_every.is_none_or(|k| age >= k) || stale;
+            let fresh =
+                held.is_none() || self.refactor_every.is_none_or(|k| age >= k) || factor_stale;
             if fresh {
                 let jac = Self::tangent_of(name, system, &x, &state)?;
                 held = Some(HeldTangent::hold(system, jac, factorize)?);
@@ -281,7 +284,7 @@ impl NewtonStrategy {
                 (full, full_state, full_norm)
             };
             // A NaN norm counts as stale: only a norm that compares <= the bar keeps the factor.
-            stale = self.refactor_every.is_some()
+            factor_stale = self.refactor_every.is_some()
                 && !matches!(
                     next_norm.partial_cmp(&(self.stall_ratio * r_norm)),
                     Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
@@ -426,6 +429,8 @@ impl<S: NonlinearSystem> IterationStrategy<S> for ModifiedNewtonStrategy {
         "modified-newton"
     }
 
+    // A full step is detected by exact equality on purpose.
+    #[allow(clippy::float_cmp)]
     fn solve(&self, system: &mut S, opts: &SolveOptions) -> Result<ResultOf<S>, NonlinearError> {
         let rtol = opts.rtol_energy_pct;
         let every = self.refresh_every.max(1);
@@ -465,7 +470,7 @@ impl<S: NonlinearSystem> IterationStrategy<S> for ModifiedNewtonStrategy {
                     let r0 = norm(&r);
                     let dx = jac.solve(system, &neg(&r))?;
                     let (mut accepted, mut step, mut trial) = self.search(system, &x, &dx, r0)?;
-                    if !fresh && !(accepted && step == 1.0) {
+                    if !(fresh || accepted && step == 1.0) {
                         // A held step that needs a search is a stale tangent: refresh and retake.
                         held = match system.tangent(&x, &st)? {
                             Some(jac) => Some(HeldTangent::hold(system, jac, true)?),
@@ -703,6 +708,8 @@ impl<S: NonlinearSystem> IterationStrategy<S> for ContinuationStrategy<S> {
         "continuation"
     }
 
+    // Step counts convert to f64 exactly; a full step is detected by exact equality on purpose.
+    #[allow(clippy::cast_precision_loss, clippy::float_cmp)]
     fn solve(&self, system: &mut S, opts: &SolveOptions) -> Result<ResultOf<S>, NonlinearError> {
         let steps = self.steps.max(1);
         let mut result: Option<ResultOf<S>> = None;

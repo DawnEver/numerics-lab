@@ -205,6 +205,8 @@ impl Default for Bisection {
 /// # Errors
 /// [`MarchError::BisectionExhausted`] when the bracket does not narrow to `tol` within
 /// `max_bisections`.
+// `f64::midpoint` rounds differently near overflow; the written form keeps the numerics.
+#[allow(clippy::manual_midpoint)]
 pub fn locate_event<S, G>(
     t0: f64,
     dt_full: f64,

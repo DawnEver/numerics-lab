@@ -88,5 +88,8 @@ fn only_the_entangled_closure_is_solved_and_the_rest_pass_through() {
 
 #[test]
 fn an_empty_set_is_returned_empty() {
-    assert!(resolve_constraint_chains(&[]).unwrap().is_empty());
+    assert_eq!(
+        resolve_constraint_chains(&[]).unwrap(),
+        [] as [(usize, std::vec::Vec<(usize, f64)>); 0]
+    );
 }

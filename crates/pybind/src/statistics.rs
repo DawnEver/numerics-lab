@@ -236,13 +236,13 @@ pub fn reference_snap_torques<'py>(
     x: PyReadonlyArray1<'py, f64>,
     step: f64,
     offset: f64,
-) -> PyResult<Bound<'py, PyArray1<f64>>> {
+) -> Bound<'py, PyArray1<f64>> {
     let ladder = Ladder { step, offset };
     let x = x.as_array();
-    Ok(x.iter()
+    x.iter()
         .map(|&t| ladder.snap(t))
         .collect::<Vec<_>>()
-        .into_pyarray(py))
+        .into_pyarray(py)
 }
 
 /// `reference_reconcile(a, b, step, offset, tolerance)` -> `(keep_a, keep_b)` over `n x 3` rows

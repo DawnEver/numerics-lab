@@ -22,6 +22,10 @@ pub struct Dense {
 }
 
 impl Dense {
+    /// A `rows x cols` matrix over the row-major `data`.
+    ///
+    /// # Errors
+    /// [`ShapeError`] when `data.len() != rows * cols`.
     pub fn new(rows: usize, cols: usize, data: Vec<f64>) -> Result<Self, ShapeError> {
         if data.len() != rows * cols {
             return Err(ShapeError(format!(
