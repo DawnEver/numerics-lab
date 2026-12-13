@@ -45,6 +45,14 @@ pub fn generalized_modes(a: &[f64], e: &[f64], n: usize) -> Result<Vec<PencilMod
     if n == 0 {
         return Ok(Vec::new());
     }
+    if n == 1 {
+        // QZ has nothing to reduce: the one mode is (alpha, beta) = (A, E) itself, both vectors the unit vector.
+        // `E = 0` is the infinite mode; `A = E = 0` is a singular (indeterminate) pencil, refused as below.
+        if a[0] == 0.0 && e[0] == 0.0 {
+            return Err("QZ mode 0 is indeterminate (alpha=beta=0); supply a regular descriptor pencil".into());
+        }
+        return Ok(vec![PencilMode { alpha: [a[0], 0.0], beta: [e[0], 0.0], left: vec![[1.0, 0.0]], right: vec![[1.0, 0.0]] }]);
+    }
     let mut workspace = MemBuffer::try_new(gevd_scratch::<c64>(
         n,
         ComputeEigenvectors::Yes,

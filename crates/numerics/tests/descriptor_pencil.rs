@@ -79,3 +79,27 @@ fn malformed_inputs_and_indeterminate_modes_are_refused() {
     assert!(generalized_modes(&[f64::NAN], &[1.0], 1).is_err());
     assert!(generalized_modes(&[0.0], &[0.0], 1).is_err());
 }
+
+#[test]
+fn a_one_by_one_pencil_is_its_own_ratio() {
+    // (A, E) = (6, 2): the one finite mode 3, both vectors the unit vector.
+    let modes = generalized_modes(&[6.0], &[2.0], 1).unwrap();
+    assert_eq!(modes.len(), 1);
+    let mode = &modes[0];
+    assert_eq!(complex(mode.alpha) / complex(mode.beta), c64::new(3.0, 0.0));
+    assert_eq!(mode.left, vec![[1.0, 0.0]]);
+    assert_eq!(mode.right, vec![[1.0, 0.0]]);
+}
+
+#[test]
+fn a_one_by_one_pencil_with_zero_mass_is_infinite() {
+    let modes = generalized_modes(&[-4.0], &[0.0], 1).unwrap();
+    assert_eq!(modes[0].beta, [0.0, 0.0]);
+    assert_eq!(modes[0].alpha, [-4.0, 0.0]);
+}
+
+#[test]
+fn a_one_by_one_zero_pencil_is_refused_as_indeterminate() {
+    let why = generalized_modes(&[0.0], &[0.0], 1).unwrap_err();
+    assert!(why.contains("indeterminate"), "{why}");
+}
