@@ -47,6 +47,7 @@ _SHIPPED: Final = frozenset({
     'LEDGER-WRITES-THROUGH-ITS-DOOR',  # gained 2026-11-26 with the adopt-dev-lab-1126 relock
     'MACHINE-FILE-IS-RENDERED',  # gained 2026-11-20 with dev-lab 2adcab2c
     'NO-BACKUP-COPIES',  # gained 2026-11-26 with the adopt-dev-lab-1126 relock
+    'MAIN-CHECKOUT-STAYS-ON-INTEGRATION',  # gained 2026-12-13 with the dev-lab integrate/main relock
     'MAIN-ONLY-DOOR',  # gained 2026-11-22 with dev-lab 77ef8452
     'OUTPUT-HOLDS-NO-CODE',  # gained 2026-11-22 with dev-lab 77ef8452
     'PUSH-FORCE',
@@ -57,6 +58,7 @@ _SHIPPED: Final = frozenset({
     'RECURSIVE-GREP',
     'RECORDS-NEVER-LAND-IN-SCRATCH',  # rendered by the b7edfd8e relock
     'REPORTS-LIVE-IN-MEMORY',
+    'SESSION-WORKTREE-CAP',  # gained 2026-12-13 with the dev-lab integrate/main relock
     'STATUS-VIA-DOORS',
     'SUBAGENT-NO-PUSH',
     'TRACKED-CITES-NO-EPHEMERAL',  # 2026-11-17 dev-lab: the journal door folded into the deny engine

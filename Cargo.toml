@@ -21,6 +21,9 @@ unused_must_use = "deny"
 [workspace.lints.clippy]
 dbg_macro = "deny"
 todo = "deny"
+cast_possible_truncation = "deny"
+cast_precision_loss = "deny"
+cast_sign_loss = "deny"
 
 [workspace.lints.clippy.all]
 level = "deny"

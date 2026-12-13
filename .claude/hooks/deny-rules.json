@@ -215,6 +215,13 @@
     "bypass": "true"
   },
   {
+    "name": "SESSION-WORKTREE-CAP",
+    "pattern": "\\bgit(?:\\.exe)?(?:\\s+-[Cc]\\s+(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s;&|()]+))*\\s+worktree\\s+(?:add|remove)\\b",
+    "matches": "command",
+    "reason": "SESSION-WORKTREE-CAP: worktrees past a session's cap fill the disk and the box; removing another live session's worktree destroys its work.\nLand one of your worktrees and remove it: {python} -m dev_lab.dev.worktrees --remove <name>; a tree another live session holds is that session's to remove -- ask it, or wait until it ends.\ndetails: docs-src/dev/refusals.md#session-worktree-cap (dev-lab)",
+    "asks": "dev_lab.dev.sessionworktreeguard"
+  },
+  {
     "name": "BARE-INTERPRETER",
     "pattern": "(?:uv(?:\\.exe)?\\s+run\\b|uvx(?:\\.exe)?\\b)",
     "matches": "command",
@@ -303,6 +310,13 @@
     "matches": "command",
     "reason": "REMOTE-WRITE-THROUGH-A-DOOR: a hand-written write to a remote host leaves no record of which door, host or reason changed it.\ndev_lab.ops (--subject too): {python} -m dev_lab.dev.planrun preflight --plan P --steps S asks hosts; sshhold open --hours H --plan P --digest D (it says READY: only then ask for the code); planrun run. Else opsserver <server> <verb>, hpcaccount. Spell out $VAR; read-only ssh is open.\nBypass only by the user's TOTP, time-boxed: {python} -m dev_lab.dev.hookbypassdoor preflight REMOTE-WRITE-THROUGH-A-DOOR:<host-or-target> --hours <=8, then its grant (it says READY: only then ask for the code).\ndetails: docs-src/dev/refusals.md#remote-write-through-a-door (dev-lab)",
     "bypass": "true"
+  },
+  {
+    "name": "MAIN-CHECKOUT-STAYS-ON-INTEGRATION",
+    "pattern": "(?:\"?\\S*python[\\w.]*(?:\\.exe)?\"?\\s+-m\\s+dev_lab\\.dev\\.netverb(?:\\s+--)?\\s+)?(?:(?:\"[^\"]*[/\\\\])?\"?\\S*?\\bgit(?:\\.exe)?\"?(?:\\s+-[Cc]\\s*(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s\"';&|()]+))*)\\s+(?:switch|checkout|merge|pull|reset|commit|cherry-pick|revert|am|rebase)(?=\\s|$|[;&|)])",
+    "matches": "command",
+    "reason": "MAIN-CHECKOUT-STAYS-ON-INTEGRATION: leaving or committing on the main checkout moves the integration tree under every session and forks it from origin.\nWork in a task worktree: git worktree add -b pr/<task>/<feature> .claude/worktrees/<feature> origin/<integration>; the main checkout moves only by git pull --ff-only.\ndetails: docs-src/dev/refusals.md#main-checkout-stays-on-integration (dev-lab)",
+    "asks": "dev_lab.dev.mainstays"
   },
   {
     "name": "HOOKS-ARE-WIRED",
