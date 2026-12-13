@@ -420,3 +420,41 @@ mod dormand_prince {
         assert!(r.is_err());
     }
 }
+
+/// A two-state BDF2 history with previous spacing `h`, ready for a step of any size.
+fn bdf2_history(h: f64) -> IntegratorState {
+    IntegratorState {
+        us: vec![vec![1.0], vec![0.9]],
+        t: h,
+        v: None,
+        a: None,
+        h: Some(h),
+    }
+}
+
+#[test]
+fn bdf2_refuses_a_step_ratio_at_or_past_the_zero_stability_bound() {
+    // Parasitic root r^2/(1+2r) has modulus >= 1 from r = 1+sqrt(2) on (Lean: parasitic_stable_iff).
+    for r in [2.5, 3.0, BDF2_MAX_STEP_RATIO] {
+        let state = bdf2_history(0.1);
+        let err = Bdf2.prepare(&state, r * 0.1, 0.1 + r * 0.1).unwrap_err();
+        assert!(
+            matches!(err, IntegratorError::StepRatioUnstable { .. }),
+            "r = {r}: {err:?}"
+        );
+        let text = err.to_string();
+        assert!(text.contains("zero-stability bound"), "{text}");
+        assert!(text.contains("restart the history"), "{text}");
+    }
+}
+
+#[test]
+fn bdf2_accepts_step_ratios_below_the_bound() {
+    for r in [1.0, 2.4, 0.25] {
+        let state = bdf2_history(0.1);
+        assert!(
+            Bdf2.prepare(&state, r * 0.1, 0.1 + r * 0.1).is_ok(),
+            "r = {r}"
+        );
+    }
+}
