@@ -53,18 +53,21 @@ pub fn generalized_modes(a: &[f64], e: &[f64], n: usize) -> Result<Vec<PencilMod
         Par::Seq,
         Default::default(),
     );
-    // `faer` 0.24.4 `gevd_scratch` omits the eigenvector pass (`qz_to_gevd_cplx`), which
-    // allocates two `f64` and two `c64` length-`n` column buffers on `stack`; for small `n`
-    // (such as `n = 1`), those exceed QR/QZ scratch and panic in `temp_mat_zeroed`.
+    // `faer` 0.24.4 `gevd_scratch` omits the eigenvector pass (`qz_to_gevd_cplx`), which allocates two
+    // `f64` and two `c64` length-`n` column buffers on `stack`; for small `n` (such as `n = 1`), those
+    // exceed QR/QZ scratch and panic in `temp_mat_zeroed`. Combining with `StackReq::all_of` keeps the
+    // workspace safe even if a future `faer` release holds QZ temporaries live alongside the eigenvector
+    // buffers.
     let eigenvector_scratch = StackReq::all_of(&[
         temp_mat_scratch::<f64>(n, 1),
         temp_mat_scratch::<f64>(n, 1),
         temp_mat_scratch::<c64>(n, 1),
         temp_mat_scratch::<c64>(n, 1),
     ]);
-    let mut workspace = MemBuffer::try_new(qz_scratch.or(eigenvector_scratch)).map_err(|_| {
-        "QZ workspace allocation refused; use a smaller dense pencil or more memory"
-    })?;
+    let mut workspace =
+        MemBuffer::try_new(StackReq::all_of(&[qz_scratch, eigenvector_scratch])).map_err(|_| {
+            "QZ workspace allocation refused; use a smaller dense pencil or more memory"
+        })?;
     let mut a = Mat::from_fn(n, n, |i, j| c64::new(a[i * n + j], 0.0));
     let mut e = Mat::from_fn(n, n, |i, j| c64::new(e[i * n + j], 0.0));
     let mut alpha = Diag::zeros(n);

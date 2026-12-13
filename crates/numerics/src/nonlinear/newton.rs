@@ -61,7 +61,7 @@ fn step_residual_reference<S: NonlinearSystem>(
     let op_norm = system.operator_norm(state)?.ok_or_else(|| {
         NonlinearError::UnsupportedSystem {
             strategy: name,
-            need: "an operator norm ||K|| via NonlinearSystem::operator_norm for StopReference::BackwardError"
+            need: "an operator norm ||K|| for StopReference::BackwardError -- implement NonlinearSystem::operator_norm or select StopReference::RightHandSide / StopReference::InitialResidual"
                 .to_owned(),
         }
     })?;

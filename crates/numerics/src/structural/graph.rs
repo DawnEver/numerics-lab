@@ -21,6 +21,15 @@ pub enum StructureError {
     DerivativeNotAChain { variable: usize },
     /// Pantelides differentiated `equation` more than `bound` times: the DAE pattern is structurally singular.
     IndexBoundExceeded { equation: usize, bound: usize },
+    /// An exponential combinatorial search exceeded its explicit cardinality cap.
+    SearchLimitExceeded {
+        /// Which structural search hit its bound.
+        search: &'static str,
+        /// Maximum subsets or items admitted.
+        limit: usize,
+        /// Remedy the caller can take to stay within the bound.
+        door: &'static str,
+    },
 }
 
 impl fmt::Display for StructureError {
@@ -51,6 +60,14 @@ impl fmt::Display for StructureError {
                 f,
                 "equation {equation} was differentiated more than {bound} times: the DAE pattern is \
                  structurally singular (no differentiation makes it matchable)"
+            ),
+            Self::SearchLimitExceeded {
+                search,
+                limit,
+                door,
+            } => write!(
+                f,
+                "{search} exceeded its exact search cap of {limit} subsets -- {door}"
             ),
         }
     }

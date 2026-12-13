@@ -3,10 +3,11 @@
 //! Solves weighted or unweighted linear least-squares problems
 //! `min_x ||W^(1/2) (A x - b)||_2` via two selectable factorizations:
 //!
-//! * [`LeastSquaresMethod::Qr`]: Householder QR factorization for full-rank systems; refuses rank-deficient
-//!   design matrices explicitly.
+//! * [`LeastSquaresMethod::Qr`]: column-pivoted Householder QR factorization for overdetermined/square full-rank
+//!   systems; refuses underdetermined and rank-deficient design matrices explicitly.
 //! * [`LeastSquaresMethod::Svd`]: thin singular value decomposition with relative cutoff `rcond`, returning the
-//!   minimum-norm solution and numerical rank even for rank-deficient or near-collinear design matrices.
+//!   minimum-norm solution, exact singular values, and numerical rank even for rank-deficient or underdetermined
+//!   design matrices.
 //!
 //! Built directly on top of [`solve_linear_least_squares`], [`fit_correction`] identifies scalar two-stage
 //! correction models ([`CorrectionModel::Ratio`], [`CorrectionModel::Affine`], [`CorrectionModel::Polynomial`])
@@ -20,10 +21,13 @@ use crate::dense::matrix::Dense;
 /// Numerical factorization used to solve a dense linear least-squares problem.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LeastSquaresMethod {
-    /// Householder QR factorization; fast and accurate for full-rank systems, refuses rank deficiency.
+    /// Column-pivoted Householder QR factorization; fast for full-rank overdetermined/square systems,
+    /// refuses underdetermined and numerically rank-deficient matrices (rank and condition number are
+    /// estimated from `|R_kk|`; select [`Self::Svd`] for exact singular values and minimum-norm solutions).
     #[default]
     Qr,
-    /// Thin singular value decomposition with relative singular-value cutoff `rcond`; handles rank deficiency.
+    /// Thin singular value decomposition with relative singular-value cutoff `rcond`; handles rank deficiency
+    /// and underdetermined systems with exact `sigma_max / sigma_min`.
     Svd,
 }
 
@@ -59,8 +63,22 @@ pub enum LeastSquaresError {
     },
     /// Relative cutoff `rcond` is not finite or outside `[0, 1)`.
     InvalidTolerance(f64),
-    /// Polynomial degree is invalid or unsupported for the given sample count.
+    /// Polynomial degree is invalid (`degree < 1`).
     InvalidDegree(String),
+    /// Too few samples were supplied for the chosen correction model.
+    InsufficientSamples {
+        /// Number of samples provided.
+        samples: usize,
+        /// Minimum samples required by the model.
+        required: usize,
+    },
+    /// Design matrix has fewer rows than columns under a method that requires `rows >= cols`.
+    Underdetermined {
+        /// Row count of the design matrix.
+        rows: usize,
+        /// Column count of the design matrix.
+        cols: usize,
+    },
     /// The design matrix is numerically rank-deficient under the chosen method.
     RankDeficient {
         /// Numerical rank detected.
@@ -76,27 +94,41 @@ impl std::fmt::Display for LeastSquaresError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::EmptySystem => {
-                f.write_str("linear least squares requires a non-empty design matrix")
+                f.write_str("linear least squares requires a non-empty design matrix (rows >= 1, cols >= 1)")
             }
             Self::ShapeMismatch(msg) => write!(f, "least-squares shape mismatch: {msg}"),
             Self::NonFinite(msg) => write!(f, "least-squares non-finite input: {msg}"),
             Self::NonPositiveWeight { index, weight } => {
                 write!(
                     f,
-                    "least-squares weight[{index}] = {weight} must be finite and positive"
+                    "least-squares weight[{index}] = {weight} must be finite and positive -- pass strictly positive weights"
                 )
             }
             Self::InvalidTolerance(rcond) => {
                 write!(
                     f,
-                    "least-squares rcond = {rcond} must be finite and in [0, 1)"
+                    "least-squares rcond = {rcond} must be finite and in [0, 1) -- pass a cutoff in [0, 1) or default_rcond"
                 )
             }
-            Self::InvalidDegree(msg) => write!(f, "correction fit invalid degree: {msg}"),
+            Self::InvalidDegree(msg) => {
+                write!(f, "correction fit invalid degree: {msg} -- pass polynomial degree >= 1")
+            }
+            Self::InsufficientSamples { samples, required } => {
+                write!(
+                    f,
+                    "correction fit requires at least {required} samples, got {samples} -- supply more samples or choose a lower-order CorrectionModel"
+                )
+            }
+            Self::Underdetermined { rows, cols } => {
+                write!(
+                    f,
+                    "least-squares design matrix is underdetermined ({rows} rows < {cols} columns) under Qr -- select LeastSquaresMethod::Svd for the minimum-norm solution or supply at least {cols} rows"
+                )
+            }
             Self::RankDeficient { rank, cols } => {
                 write!(
                     f,
-                    "least-squares design matrix is rank-deficient (rank {rank} < {cols} columns)"
+                    "least-squares design matrix is rank-deficient (rank {rank} < {cols} columns) under Qr -- select LeastSquaresMethod::Svd or reduce rcond"
                 )
             }
             Self::FactorFailed(msg) => write!(f, "least-squares factorization failed: {msg}"),
@@ -116,11 +148,16 @@ pub struct LinearLeastSquaresResult {
     /// Weighted residual norm `||W^(1/2) (A X - B)||_F` (Euclidean for one right-hand side).
     pub residual_norm: f64,
     /// Coefficient of determination `R^2`, pooled over the right-hand sides, each centred on its own mean (weighted
-    /// when `weights` is supplied; `1.0` for constant exact fits).
+    /// when `weights` is supplied; `1.0` for constant exact fits). Note: for no-intercept models such as
+    /// [`CorrectionModel::Ratio`], centred total sum of squares means `R^2` can be negative when the proportional
+    /// model fits worse than the sample mean.
     pub r_squared: f64,
-    /// Numerical rank of the weighted design matrix.
+    /// Numerical rank of the weighted design matrix (exact singular-value count under [`LeastSquaresMethod::Svd`];
+    /// column-pivoted `|R_kk| > rcond * |R_00|` heuristic under [`LeastSquaresMethod::Qr`]).
     pub rank: usize,
-    /// Estimated 2-norm condition number (`sigma_max / sigma_min` on the retained rank; `inf` if rank is 0).
+    /// Condition-number estimate: exact `sigma_max / sigma_min` on the retained rank under
+    /// [`LeastSquaresMethod::Svd`], or the column-pivoted `R`-diagonal ratio `max|R_kk| / min|R_kk|` under
+    /// [`LeastSquaresMethod::Qr`] (`inf` if rank is 0).
     pub condition_number: f64,
     /// Every singular value of the weighted design, nonincreasing ([`LeastSquaresMethod::Svd`]; empty for
     /// [`LeastSquaresMethod::Qr`]).
@@ -168,7 +205,10 @@ fn usize_to_f64(value: usize) -> f64 {
     f64::from(u32::try_from(value).unwrap_or(u32::MAX))
 }
 
-/// Default relative singular-value cutoff for rank determination (`max(m, n) * eps`).
+/// Default relative singular-value cutoff for rank determination: `min(max(m, n) * eps, 1e-6)`.
+///
+/// The `1e-6` cap prevents very tall matrices from discarding moderately ill-conditioned but meaningful
+/// directions by default; callers requiring a tighter or looser threshold should pass an explicit `rcond`.
 #[must_use]
 pub fn default_rcond(rows: usize, cols: usize) -> f64 {
     let dim = usize_to_f64(rows.max(cols));
@@ -183,9 +223,9 @@ fn solve_qr(
     rcond: f64,
 ) -> Result<(Vec<f64>, usize, f64, Vec<f64>), LeastSquaresError> {
     if rows < cols {
-        return Err(LeastSquaresError::RankDeficient { rank: rows, cols });
+        return Err(LeastSquaresError::Underdetermined { rows, cols });
     }
-    let qr = mat_a.qr();
+    let qr = mat_a.col_piv_qr();
     let r_factor = qr.R();
     let diag: Vec<f64> = (0..cols).map(|k| r_factor[(k, k)].abs()).collect();
     let max_diag = diag.iter().copied().fold(0.0_f64, f64::max);
@@ -435,9 +475,10 @@ pub fn fit_correction(
         }
     };
     if rows < cols {
-        return Err(LeastSquaresError::InvalidDegree(format!(
-            "correction model requires at least {cols} samples, got {rows}"
-        )));
+        return Err(LeastSquaresError::InsufficientSamples {
+            samples: rows,
+            required: cols,
+        });
     }
     if source.iter().any(|val| !val.is_finite()) {
         return Err(LeastSquaresError::NonFinite(
@@ -639,7 +680,83 @@ mod tests {
                 CorrectionModel::Affine,
                 LeastSquaresMethod::Qr
             ),
-            Err(LeastSquaresError::InvalidDegree(_))
+            Err(LeastSquaresError::InsufficientSamples {
+                samples: 1,
+                required: 2
+            })
         ));
+        let under = Dense::new(1, 2, vec![1.0, 2.0]).expect("valid shape");
+        let under_err =
+            solve_linear_least_squares(&under, &[3.0], None, LeastSquaresMethod::Qr, 1e-12)
+                .expect_err("underdetermined QR must refuse");
+        assert!(matches!(
+            under_err,
+            LeastSquaresError::Underdetermined { rows: 1, cols: 2 }
+        ));
+        assert!(under_err.to_string().contains("LeastSquaresMethod::Svd"));
+    }
+
+    #[test]
+    fn noisy_fit_matches_normal_equations_and_reports_condition_number() {
+        // Exact closed-form normal-equations check for y = c0 + c1 * x with non-zero residual.
+        let xs = [0.0, 1.0, 2.0, 3.0, 4.0];
+        let ys = [1.1, 2.9, 5.2, 6.8, 9.1];
+        let mut data = Vec::with_capacity(10);
+        for &x in &xs {
+            data.push(1.0);
+            data.push(x);
+        }
+        let design = Dense::new(5, 2, data).expect("valid shape");
+        // Analytic normal equations: n=5, sum x=10, sum x^2=30, sum y=25.1, sum x*y=70.1
+        // 5 c0 + 10 c1 = 25.1; 10 c0 + 30 c1 = 70.1 => 10 c1 = 19.9 => c1 = 1.99, c0 = 1.04.
+        for method in [LeastSquaresMethod::Qr, LeastSquaresMethod::Svd] {
+            let res = solve_linear_least_squares(&design, &ys, None, method, default_rcond(5, 2))
+                .expect("noisy fit solves");
+            assert!((res.coefficients[0] - 1.04).abs() < 1e-12);
+            assert!((res.coefficients[1] - 1.99).abs() < 1e-12);
+            assert!(res.residual_norm > 0.1 && res.r_squared < 1.0 && res.r_squared > 0.99);
+        }
+        // Diagonal system with known exact condition number 1e4.
+        let diag = Dense::new(2, 2, vec![1.0, 0.0, 0.0, 1e-4]).expect("valid");
+        let svd_cond =
+            solve_linear_least_squares(&diag, &[1.0, 1e-4], None, LeastSquaresMethod::Svd, 1e-12)
+                .expect("svd");
+        let qr_cond =
+            solve_linear_least_squares(&diag, &[1.0, 1e-4], None, LeastSquaresMethod::Qr, 1e-12)
+                .expect("qr");
+        assert!((svd_cond.condition_number - 1e4).abs() < 1e-8);
+        assert!((qr_cond.condition_number - 1e4).abs() < 1e-8);
+    }
+
+    #[test]
+    fn ill_conditioned_system_agrees_near_rcond_cutoff() {
+        // Columns [1, 0; 0, eps_col] have exact singular values 1 and 1e-5.
+        let design = Dense::new(3, 2, vec![1.0, 0.0, 0.0, 1e-5, 0.0, 0.0]).expect("valid");
+        let rhs = [2.0, 3e-5, 0.0];
+        // Cutoff 1e-6 keeps both singular values (QR and SVD agree).
+        let qr_ok =
+            solve_linear_least_squares(&design, &rhs, None, LeastSquaresMethod::Qr, 1e-6)
+                .expect("qr keeps rank 2");
+        let svd_ok =
+            solve_linear_least_squares(&design, &rhs, None, LeastSquaresMethod::Svd, 1e-6)
+                .expect("svd keeps rank 2");
+        assert_eq!((qr_ok.rank, svd_ok.rank), (2, 2));
+        for (a, b) in qr_ok.coefficients.iter().zip(&svd_ok.coefficients) {
+            assert!((a - b).abs() < 1e-9);
+        }
+        // Cutoff 1e-4 drops the 1e-5 direction: QR refuses RankDeficient, SVD returns rank 1 minimum-norm.
+        let qr_refused =
+            solve_linear_least_squares(&design, &rhs, None, LeastSquaresMethod::Qr, 1e-4)
+                .expect_err("qr refuses below rcond");
+        assert!(matches!(
+            qr_refused,
+            LeastSquaresError::RankDeficient { rank: 1, cols: 2 }
+        ));
+        let svd_trunc =
+            solve_linear_least_squares(&design, &rhs, None, LeastSquaresMethod::Svd, 1e-4)
+                .expect("svd truncates");
+        assert_eq!(svd_trunc.rank, 1);
+        assert!((svd_trunc.coefficients[0] - 2.0).abs() < 1e-12);
+        assert!(svd_trunc.coefficients[1].abs() < 1e-12);
     }
 }

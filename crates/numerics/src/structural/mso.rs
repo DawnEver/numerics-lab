@@ -17,6 +17,31 @@ use std::fmt;
 use super::dm::dulmage_mendelsohn;
 use super::graph::{Bipartite, StructureError};
 
+/// Default upper bound on MSO equation sets enumerated by [`mso_sets`].
+pub const DEFAULT_MAX_MSO_SETS: usize = 100_000;
+
+/// Maximum exact sensor-subset evaluations admitted by [`sensor_pareto_front`] and [`minimal_additional_sensors`].
+pub const MAX_EXACT_SENSOR_SUBSETS: usize = 1 << 18;
+
+/// Compute `sum_{k=0..=cap} C(n, k)`, returning `None` if it exceeds `limit`.
+fn bounded_subset_count(n: usize, cap: usize, limit: usize) -> Option<usize> {
+    let mut total = 1usize; // k = 0 (empty subset)
+    if total > limit {
+        return None;
+    }
+    let mut binom = 1u128;
+    let limit_u128 = limit as u128;
+    for k in 1..=cap.min(n) {
+        binom = binom.checked_mul((n - k + 1) as u128)? / (k as u128);
+        let next = (total as u128).checked_add(binom)?;
+        if next > limit_u128 {
+            return None;
+        }
+        total = usize::try_from(next).ok()?;
+    }
+    Some(total)
+}
+
 /// Structural fault detectability and pairwise isolability summary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiagnosabilitySummary {
@@ -137,13 +162,18 @@ fn touched_col_count(graph: &Bipartite, subset: &[usize]) -> usize {
 /// Enumerate all Minimally Structurally Overdetermined (MSO) equation subsets of `graph`, sorted ascending.
 ///
 /// Every returned subset `M` satisfies `M = M+`, structural redundancy `|M| - |V(M)| == 1`, and has no
-/// proper non-empty overdetermined subset (Krysander, Aslund & Nyberg 2008).
-#[must_use]
-pub fn mso_sets(graph: &Bipartite) -> Vec<Vec<usize>> {
+/// proper non-empty overdetermined subset (Krysander, Aslund & Nyberg 2008). Enumeration stops with
+/// [`StructureError::SearchLimitExceeded`] if more than `max_sets.unwrap_or(DEFAULT_MAX_MSO_SETS)` distinct MSO sets
+/// would be collected.
+///
+/// # Errors
+/// Returns [`StructureError::SearchLimitExceeded`] when the MSO count exceeds the configured cap.
+pub fn mso_sets(graph: &Bipartite, max_sets: Option<usize>) -> Result<Vec<Vec<usize>>, StructureError> {
+    let limit = max_sets.unwrap_or(DEFAULT_MAX_MSO_SETS);
     let all_rows: Vec<usize> = (0..graph.n_rows()).collect();
     let root = overdetermined_rows(graph, &all_rows);
     if root.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
 
     let mut found: BTreeSet<Vec<usize>> = BTreeSet::new();
@@ -157,7 +187,13 @@ pub fn mso_sets(graph: &Bipartite) -> Vec<Vec<usize>> {
             continue;
         }
         if redundancy == 1 {
-            found.insert(current);
+            if found.insert(current) && found.len() > limit {
+                return Err(StructureError::SearchLimitExceeded {
+                    search: "mso_sets",
+                    limit,
+                    door: "pass a larger max_sets cap or decompose the overdetermined block",
+                });
+            }
             continue;
         }
         let removable: Vec<usize> = current
@@ -178,7 +214,7 @@ pub fn mso_sets(graph: &Bipartite) -> Vec<Vec<usize>> {
         }
     }
 
-    found.into_iter().collect()
+    Ok(found.into_iter().collect())
 }
 
 fn validate_fault_rows(graph: &Bipartite, fault_rows: &[Vec<usize>]) -> Result<(), StructureError> {
@@ -203,7 +239,7 @@ fn evaluate_with_sensors(
     graph: &Bipartite,
     fault_rows: &[Vec<usize>],
     sensors: &[usize],
-) -> DiagnosabilitySummary {
+) -> Result<DiagnosabilitySummary, StructureError> {
     let base_rows = graph.n_rows();
     let total_rows = base_rows + sensors.len();
     let mut rows = Vec::new();
@@ -218,14 +254,7 @@ fn evaluate_with_sensors(
         rows.push(base_rows + offset);
         cols.push(unknown);
     }
-    let Ok(aug) = Bipartite::from_incidence(total_rows, graph.n_cols(), &rows, &cols) else {
-        return DiagnosabilitySummary {
-            detectable: vec![false; fault_rows.len()],
-            isolable: vec![vec![false; fault_rows.len()]; fault_rows.len()],
-            detectable_count: 0,
-            isolable_pairs: 0,
-        };
-    };
+    let aug = Bipartite::from_incidence(total_rows, graph.n_cols(), &rows, &cols)?;
 
     let all_rows: Vec<usize> = (0..total_rows).collect();
     let over_all: HashSet<usize> = overdetermined_rows(&aug, &all_rows).into_iter().collect();
@@ -257,12 +286,12 @@ fn evaluate_with_sensors(
     }
     let detectable_count = detectable.iter().filter(|&&flag| flag).count();
 
-    DiagnosabilitySummary {
+    Ok(DiagnosabilitySummary {
         detectable,
         isolable,
         detectable_count,
         isolable_pairs,
-    }
+    })
 }
 
 /// Compute structural fault detectability and pairwise isolability of `graph` for `fault_rows`.
@@ -274,7 +303,7 @@ pub fn structural_diagnosability(
     fault_rows: &[Vec<usize>],
 ) -> Result<DiagnosabilitySummary, StructureError> {
     validate_fault_rows(graph, fault_rows)?;
-    Ok(evaluate_with_sensors(graph, fault_rows, &[]))
+    evaluate_with_sensors(graph, fault_rows, &[])
 }
 
 fn meets_goal(summary: &DiagnosabilitySummary, n_faults: usize, require_isolability: bool) -> bool {
@@ -324,12 +353,19 @@ pub fn minimal_additional_sensors(
     unique.dedup();
 
     let n_faults = fault_rows.len();
-    let baseline = evaluate_with_sensors(graph, fault_rows, &[]);
+    let baseline = evaluate_with_sensors(graph, fault_rows, &[])?;
     if meets_goal(&baseline, n_faults, require_isolability) {
         return Ok(vec![Vec::new()]);
     }
 
     let cap = max_sensors.unwrap_or(unique.len()).min(unique.len());
+    if bounded_subset_count(unique.len(), cap, MAX_EXACT_SENSOR_SUBSETS).is_none() {
+        return Err(StructureError::SearchLimitExceeded {
+            search: "minimal_additional_sensors",
+            limit: MAX_EXACT_SENSOR_SUBSETS,
+            door: "pass a smaller max_sensors cap or narrow candidates",
+        });
+    }
     let mut minimal: Vec<Vec<usize>> = Vec::new();
     let mut frontier: Vec<(usize, Vec<usize>)> = vec![(0, Vec::new())];
 
@@ -342,7 +378,7 @@ pub fn minimal_additional_sensors(
                 if minimal.iter().any(|found| is_superset(&subset, found)) {
                     continue;
                 }
-                let summary = evaluate_with_sensors(graph, fault_rows, &subset);
+                let summary = evaluate_with_sensors(graph, fault_rows, &subset)?;
                 if meets_goal(&summary, n_faults, require_isolability) {
                     minimal.push(subset);
                 } else {
@@ -413,11 +449,19 @@ pub fn sensor_pareto_front(
     sorted.sort_by_key(|cand| cand.unknown);
 
     let cap = max_sensors.unwrap_or(sorted.len()).min(sorted.len());
+    if bounded_subset_count(sorted.len(), cap, MAX_EXACT_SENSOR_SUBSETS).is_none() {
+        return Err(StructureError::SearchLimitExceeded {
+            search: "sensor_pareto_front",
+            limit: MAX_EXACT_SENSOR_SUBSETS,
+            door: "pass a smaller max_sensors cap or narrow candidates",
+        }
+        .into());
+    }
     let mut evaluated: Vec<SensorFrontPoint> = Vec::new();
     // Iterative subset enumeration up to `cap`.
     let mut stack: Vec<(usize, Vec<usize>, f64)> = vec![(0, Vec::new(), 0.0)];
     while let Some((start, subset, cost)) = stack.pop() {
-        let summary = evaluate_with_sensors(graph, fault_rows, &subset);
+        let summary = evaluate_with_sensors(graph, fault_rows, &subset)?;
         evaluated.push(SensorFrontPoint {
             sensors: subset.clone(),
             total_cost: cost,
@@ -454,15 +498,14 @@ mod tests {
 
     #[test]
     fn mso_sets_enumerates_exact_minimal_overdetermined_subsets() {
-        // 4 equations in 2 unknowns:
-        // e0: x0, e1: x0 + x1, e2: x1, e3: x0 + x1
-        // Every subset of size 3 touching both x0 and x1 (or {e0, e1, e2}, {e0, e2, e3}, {e1, e3})
-        // has MSO sets: {1, 3} (2 eqs in 2 vars? no, {1, 3} has 2 eqs in 2 vars -> square!),
-        // {0, 1, 2}, {0, 2, 3}, {0, 1, 3}, {1, 2, 3} -> wait: {0, 1, 3} has 3 eqs in 2 vars (x0, x1),
-        // and NO proper subset is overdetermined! All 4 triples are MSO sets (each has phi = 3 - 2 = 1).
+        // Four equations over two unknowns (x0, x1):
+        //   e0: x0, e1: x0 + x1, e2: x1, e3: x0 + x1.
+        // Every 2-equation subset has at most 2 equations in 1 or 2 unknowns (square or underdetermined),
+        // and every 3-equation triple touches both unknowns with structural redundancy phi = 3 - 2 = 1
+        // and no proper overdetermined subset; thus all four triples are MSO sets.
         let graph = Bipartite::from_incidence(4, 2, &[0, 1, 1, 2, 3, 3], &[0, 0, 1, 1, 0, 1])
             .expect("valid bipartite");
-        let msos = mso_sets(&graph);
+        let msos = mso_sets(&graph, None).expect("within MSO cap");
         assert_eq!(
             msos,
             vec![vec![0, 1, 2], vec![0, 1, 3], vec![0, 2, 3], vec![1, 2, 3]]
@@ -476,14 +519,24 @@ mod tests {
                 assert!(overdetermined_rows(&graph, &smaller).is_empty());
             }
         }
+        // Explicit cap refuses once more than max_sets MSO sets are encountered.
+        let capped = mso_sets(&graph, Some(2)).expect_err("cap of 2 refuses 4 MSO sets");
+        assert!(matches!(
+            capped,
+            StructureError::SearchLimitExceeded {
+                search: "mso_sets",
+                limit: 2,
+                ..
+            }
+        ));
     }
 
     #[test]
     fn mso_sets_returns_empty_for_square_and_underdetermined_models() {
         let square = Bipartite::from_incidence(2, 2, &[0, 1], &[0, 1]).expect("valid");
-        assert!(mso_sets(&square).is_empty());
+        assert!(mso_sets(&square, None).expect("valid").is_empty());
         let under = Bipartite::from_incidence(1, 2, &[0, 0], &[0, 1]).expect("valid");
-        assert!(mso_sets(&under).is_empty());
+        assert!(mso_sets(&under, None).expect("valid").is_empty());
     }
 
     #[test]
@@ -557,9 +610,9 @@ mod tests {
             None,
         )
         .expect("dominated front");
-        // Non-dominated sets: [] (0, 0, 0) and [1] (cost 2.0, det 2, iso 0); [0] (cost 5.0) and [0, 1] (cost 7.0,
-        // det 2, iso 2 -> kept! Wait: adding both sensors makes M+={e0,e1,s0,s1}, removing e0 leaves {e1,s0,s1} ->
-        // f1 isolable from f0, and vice versa -> (2, 2)!). So exactly 3 points: [], [1], [0, 1].
+        // Non-dominated sets are [] (cost 0, det 0, iso 0), [1] (cost 2.0, det 2, iso 0), and
+        // [0, 1] (cost 7.0, det 2, iso 2: removing either equation still leaves the remaining equation
+        // plus both sensors overdetermined). Single sensor [0] (cost 5.0, det 2, iso 0) is dominated by [1].
         assert_eq!(dominated_front.len(), 3);
         assert!(dominated_front.iter().all(|pt| pt.sensors != vec![0]));
         assert_eq!(dominated_front[0].sensors, Vec::<usize>::new());
@@ -625,5 +678,25 @@ mod tests {
                 }
             ))
         ));
+        // Unbounded enumeration over 20 candidates (2^20 > MAX_EXACT_SENSOR_SUBSETS) refuses naming max_sensors.
+        let wide_rows: Vec<usize> = (0..20).collect();
+        let wide_cols: Vec<usize> = (0..20).collect();
+        let wide = Bipartite::from_incidence(20, 20, &wide_rows, &wide_cols).expect("valid");
+        let wide_cands: Vec<SensorCandidate> = (0..20)
+            .map(|u| SensorCandidate {
+                unknown: u,
+                cost: 1.0,
+            })
+            .collect();
+        let err = sensor_pareto_front(&wide, &[vec![0]], &wide_cands, None)
+            .expect_err("2^20 subsets exceeds exact search cap");
+        assert!(matches!(
+            err,
+            SensorSelectionError::Structure(StructureError::SearchLimitExceeded {
+                search: "sensor_pareto_front",
+                ..
+            })
+        ));
+        assert!(err.to_string().contains("max_sensors"));
     }
 }
