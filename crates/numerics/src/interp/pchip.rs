@@ -34,7 +34,7 @@ fn pchip_edge_slope(h0: f64, h1: f64, d0: f64, d1: f64) -> f64 {
 ///
 /// The association is the PYTHON's -- `(w1 + w2) / (w1/d0 + w2/d1)` -- not scipy's
 /// `1.0 / ((w1/d0 + w2/d1) / (w1 + w2))`. Same value, one fewer rounding: within the `1e-12` bar of
-/// `tests/golden_interp.rs`, and the exact form motronics' B-H golden (its consumer) is pinned to.
+/// `tests/golden_interp.rs`, preserving exact monotone-curve slope parity for downstream consumers.
 pub fn pchip_slopes(x: &[f64], y: &[f64]) -> Vec<f64> {
     let n = x.len();
     let mut m = vec![0.0; n];

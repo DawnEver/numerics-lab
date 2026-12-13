@@ -69,7 +69,7 @@ impl fmt::Display for ArxError {
             Self::RankDeficient(cause) => write!(
                 f,
                 "the ARX design is not of full column rank ({cause}): excite every tap (a persistently exciting input), \
-                 lower the orders, or solve the design by `dense::minimum_norm_least_squares`"
+                 lower the orders, or solve the design by `dense::solve_linear_least_squares` with `LeastSquaresMethod::Svd`"
             ),
         }
     }

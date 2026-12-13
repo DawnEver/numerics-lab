@@ -102,8 +102,8 @@ def change_below_residual_resolution(
     adaptive march halved the step to its minimum.
 
     The change is measured by what it DOES to each row, ``|J du|``, never by the bound ``|J| |du|``: a
-    change along a direction the residual cannot see is rounding however large its bound. MEASURED
-    2026-11-08 on the motronics three-phase transformer chopper: nodal A moved 1e-8 relative per iteration,
+    change along a direction the residual cannot see is rounding however large its bound. Measured on a
+    three-phase switched transformer model: nodal potential moved 1e-8 relative per iteration,
     the rounding of a 1e17-scale row propagated through an ill-conditioned field solve; ``|J du|`` read
     0.02..0.11 of the rows' rounding bar and the bound 5e3..1.5e4, so every probe of the 330 A trip was
     refused 50 times while every residual row sat at 1e-5 of its own bar.

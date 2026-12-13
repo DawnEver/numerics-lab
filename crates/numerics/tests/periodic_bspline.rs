@@ -1,4 +1,4 @@
-//! The periodic uniform B-spline basis (D79 geometry move) against its analytic values.
+//! Periodic uniform B-spline basis evaluation verified against analytic values.
 use numerics::interp::periodic_basis;
 
 #[test]

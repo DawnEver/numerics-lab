@@ -3,8 +3,8 @@
 //! barycentric interpolants of exact inner samples, placed by [`brentq`], then one exact Newton polish. The
 //! exponentials are cached per [`span_key`] ([`Propagators`]).
 //!
-//! Moved from motronics-studio's `laplace_net::control::first_crossing` (a74923ef38) on 2026-11-19: the generic half.
-//! What builds the rows from a circuit's devices (`augmented`, `guard_rows`, `guard_band`) stays there.
+//! Generic first-crossing root finder along exact affine LTI trajectory segments; callers construct device-specific
+//! guard rows and bands upstream.
 //!
 //! The algorithm is the Python's line for line: the guards sampled on the exact solution at the lattice, each guard's
 //! first flagged interval (an end below `-tol`, or a slope turning `-` to `+`) bracketed through the degree-16

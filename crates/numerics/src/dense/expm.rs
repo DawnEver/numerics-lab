@@ -17,8 +17,7 @@
 //! bit. It is not refused: a march with more than sixteen states (an MMC phase reaches 64) has no other exponential.
 //!
 //! Row-major `n x n` slices in and out; dimensionless (the caller has already multiplied `A` by its time step).
-//! `crates/numerics/tests/expm_is_scipy.rs` holds the identity against SciPy's own outputs (the fixture
-//! motronics-studio's `tests/unit/laplace/control/test_the_native_expm_is_scipys_bit_for_bit.py` writes and re-checks).
+//! `crates/numerics/tests/expm_is_scipy.rs` verifies bit-for-bit agreement against recorded SciPy `expm` fixtures.
 
 /// The largest size measured bit-identical to SciPy (`tests/expm_is_scipy.rs`: every size 2..16). Sizes 20..32 of the
 /// same fixture miss by 4..512 ulp (a second recursion level of the blocked LU and a full 16-row `trsm` block meet

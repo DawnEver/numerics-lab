@@ -1,7 +1,7 @@
 """Small native kernels with no Python twin: the dense transcriptions and the block algebra.
 
-Moved from motronics-studio on 2026-11-19 (``crates/numerics/src/dense/``, ``linear/direct/fill.rs``,
-``linear/condense.rs``); each is the Rust kernel, reached here so a consumer imports a public module,
+Native numerical kernels (``crates/numerics/src/dense/``, ``linear/direct/fill.rs``,
+``linear/condense.rs``); each delegates to the Rust kernel behind a public Python module,
 never ``_native``.
 
 * :func:`expm` -- ``scipy.linalg.expm`` bit for bit up to :data:`EXPM_BIT_IDENTICAL_MAX_N`, round-off past it.

@@ -1,4 +1,4 @@
-//! The uniform B-spline basis on the integer knots (D79 move of the motronics geometry crate's `periodic_basis`).
+//! Uniform periodic B-spline basis evaluation on integer knots.
 
 /// `n` as a float (a pole count or a degree is far below 2^32).
 fn real(n: usize) -> f64 {

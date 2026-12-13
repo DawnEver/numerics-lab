@@ -75,8 +75,35 @@ pub const NEWTON_RTOL_PCT: f64 = 1e-4;
 pub enum StopRule {
     /// The total-energy change (plus the increment floor): every fixed-point / quasi-Newton method.
     Energy,
-    /// The equation's residual against `max(seed residual, rhs)` (plus the increment): Newton.
+    /// The equation's residual against its [`StopReference`] (plus the increment): Newton.
     Residual,
+}
+
+/// The reference scale `reference` a residual-stopped Newton strategy divides `||r(x_k)||` by in
+/// `||r(x_k)|| / reference < rtol` (and when scaling the Eisenstat-Walker linear tolerance).
+///
+/// The default is [`StopReference::RightHandSide`] so existing callers keep their exact bar until
+/// re-measured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StopReference {
+    /// `||r(x_0)||`: judge the relative residual solely against the initial (seed) residual,
+    /// ignoring [`NonlinearSystem::rhs_norm`].
+    InitialResidual,
+    /// `max(||r(x_0)||, ||rhs||)`: the default; falls back to `||r(x_0)||` when
+    /// [`NonlinearSystem::rhs_norm`] returns `None`.
+    #[default]
+    RightHandSide,
+    /// Normwise backward-error scale `max(||r(x_0)||, ||rhs||, ||K|| * ||x_k||)` (Rigal-Gaches /
+    /// Higham): `||r(x_k)|| / reference < rtol` bounds the normwise backward perturbation
+    /// `||Delta K|| / ||K|| + ||Delta b|| / ||b|| <= rtol`.
+    ///
+    /// Requires [`NonlinearSystem::operator_norm`] to supply `||K||` and refuses with
+    /// [`NonlinearError::UnsupportedSystem`] when `None` -- never silently drops the operator
+    /// scale. Unlike putting `f64::EPSILON` inside `reference` (which would multiply by both
+    /// `rtol` and `eps`), `||K|| * ||x_k||` shares the residual's units so a stiff solve parked
+    /// at its `f64` roundoff floor `~ eps * ||K|| * ||x_k||` reaches backward error
+    /// `~ eps << rtol` at `rtol = 1e-12` instead of stalling on `||r|| / ||rhs||`.
+    BackwardError,
 }
 
 /// Consecutive UNDISTURBED steps (no energy-error growth, no energy-delta sign flip) before the
@@ -334,13 +361,26 @@ pub trait NonlinearSystem: Sized {
         Ok(norm(&self.residual(x, state)?))
     }
 
-    /// Free-DOF norm of the right-hand side, the scale of Newton's relative residual.
+    /// Free-DOF norm of the right-hand side, the scale of Newton's relative residual under
+    /// [`StopReference::RightHandSide`] and [`StopReference::BackwardError`].
     ///
     /// `None` (the default) judges Newton against the seed residual, exact for a zero seed.
     ///
     /// # Errors
     /// As [`Self::assemble`].
     fn rhs_norm(&mut self, _state: &StateOf<Self>) -> Result<Option<f64>, NonlinearError> {
+        Ok(None)
+    }
+
+    /// Norm `||K||` of the equation's system operator at `state`, consumed by
+    /// [`StopReference::BackwardError`] to form `max(||r(x_0)||, ||rhs||, ||K|| * ||x_k||)`.
+    ///
+    /// `None` (the default) means the system does not report an operator norm; selecting
+    /// [`StopReference::BackwardError`] then refuses with [`NonlinearError::UnsupportedSystem`].
+    ///
+    /// # Errors
+    /// As [`Self::assemble`].
+    fn operator_norm(&mut self, _state: &StateOf<Self>) -> Result<Option<f64>, NonlinearError> {
         Ok(None)
     }
 
@@ -493,6 +533,10 @@ pub struct SolveOptions {
     /// overrides one method is a delegation Rust cannot express without naming every other, and
     /// its only caller is `continuation`'s natural warm start.
     pub seed: Option<Vec<f64>>,
+    /// Reference scale for residual-stopped Newton strategies (`StopRule::Residual`).
+    ///
+    /// Defaults to [`StopReference::RightHandSide`] so existing callers keep their exact bar.
+    pub stop_reference: StopReference,
 }
 
 impl Default for SolveOptions {
@@ -501,6 +545,7 @@ impl Default for SolveOptions {
             max_iter: 100,
             rtol_energy_pct: RTOL_ENERGY_PCT,
             seed: None,
+            stop_reference: StopReference::RightHandSide,
         }
     }
 }
@@ -524,6 +569,13 @@ impl SolveOptions {
             rtol_energy_pct: default_rtol_energy_pct(name)?,
             ..Self::default()
         })
+    }
+
+    /// Select the residual-stop reference scale for Newton-family solves.
+    #[must_use]
+    pub const fn with_stop_reference(mut self, stop_reference: StopReference) -> Self {
+        self.stop_reference = stop_reference;
+        self
     }
 
     /// The iterate a solve starts from.

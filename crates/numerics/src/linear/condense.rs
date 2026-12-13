@@ -5,8 +5,7 @@
 //! A block is row-major `(k + nb)^2` over `(boundary, interior)`:
 //! `S = J_nn - J_nb J_bb^-1 J_bn`, `y = J_bb^-1 rhs_b`, interior step `y - Z dv` with `Z = J_bb^-1 J_bn`.
 //!
-//! Moved here from motronics-studio's `hamilton_sdm` crate (a74923ef38) on 2026-11-19: nothing in it is
-//! a subdomain method's own; it is the generic kernel the SDM Newton step calls.
+//! Generic block static condensation kernel for coupled linear/Newton steps.
 
 // The kernels index as the dense formulas read (`j[r * size + c]`), so a reviewer reads one against the other.
 #![allow(clippy::needless_range_loop)]
@@ -208,7 +207,7 @@ pub fn block_matvec(k: &[f64], sizes: &[usize], u: &[f64]) -> Result<Vec<f64>, S
         .enumerate()
         .map(|(e, &m)| {
             let mut out = vec![0.0; m];
-            // the motronics `gemm(.., add = false)` this replaces, without its transpose options
+            // dense matrix-matrix product without transpose options
             matmul(
                 MatMut::from_row_major_slice_mut(&mut out, m, 1),
                 Accum::Replace,
