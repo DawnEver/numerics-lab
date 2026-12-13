@@ -29,6 +29,12 @@ impl<E: fmt::Display> fmt::Display for BrentError<E> {
 impl<E: fmt::Debug + fmt::Display> std::error::Error for BrentError<E> {}
 
 /// `scipy.optimize.brentq` (scipy's C `brentq`) with its `maxiter`: `(root, converged)`.
+///
+/// # Errors
+/// [`BrentError::Bracket`] when `f(xa)` and `f(xb)` share a sign, or [`BrentError::Function`] when `f`
+/// fails.
+// Transcribes SciPy's `brentq`, whose exact float tests and halving are the reference's own.
+#[allow(clippy::float_cmp, clippy::manual_midpoint)]
 pub fn brentq<F, E>(
     mut f: F,
     xa: f64,

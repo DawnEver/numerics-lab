@@ -1,5 +1,7 @@
 //! Quadrature rules: exactness on monomials, weight sums, and agreement with the previous tables.
 
+// Test fixtures: indices and counts are small, so every cast is exact.
+#![allow(clippy::cast_possible_truncation)]
 #![allow(clippy::cast_possible_wrap, clippy::cast_precision_loss)]
 
 use numerics::quadrature::{
@@ -69,6 +71,8 @@ fn gauss_legendre_matches_the_previous_tables_and_is_exact() {
 }
 
 #[test]
+// Rule nodes are compared exactly on purpose.
+#[allow(clippy::float_cmp)]
 fn tensor_rules_order_first_axis_fastest_and_are_exact() {
     let g = PREVIOUS_GL[1];
     let sq = tensor_square(2, Interval::Symmetric).unwrap();
@@ -105,7 +109,7 @@ fn tensor_rules_order_first_axis_fastest_and_are_exact() {
     assert!(cu[1].0[0] > cu[0].0[0] && cu[1].0[1] == cu[0].0[1]);
 }
 
-/// Exactness on every barycentric monomial up to the rule's degree: mean of l^a is n! prod(a_k!) / (n + |a|)!.
+/// Exactness on every barycentric monomial up to the rule's degree: mean of `l^a` is `n! prod(a_k!) / (n + |a|)!`.
 fn exact_on_simplex<const N: usize>(r: &SimplexRule<N>, tol: f64) {
     assert!((r.points.iter().map(|p| p.1).sum::<f64>() - 1.0).abs() < 1e-14);
     let n = (N - 1) as u32;
@@ -245,6 +249,8 @@ fn grundmann_moeller_is_exact_through_its_degree() {
 }
 
 #[test]
+// Rule nodes and weights are compared exactly on purpose.
+#[allow(clippy::float_cmp)]
 fn every_family_is_selectable_by_order() {
     let families = [
         (RuleFamily::GaussLegendre(Interval::Unit), 5, 5),

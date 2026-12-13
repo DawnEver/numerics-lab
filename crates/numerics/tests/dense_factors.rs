@@ -1,6 +1,9 @@
 //! Reusable dense factors: Cholesky with triangular solves and LU with many right-hand sides, against analytic
 //! references.
 
+// Test fixtures: indices and counts are small, so every cast is exact.
+#![allow(clippy::cast_precision_loss)]
+
 use numerics::dense::{solve, CholeskyError, CholeskyOptions, DenseCholesky, DenseLu};
 
 const SPD: [f64; 9] = [4.0, 12.0, -16.0, 12.0, 37.0, -43.0, -16.0, -43.0, 98.0];

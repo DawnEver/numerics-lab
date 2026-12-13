@@ -123,6 +123,8 @@ fn ssor_is_a_symmetric_operator() {
 }
 
 #[test]
+// Mathematical notation of the transpose identity `u^T M v = v^T M^T u`.
+#[allow(clippy::many_single_char_names, clippy::similar_names)]
 fn the_ilu0_transpose_apply_is_the_transpose_of_its_apply() {
     // `apply_transpose` is only exercised by qmr, so it needs its own floor: `<M^T u, v>` must
     // equal `<u, M v>`.

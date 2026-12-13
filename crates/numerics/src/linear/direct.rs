@@ -3,9 +3,9 @@
 //!
 //! # This is NOT `spsolve`, and the port cannot inherit that promise
 //!
-//! `python/numerics_lab/linear/__init__.py` documents its SciPy `direct` backend as
-//! `scipy.sparse.linalg.spsolve` — "bit-for-bit" with the SuperLU the goldens were frozen on.
-//! That claim is about SuperLU's exact pivot sequence, its column ordering, and the order in
+//! `python/numerics_lab/linear/__init__.py` documents its `SciPy` `direct` backend as
+//! `scipy.sparse.linalg.spsolve` — "bit-for-bit" with the `SuperLU` the goldens were frozen on.
+//! That claim is about `SuperLU`'s exact pivot sequence, its column ordering, and the order in
 //! which it accumulates each update. **No other factorization can inherit it** — not `faer`, not a
 //! hand-written one — because bit-identity is a property of an implementation, not of the
 //! mathematics.
@@ -17,7 +17,7 @@
 //!
 //! # The singular guard, both halves
 //!
-//! SuperLU emits a `MatrixRankWarning` on a zero pivot and then returns EITHER NaNs OR a
+//! `SuperLU` emits a `MatrixRankWarning` on a zero pivot and then returns EITHER NaNs OR a
 //! FINITE-but-meaningless vector. The finite case slipped past a caller's finiteness check and
 //! shipped as `status=ok` garbage — which is why the Python has two guards, not one:
 //!
@@ -25,7 +25,7 @@
 //!   `LuError`, which for a structurally singular matrix refuses to factorize at all.
 //! * the SUSPENDERS — reject a relative residual above `DIRECT_RESIDUAL_RTOL`. This is the half
 //!   that catches finite garbage, it lives in [`super::solve_linear_system`], and it applies to
-//!   this LU exactly as it applied to SuperLU's. A numerically (rather than structurally)
+//!   this LU exactly as it applied to `SuperLU`'s. A numerically (rather than structurally)
 //!   singular system factorizes here and produces non-finite or wildly wrong values, so the
 //!   suspenders are not decoration.
 //!
@@ -35,9 +35,9 @@
 //! whole sweep; the three levers it found are the three this file pulls.
 //!
 //! 1. **Supernodal is FORCED.** `SupernodalThreshold::AUTO` picks the SIMPLICIAL kernel at 5k and
-//!    36k unknowns, and that — not Rust against C — is why faer lost small systems to SuperLU.
-//!    Forced supernodal: `case_i` (n=5355) numeric 27.0 -> 8.5 ms (SuperLU 19.7 ms), the
-//!    `case_a` chopper (n=36k) 160 -> 49 ms (SuperLU 121 ms). At 111k/129k AUTO already chose
+//!    36k unknowns, and that — not Rust against C — is why faer lost small systems to `SuperLU`.
+//!    Forced supernodal: `case_i` (n=5355) numeric 27.0 -> 8.5 ms (`SuperLU` 19.7 ms), the
+//!    `case_a` chopper (n=36k) 160 -> 49 ms (`SuperLU` 121 ms). At 111k/129k AUTO already chose
 //!    supernodal. No size is measured at which simplicial wins, so there is no threshold.
 //! 2. **One numeric factorization is REUSED.** The previous revision built a fresh `Lu` and cloned
 //!    the symbolic on every call: 0.486 s against 0.259 s reused at 111k, 0.54 against 0.42 s at
@@ -76,6 +76,7 @@ use faer::dyn_stack::{MemBuffer, MemStack, StackReq};
 use faer::linalg::cholesky::llt::factor::LltRegularization;
 use faer::sparse::linalg::LuError;
 use faer::sparse::FaerError;
+use faer::Spec;
 
 use faer::sparse::linalg::cholesky::{
     factorize_symbolic_cholesky, CholeskySymbolicParams, LltRef, SymbolicCholesky,
@@ -184,7 +185,7 @@ pub(crate) fn faer_refusal(stage: &str, e: FaerError) -> DirectFailure {
 pub(crate) fn lu_refusal(stage: &str, e: LuError) -> DirectFailure {
     match e {
         LuError::Generic(g) => faer_refusal(stage, g),
-        other => singular(stage, other),
+        other @ LuError::SymbolicSingular { .. } => singular(stage, other),
     }
 }
 
@@ -422,7 +423,7 @@ impl<T: Scalar> Kernel<T> {
             let mut buf = scratch(
                 "cholesky scratch",
                 chol.symbolic
-                    .factorize_numeric_llt_scratch::<T>(par, Default::default()),
+                    .factorize_numeric_llt_scratch::<T>(par, Spec::default()),
             )?;
             Ok(chol
                 .symbolic
@@ -433,7 +434,7 @@ impl<T: Scalar> Kernel<T> {
                     LltRegularization::default(),
                     par,
                     MemStack::new(&mut buf),
-                    Default::default(),
+                    Spec::default(),
                 )
                 // Its one failure is a non-positive pivot: the allocations are the scratch and the
                 // values above, each already refused as OutOfMemory rather than read as "indefinite".
@@ -462,17 +463,11 @@ impl<T: Scalar> Kernel<T> {
         self.par.run(|par| {
             let mut buf = scratch(
                 "lu scratch",
-                symbolic.factorize_numeric_lu_scratch::<T>(par, Default::default()),
+                symbolic.factorize_numeric_lu_scratch::<T>(par, Spec::default()),
             )?;
             *held = true;
             symbolic
-                .factorize_numeric_lu(
-                    numeric,
-                    mat,
-                    par,
-                    MemStack::new(&mut buf),
-                    Default::default(),
-                )
+                .factorize_numeric_lu(numeric, mat, par, MemStack::new(&mut buf), Spec::default())
                 .map_err(|e| lu_refusal("lu numeric", e))?;
             Ok(())
         })
@@ -595,8 +590,8 @@ fn transpose_map(n: usize, indptr: &[u32], indices: &[u32]) -> Option<Vec<usize>
 /// faer's LU symbolic bounds fill by the column-intersection structure, so ONE dense row of length
 /// `m` becomes an `m`-clique. The `case_a` chopper's bordered field<->circuit system (n=36158) has
 /// a single winding row/column of 6583 entries beside rows of <= 35: faer factorized it in 4.1 s
-/// at a residual of 4.5e-9, SuperLU (dynamic fill) in 0.15 s, and the march ran 7.4x slower than on
-/// SuperLU. Eliminating the dense indices through their `k x k` Schur complement leaves the kernel
+/// at a residual of 4.5e-9, `SuperLU` (dynamic fill) in 0.15 s, and the march ran 7.4x slower than on
+/// `SuperLU`. Eliminating the dense indices through their `k x k` Schur complement leaves the kernel
 /// the purely sparse field block it is fast on, for `k` extra back-substitutions per refactor.
 ///
 /// Every public method keeps the `Kernel` contract: the pattern is checked on refactor, a

@@ -141,7 +141,7 @@ fn a_subtraction_that_overflows_is_judged_with_its_terms_scaled_first() {
     let r = pointwise_convergence(&[-1e308, 0.0], &[1e308, 0.0], 2.5, Some(1e308)).unwrap();
     assert!((r.deviation[0] - 2.0).abs() < 1e-15);
     assert_eq!(r.converged, vec![true, true]);
-    assert!(r.dropped.is_empty());
+    assert_eq!(r.dropped, [] as [usize; 0]);
 }
 
 #[test]

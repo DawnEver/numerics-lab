@@ -99,7 +99,7 @@ pub const ALPHA_CALM_STEPS: usize = 3;
 /// stationary increment on every measured case) is never met and the solve burns the whole
 /// 100-step cap: ~85 wasted iterations, ~123 s. K must OUTLAST the documented false-plateau
 /// hazard — the saturating-BH plateau that read 0.00% energy change for 20+ iterations (see
-/// [`has_converged`]) — so K = 25; it fires on case_b newton at ~iteration 39.
+/// [`has_converged`]) — so K = 25; it fires on `case_b` newton at ~iteration 39.
 pub const STAGNATION_WINDOW: usize = 25;
 
 /// How flat the increment must be across the window to count as STATIONARY (max/min).
@@ -348,12 +348,18 @@ pub trait NonlinearSystem: Sized {
 
     /// Independent fields, each storing one component vector per element/DOF.
     /// Empty means the equation supplies no additional local convergence criterion.
+    ///
+    /// # Errors
+    /// As [`Self::assemble`].
     fn local_values(&self, _state: &StateOf<Self>) -> Result<LocalFields, NonlinearError> {
         Ok(Vec::new())
     }
 
     /// Absolute inner linear tolerance, scaled to the fixed original RHS reference.
     /// A direct-only equation may ignore this policy; iterative equations consume it.
+    ///
+    /// # Errors
+    /// As [`Self::assemble`].
     fn set_linear_tolerance(&mut self, _atol: f64) -> Result<(), NonlinearError> {
         Ok(())
     }

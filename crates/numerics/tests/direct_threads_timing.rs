@@ -4,6 +4,14 @@
 //! n = 100..2000. Each cell is the median of `REPEATS` numeric refactorizations (the symbolic analysis is paid once,
 //! as in a Newton loop) plus one solve.
 
+// Test fixtures: indices and counts are small, so every cast is exact.
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss
+)]
+
 use std::time::Instant;
 
 use numerics::dense::{CholeskyOptions, DenseCholesky, DenseLu};
@@ -74,6 +82,8 @@ fn operator(side: usize, dofs: usize, nine_point: bool, skew: f64) -> Csr {
     coo.to_csr().unwrap()
 }
 
+// Mathematical notation of the linear system `A x = b`.
+#[allow(clippy::many_single_char_names, clippy::similar_names)]
 fn time_sparse(a: &Csr, par: Parallelism) -> (f64, f64) {
     let n = a.shape().0;
     let b: Vec<f64> = (0..n)

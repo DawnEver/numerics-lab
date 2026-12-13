@@ -1,4 +1,4 @@
-//! Pinned rows, mirroring `tests/unit/test_dirichlet_triplets.py`'s pin_rows half.
+//! Pinned rows, mirroring `tests/unit/test_dirichlet_triplets.py`'s `pin_rows` half.
 
 use crate::linear::constrained::pin_rows::pin_rows;
 use crate::sparse::Coo;

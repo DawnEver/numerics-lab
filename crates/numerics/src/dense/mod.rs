@@ -1,4 +1,4 @@
-//! Small DENSE kernels transcribed bit for bit from the BLAS/LAPACK that SciPy and numpy link (OpenBLAS,
+//! Small DENSE kernels transcribed bit for bit from the BLAS/LAPACK that `SciPy` and numpy link (`OpenBLAS`,
 //! SKYLAKEX), so a Rust caller reproduces a Python march to the last bit.
 //!
 //! * [`expm`](fn@expm): `scipy.linalg.expm` (Al-Mohy & Higham 2009), bit-identical up to [`expm::MAX_N`], round-off past it.

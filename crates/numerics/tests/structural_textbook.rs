@@ -158,7 +158,7 @@ fn tearing_breaks_every_cycle_and_orders_the_rest() {
     }
     // A self-loop must be torn; an acyclic graph needs no tear.
     assert_eq!(tear(&dig(1, &[(0, 0)])).tears, vec![0]);
-    assert!(tear(&dig(3, &[(2, 1), (1, 0)])).tears.is_empty());
+    assert_eq!(tear(&dig(3, &[(2, 1), (1, 0)])).tears, [] as [usize; 0]);
     assert_eq!(tear(&dig(3, &[(2, 1), (1, 0)])).order, vec![0, 1, 2]);
 }
 

@@ -1,9 +1,9 @@
-//! The complex direct solve judged against SciPy SuperLU, through the committed golden.
+//! The complex direct solve judged against `SciPy` `SuperLU`, through the committed golden.
 //!
 //! Written by `tests/unit/test_complex_linear_port_golden.py`, which separately asserts the live
 //! Python still produces it. As in `golden_linear.rs`, faer is a DIFFERENT factorization from
-//! SuperLU, so this file CHARACTERIZES: the port's solution must satisfy the system to the guard's
-//! bound, and agree with SuperLU's to [`AGREEMENT_RTOL`] (the fixtures have `kappa ~ 1e1`, so two
+//! `SuperLU`, so this file CHARACTERIZES: the port's solution must satisfy the system to the guard's
+//! bound, and agree with `SuperLU`'s to [`AGREEMENT_RTOL`] (the fixtures have `kappa ~ 1e1`, so two
 //! backward-stable factorizations agree to `~1e-15`; the bar is the real golden's `1e-8`).
 
 use numerics::linear::{solve_direct, solve_equilibrated, LinearSolveError};
@@ -11,7 +11,7 @@ use numerics::sparse::{c64, Coo, Csr, Scalar};
 use serde_json::Value;
 use std::path::PathBuf;
 
-/// Agreement with SuperLU, relative to each reference entry's modulus.
+/// Agreement with `SuperLU`, relative to each reference entry's modulus.
 const AGREEMENT_RTOL: f64 = 1e-8;
 /// The absolute leg of the agreement, in the unit of the solution entries.
 const AGREEMENT_ATOL: f64 = 1e-14;

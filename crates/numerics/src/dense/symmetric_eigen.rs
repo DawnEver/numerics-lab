@@ -138,6 +138,8 @@ pub fn pseudo_inverse_diagonal(columns: &[Vec<f64>], index: usize) -> f64 {
 ///
 /// # Errors
 /// Refuses invalid inputs, scaling outside binary64 range, and exhausted sweeps.
+// Symmetry is checked by exact equality on purpose.
+#[allow(clippy::float_cmp)]
 pub fn symmetric_eigen(
     matrix: &[f64],
     n: usize,
@@ -327,6 +329,8 @@ fn rotate_full(work: &mut [f64], vectors: &mut [f64], n: usize, p: usize, q: usi
     }
 }
 
+// Mathematical notation of the Jacobi rotation.
+#[allow(clippy::many_single_char_names, clippy::similar_names)]
 fn rotate(work: &mut [f64], vectors: &mut [f64], n: usize, p: usize, q: usize) {
     let (pp, qq, pq) = (p * n + p, q * n + q, p * n + q);
     let off = work[pq];

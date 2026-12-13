@@ -491,6 +491,8 @@ pub struct Amg {
     level_nnz: Vec<usize>,
 }
 
+// Mathematical notation of the dense Cholesky factorization.
+#[allow(clippy::many_single_char_names, clippy::similar_names)]
 fn cholesky(a: &Mat) -> Option<Vec<f64>> {
     let n = a.n_rows;
     let mut l = vec![0.0; n * n];

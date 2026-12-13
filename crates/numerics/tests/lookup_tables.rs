@@ -1,6 +1,9 @@
 //! `interp::lookup`: multilinear exactness on non-uniform 1-D/2-D/3-D grids, node values, every out-of-range
 //! option and refusal; the breakpoint table on intervals, single and repeated breakpoints.
 
+// Test fixtures: indices and counts are small, so every cast is exact.
+#![allow(clippy::cast_precision_loss)]
+
 use numerics::interp::{
     Between, BreakpointTable, LookupError, OutOfRange, RegularGrid, Side, TableOrder,
 };

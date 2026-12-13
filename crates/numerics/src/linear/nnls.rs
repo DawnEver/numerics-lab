@@ -2,8 +2,8 @@
 //!
 //! Lawson & Hanson's active-set method (*Solving Least Squares Problems*, SIAM 1995, ch. 23): grow the passive set
 //! by the column of largest dual `w = A^T (b - A x)`, solve the unconstrained problem on it, and step back along the
-//! segment to the first bound a negative component crosses. Same algorithm as SciPy, not the same floating-point
-//! program: `tests/golden_nnls.rs` holds it to round-off of SciPy's answer, degenerate columns included.
+//! segment to the first bound a negative component crosses. Same algorithm as `SciPy`, not the same floating-point
+//! program: `tests/golden_nnls.rs` holds it to round-off of `SciPy`'s answer, degenerate columns included.
 //!
 //! Each sub-problem is a Householder QR of the passive columns (dense, `m x |P|`), so this is for the small dense
 //! problems NNLS is used on (fitting non-negative weights), not a large sparse solver.
@@ -55,6 +55,12 @@ impl std::error::Error for NnlsError {}
 ///
 /// # Errors
 /// [`NnlsError`]: a shape mismatch, a non-finite input, or the iteration cap.
+// Mathematical notation of Lawson-Hanson NNLS; a dimension converts to f64 exactly.
+#[allow(
+    clippy::many_single_char_names,
+    clippy::similar_names,
+    clippy::cast_precision_loss
+)]
 pub fn nnls(
     a: &[f64],
     m: usize,
@@ -150,6 +156,8 @@ fn norm(v: &[f64]) -> f64 {
     v.iter().map(|x| x * x).sum::<f64>().sqrt()
 }
 
+// Mathematical notation of the NNLS residual `b - A x`.
+#[allow(clippy::many_single_char_names, clippy::similar_names)]
 fn residual(a: &[f64], m: usize, n: usize, x: &[f64], b: &[f64]) -> Vec<f64> {
     (0..m)
         .map(|i| b[i] - (0..n).map(|j| a[i * n + j] * x[j]).sum::<f64>())
@@ -157,6 +165,8 @@ fn residual(a: &[f64], m: usize, n: usize, x: &[f64], b: &[f64]) -> Vec<f64> {
 }
 
 /// The unconstrained least-squares solution on the passive columns (zero elsewhere), by Householder QR.
+// Mathematical notation of the NNLS passive-set solve.
+#[allow(clippy::many_single_char_names, clippy::similar_names)]
 fn passive_solve(a: &[f64], m: usize, n: usize, passive: &[bool], b: &[f64]) -> Vec<f64> {
     let cols: Vec<usize> = (0..n).filter(|&j| passive[j]).collect();
     // The passive columns, each its own vector, reduced in place to R; Q^T b alongside.
@@ -222,7 +232,7 @@ mod tests {
     #[test]
     fn no_columns_is_the_norm_of_b() {
         let s = nnls(&[], 2, 0, &[3.0, 4.0], None).expect("solves");
-        assert!(s.x.is_empty());
+        assert_eq!(s.x, [] as [f64; 0]);
         assert_eq!(s.rnorm, 5.0);
     }
 }

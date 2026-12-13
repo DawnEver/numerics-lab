@@ -1,7 +1,7 @@
 //! The FILL of a sparse direct factor, read from its symbolic analysis alone -- no numeric storage.
 //!
 //! A direct solve allocates its factor before it can report that the factor does not fit; on a
-//! shared box that allocation is the failure (MEASURED 2026-10-20, ipm_uv_tesla_3d5 sdm: an
+//! shared box that allocation is the failure (MEASURED 2026-10-20, `ipm_uv_tesla_3d5` sdm: an
 //! 806,777-unknown seed took RSS from 10.5 to 15.96 GiB inside the factor and died). The symbolic
 //! analysis is O(nnz(A)) in memory and names `nnz(L)` exactly for the ordering it chose, so a caller
 //! can refuse BEFORE allocating.

@@ -18,6 +18,9 @@ use crate::sparse::{Coo, Csr, SparseError};
 /// # Errors
 /// [`SparseError::NotSquare`], or [`SparseError::IndexOutOfBounds`] when a pinned index is
 /// outside the matrix.
+///
+/// # Panics
+/// If an index exceeds `u32::MAX`, which the source CSR's `u32` indices rule out.
 pub fn pin_rows(matrix: &Csr, pinned: &[u32]) -> Result<Csr, SparseError> {
     let (n_rows, n_cols) = matrix.shape();
     if n_rows != n_cols {
@@ -40,11 +43,19 @@ pub fn pin_rows(matrix: &Csr, pinned: &[u32]) -> Result<Csr, SparseError> {
     let (indptr, indices, values) = (matrix.indptr(), matrix.indices(), matrix.values());
     for r in 0..n_rows {
         if is_pinned[r] {
-            out.push(r as u32, r as u32, 1.0)?;
+            out.push(
+                u32::try_from(r).expect("a CSR index fits u32"),
+                u32::try_from(r).expect("a CSR index fits u32"),
+                1.0,
+            )?;
             continue;
         }
         for i in indptr[r] as usize..indptr[r + 1] as usize {
-            out.push(r as u32, indices[i], values[i])?;
+            out.push(
+                u32::try_from(r).expect("a CSR index fits u32"),
+                indices[i],
+                values[i],
+            )?;
         }
     }
     out.to_csr()

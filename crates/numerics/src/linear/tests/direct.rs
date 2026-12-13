@@ -131,6 +131,8 @@ fn a_nonsymmetric_operator_is_factorized_by_lu() {
 }
 
 #[test]
+// Mathematical notation of the linear system `A x = b`.
+#[allow(clippy::many_single_char_names, clippy::similar_names)]
 fn a_symmetric_pattern_with_one_unequal_value_is_not_taken_for_symmetric() {
     // Symmetry is VERIFIED per refactor, never inherited from the pattern: one entry moved by an
     // ulp is an unsymmetric operator and must go to LU.
@@ -146,6 +148,8 @@ fn a_symmetric_pattern_with_one_unequal_value_is_not_taken_for_symmetric() {
 }
 
 #[test]
+// Mathematical notation of the linear system `A x = b`.
+#[allow(clippy::many_single_char_names, clippy::similar_names)]
 fn a_kernel_holds_one_kind_and_releases_the_one_it_leaves() {
     // A Newton seed's first tangent (A = 0) is exactly symmetric, every later one is not. Holding
     // both kinds was MEASURED at Cholesky + LU side by side (1.0 + 1.47 GiB, n = 810,000 proxy),
@@ -206,6 +210,8 @@ fn a_symmetric_indefinite_operator_is_refused_by_cholesky_and_solved_by_lu() {
 }
 
 #[test]
+// Mathematical notation of the linear system `A x = b`.
+#[allow(clippy::many_single_char_names, clippy::similar_names)]
 fn one_indefinite_refactor_does_not_pin_the_pattern_to_lu() {
     // Issue #39: a march that meets ONE indefinite iterate must return to Cholesky on every later
     // SPD one on the same pattern. The planted control: a nonsymmetric value set still goes LU.

@@ -1,10 +1,12 @@
 //! `numerics_lab._native` — the Rust engine's Python surface.
 //!
-//! Thin glue only: NumPy arrays in, NumPy arrays out, calling [`numerics`]. No numerics live
+//! Thin glue only: `NumPy` arrays in, `NumPy` arrays out, calling [`numerics`]. No numerics live
 //! here. The sparse operator arrives as COO triplets because that is the shape
 //! `scipy.sparse.coo_matrix` hands out on the Python side, and `numerics::sparse` owns the
 //! COO -> CSR conversion.
 
+// PyO3 extracts every Python argument by value, so a borrowed signature is not available.
+#![allow(clippy::needless_pass_by_value)]
 mod amg;
 mod kernels;
 mod statistics;
@@ -35,14 +37,18 @@ use pyo3::prelude::*;
 /// reported -- so its message named a number the caller never passed. Refusing here keeps the
 /// CALLER's number in the message.
 fn narrow_index(value: i64, bound: usize, axis: &str) -> PyResult<u32> {
-    if value < 0 || value as u128 >= bound as u128 {
+    let narrowed = usize::try_from(value)
+        .ok()
+        .filter(|&v| v < bound)
+        .and_then(|v| u32::try_from(v).ok());
+    let Some(narrowed) = narrowed else {
         return Err(PyValueError::new_err(format!(
             "{axis} index {value} is outside [0, {bound}); a sparse index is narrowed to u32 on \
              the wire, so an out-of-range value would WRAP into a valid-looking index and solve \
              a different matrix"
         )));
-    }
-    Ok(value as u32)
+    };
+    Ok(narrowed)
 }
 
 /// `solve_linear_system(n_rows, n_cols, rows, cols, values, rhs, solver=None, preconditioner=None, x0=None)`
@@ -51,10 +57,13 @@ fn narrow_index(value: i64, bound: usize, axis: &str) -> PyResult<u32> {
 /// `direct` sparse LU) or a Krylov name; `preconditioner` is `jacobi` / `ilu` / `ssor`;
 /// `x0` is an optional Krylov warm start. Returns `x` as `f64[n_rows]`.
 ///
-/// Errors from the guard (a non-finite solution, a direct-solve residual that does not
+/// # Errors
+/// The guard's refusals (a non-finite solution, a direct-solve residual that does not
 /// verify, an unknown backend name) come back as `ValueError` — never a wrong `x` returned
 /// as a success.
 #[pyfunction]
+// Mathematical notation of the COO triplets `(r, c, v)` of `A x = b`.
+#[allow(clippy::many_single_char_names)]
 #[pyo3(
     name = "solve_linear_system",
     signature = (n_rows, n_cols, rows, cols, values, rhs, solver=None, preconditioner=None, x0=None)
@@ -99,7 +108,10 @@ pub fn py_solve_linear_system<'py>(
 ///
 /// Solve the `complex128` system `A @ x = rhs`, `A` as COO triplets (duplicates summed), through the
 /// guarded direct LU -- or, with `equilibrated=True`, through the symmetric Jacobi equilibrated solve.
-/// Returns `x` as `complex128[n_rows]`; a refusal of the guard is a `ValueError`.
+/// Returns `x` as `complex128[n_rows]`.
+///
+/// # Errors
+/// A malformed operator or a refusal of the guard is a `ValueError`.
 #[pyfunction]
 #[pyo3(
     name = "solve_direct_complex",
@@ -165,7 +177,7 @@ pub(crate) fn canonical_csr(
             )));
         }
         previous = offset;
-        ptr.push(offset as usize);
+        ptr.push(usize::try_from(offset).expect("checked non-negative above"));
     }
     let idx: Vec<u32> = indices
         .as_array()
@@ -187,8 +199,11 @@ pub(crate) fn canonical_csr(
     }
     let mut rows: Vec<u32> = Vec::with_capacity(idx.len());
     for r in 0..n_rows {
+        let row = u32::try_from(r).map_err(|_| {
+            PyValueError::new_err(format!("row {r} does not fit the u32 sparse index"))
+        })?;
         for _ in ptr[r]..ptr[r + 1] {
-            rows.push(r as u32);
+            rows.push(row);
         }
     }
     let coo = Coo::from_triplets(n_rows, n_cols, rows, idx.clone(), val)
@@ -213,7 +228,7 @@ pub(crate) fn canonical_csr(
 /// iterations. This class is that half held: the constructor analyses the pattern once and
 /// its `solve` pays only the numeric factorization and the triangular solve.
 ///
-/// It exists because the comparison that decides whether faer replaces SuperLU is only meaningful
+/// It exists because the comparison that decides whether faer replaces `SuperLU` is only meaningful
 /// in this shape — a wiring would hold the factorization across the loop, so a benchmark that
 /// re-analyzed per call would be measuring an implementation nobody proposes.
 ///
@@ -280,8 +295,8 @@ impl PyDirectFactorization {
     /// The split from [`Self::back_substitute`] is what lets one factor answer several
     /// right-hand sides (the held-factor Newton, the bordered field<->circuit tangent). No
     /// residual guard runs here, because there is no right-hand side yet: the caller owes it,
-    /// exactly as it owes it to SciPy's `splu`.
-    fn refactor<'py>(&mut self, values: PyReadonlyArray1<'py, f64>) -> PyResult<&'static str> {
+    /// exactly as it owes it to `SciPy`'s `splu`.
+    fn refactor(&mut self, values: PyReadonlyArray1<'_, f64>) -> PyResult<&'static str> {
         let new_values = values.as_array();
         let slot = self.csr.values_mut();
         if new_values.len() != slot.len() {
@@ -319,7 +334,9 @@ impl PyDirectFactorization {
     /// The factorization the last refactor took (`"lu"` / `"cholesky"`), or `None`.
     #[getter]
     fn kind(&self) -> Option<&'static str> {
-        self.factorization.kind().map(|k| k.as_str())
+        self.factorization
+            .kind()
+            .map(numerics::linear::direct::FactorKind::as_str)
     }
 
     /// The order of the analyzed system.
@@ -335,12 +352,15 @@ impl PyDirectFactorization {
 /// `solve_linear_system` is where an unknown name is refused.
 #[pyfunction]
 #[pyo3(name = "requires_symmetric")]
+#[must_use]
 pub fn py_requires_symmetric(name: &str) -> bool {
     requires_symmetric(name)
 }
 
 /// The extension module `numerics_lab._native`.
 #[pymodule]
+// The module's Python name is `_native`.
+#[allow(clippy::used_underscore_items)]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(py_solve_linear_system, m)?)?;
     m.add_function(wrap_pyfunction!(py_solve_direct_complex, m)?)?;

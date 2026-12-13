@@ -95,10 +95,10 @@ pub fn lattice(size: &[f64], rate: &[f64], span: f64) -> Vec<f64> {
     if span <= 0.0 {
         return vec![0.0];
     }
-    let stop = span * (1.0 - 1e-12);
+    let end = span * (1.0 - 1e-12);
     let mut points = vec![0.0];
     let mut step: Option<f64> = None;
-    while let Some(&t) = points.last().filter(|&&t| t < stop) {
+    while let Some(&t) = points.last().filter(|&&t| t < end) {
         let alive = size
             .iter()
             .zip(rate)
@@ -113,13 +113,15 @@ pub fn lattice(size: &[f64], rate: &[f64], span: f64) -> Vec<f64> {
         step = Some(next);
         points.push(t + next);
     }
-    let below = points.iter().take_while(|&&p| p < stop).count();
+    let below = points.iter().take_while(|&&p| p < end).count();
     let mut out = points[..below].to_vec();
     out.push(span);
     out
 }
 
 /// `_BARYCENTRIC`: `(-1)^i C(16, i)`.
+// Node counts convert to f64 exactly.
+#[allow(clippy::cast_precision_loss)]
 fn barycentric() -> [f64; BRACKET_NODES + 1] {
     let mut out = [0.0; BRACKET_NODES + 1];
     let mut binomial = 1.0f64;
@@ -158,6 +160,8 @@ struct Interpolant {
 }
 
 impl Interpolant {
+    // Node counts convert to f64 exactly.
+    #[allow(clippy::cast_precision_loss)]
     fn new(
         samples: [f64; BRACKET_NODES + 1],
         width: f64,
@@ -285,6 +289,8 @@ impl Propagators {
 }
 
 /// `_polished`: one exact Newton step from an interpolated zero `x`, kept inside `[0, limit]` and one node spacing.
+// Node counts convert to f64 exactly.
+#[allow(clippy::cast_precision_loss)]
 fn polished(
     system: &Dense,
     zk: &[f64],
@@ -329,6 +335,11 @@ pub struct Segment<'a> {
 }
 
 /// `(s, rows)` of the EARLIEST guard crossing in `[0, span]`, or `None`.
+///
+/// # Errors
+/// [`CrossingError::Malformed`] for an inconsistent segment, or a failure of the propagator.
+// Node counts convert to f64 exactly.
+#[allow(clippy::cast_precision_loss)]
 pub fn first_crossing(seg: &Segment<'_>) -> Result<Option<(f64, Vec<usize>)>, CrossingError> {
     let (g, n) = (seg.rows, seg.za.len());
     if g.rows == 0 {

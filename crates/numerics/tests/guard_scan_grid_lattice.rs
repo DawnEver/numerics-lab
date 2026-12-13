@@ -5,6 +5,9 @@
 //! Units: time [s], `system` [1/s]; each guard value is in the guard's own coordinate `[g]`, so the tolerance
 //! `READ_ABS_G` is in `[g]` against guards of order one.
 
+// Test fixtures: indices and counts are small, so every cast is exact.
+#![allow(clippy::cast_precision_loss)]
+
 use numerics::dense::expm::expm;
 use numerics::lti::guard_scan::{scan_crossings, AffineGuards, History, Scan};
 use std::time::Instant;
@@ -99,6 +102,8 @@ fn off_grid_reads_stay_exact() {
 }
 
 #[test]
+// Mathematical notation of the plant `y' = M y`, `g = G y`.
+#[allow(clippy::many_single_char_names, clippy::similar_names)]
 fn planted_a_wrong_step_exponential_is_caught_by_the_comparison() {
     // Propagate with E_{h'} for h' = 1.001 h: the comparison at READ_ABS_G must say NO.
     let (m, y0, g) = plant();
@@ -157,7 +162,7 @@ fn a_scan_finds_the_same_crossing_on_either_path() {
         a.time,
         b.time
     );
-    assert!(!a.crossings.is_empty());
+    assert_ne!(a.crossings, [] as [usize; 0]);
 }
 
 /// The measurement behind the option (`cargo test --release -p numerics --test guard_scan_grid_lattice -- --ignored
