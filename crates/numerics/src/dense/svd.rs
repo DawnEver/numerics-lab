@@ -4,7 +4,7 @@
 //!
 //! The matrix is given by its COLUMNS (`columns[j]` is column `j`, every column the same length), the convention of
 //! [`crate::nonlinear::levenberg_marquardt`]. Each sweep rotates every column pair `(p, q)` by the Jacobi rotation of
-//! their 2 x 2 Gram matrix ([`super::symmetric_eigen::jacobi_rotation`], the same rotation the eigen solver uses), so
+//! their 2 x 2 Gram matrix (`super::symmetric_eigen::jacobi_rotation`, the same rotation the eigen solver uses), so
 //! `A V = B` with `B`'s columns mutually orthogonal: `sigma_i = |b_i|`, `b_i = sigma_i u_i`.
 
 use super::symmetric_eigen::jacobi_rotation;
