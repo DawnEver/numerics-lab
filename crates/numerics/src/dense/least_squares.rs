@@ -109,18 +109,22 @@ impl std::error::Error for LeastSquaresError {}
 /// Solution and diagnostics of [`solve_linear_least_squares`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct LinearLeastSquaresResult {
-    /// Fitted parameter vector `x` of length `a.cols`.
+    /// Fitted parameters `X`, row-major `a.cols x k` (`k` right-hand sides; a vector when `k = 1`).
     pub coefficients: Vec<f64>,
-    /// Unweighted residuals `r_i = (A x)_i - b_i` of length `a.rows`.
+    /// Unweighted residuals `R = A X - B`, row-major `a.rows x k`.
     pub residuals: Vec<f64>,
-    /// Weighted residual Euclidean norm `||W^(1/2) (A x - b)||_2`.
+    /// Weighted residual norm `||W^(1/2) (A X - B)||_F` (Euclidean for one right-hand side).
     pub residual_norm: f64,
-    /// Coefficient of determination `R^2` (weighted when `weights` is supplied; `1.0` for constant exact fits).
+    /// Coefficient of determination `R^2`, pooled over the right-hand sides, each centred on its own mean (weighted
+    /// when `weights` is supplied; `1.0` for constant exact fits).
     pub r_squared: f64,
     /// Numerical rank of the weighted design matrix.
     pub rank: usize,
     /// Estimated 2-norm condition number (`sigma_max / sigma_min` on the retained rank; `inf` if rank is 0).
     pub condition_number: f64,
+    /// Every singular value of the weighted design, nonincreasing ([`LeastSquaresMethod::Svd`]; empty for
+    /// [`LeastSquaresMethod::Qr`]).
+    pub singular_values: Vec<f64>,
 }
 
 /// Fitted scalar correction model returned by [`fit_correction`].
@@ -177,7 +181,7 @@ fn solve_qr(
     rows: usize,
     cols: usize,
     rcond: f64,
-) -> Result<(Vec<f64>, usize, f64), LeastSquaresError> {
+) -> Result<(Vec<f64>, usize, f64, Vec<f64>), LeastSquaresError> {
     if rows < cols {
         return Err(LeastSquaresError::RankDeficient { rank: rows, cols });
     }
@@ -199,13 +203,14 @@ fn solve_qr(
     }
     let min_diag = diag.iter().copied().fold(f64::INFINITY, f64::min);
     let solved = qr.solve_lstsq(mat_b);
-    let coeffs: Vec<f64> = (0..cols).map(|col| solved[(col, 0)]).collect();
+    let k = mat_b.ncols();
+    let coeffs: Vec<f64> = (0..cols * k).map(|i| solved[(i / k, i % k)]).collect();
     let cond = if min_diag > 0.0 {
         max_diag / min_diag
     } else {
         f64::INFINITY
     };
-    Ok((coeffs, numerical_rank, cond))
+    Ok((coeffs, numerical_rank, cond, Vec::new()))
 }
 
 fn solve_svd(
@@ -214,7 +219,7 @@ fn solve_svd(
     rows: usize,
     cols: usize,
     rcond: f64,
-) -> Result<(Vec<f64>, usize, f64), LeastSquaresError> {
+) -> Result<(Vec<f64>, usize, f64, Vec<f64>), LeastSquaresError> {
     let svd = mat_a
         .thin_svd()
         .map_err(|err| LeastSquaresError::FactorFailed(format!("{err:?}")))?;
@@ -229,20 +234,24 @@ fn solve_svd(
     let cutoff = rcond * s_max;
     let mut rank = 0usize;
     let mut s_min_kept = f64::INFINITY;
-    let mut coeffs = vec![0.0; cols];
+    let k = mat_b.ncols();
+    let mut coeffs = vec![0.0; cols * k];
     if s_max > 0.0 {
         for idx in 0..thin_dim {
             let sigma = singular[idx];
             if sigma.abs() > cutoff {
                 rank += 1;
                 s_min_kept = s_min_kept.min(sigma.abs());
-                let mut ut_b = 0.0;
-                for row in 0..rows {
-                    ut_b += u_mat[(row, idx)] * mat_b[(row, 0)];
-                }
-                let scale = ut_b / sigma;
-                for col in 0..cols {
-                    coeffs[col] += v_mat[(col, idx)] * scale;
+                // One factorization for every right-hand side: x_j += v_idx (u_idx . b_j) / sigma.
+                for rhs_col in 0..k {
+                    let mut ut_b = 0.0;
+                    for row in 0..rows {
+                        ut_b += u_mat[(row, idx)] * mat_b[(row, rhs_col)];
+                    }
+                    let scale = ut_b / sigma;
+                    for col in 0..cols {
+                        coeffs[col * k + rhs_col] += v_mat[(col, idx)] * scale;
+                    }
                 }
             }
         }
@@ -252,7 +261,8 @@ fn solve_svd(
     } else {
         f64::INFINITY
     };
-    Ok((coeffs, rank, cond))
+    let singular_values = (0..thin_dim).map(|idx| singular[idx].abs()).collect();
+    Ok((coeffs, rank, cond, singular_values))
 }
 
 fn validate_sqrt_weights(
@@ -280,7 +290,11 @@ fn validate_sqrt_weights(
     }
 }
 
-/// Solve the weighted or unweighted dense linear least-squares problem `min_x ||W^(1/2)(A x - b)||_2`.
+/// Solve the weighted or unweighted dense linear least-squares problem `min_X ||W^(1/2)(A X - B)||_F`.
+///
+/// `rhs` is row-major `a.rows x k`: one right-hand side when its length is `a.rows`, `k` of them solved at once on
+/// one factorization when it is `k * a.rows`. Under [`LeastSquaresMethod::Svd`] every column is the minimum-norm
+/// solution (the pseudo-inverse applied to it) and the singular values are returned.
 ///
 /// # Errors
 /// Returns [`LeastSquaresError`] for empty systems, shape mismatches, non-finite inputs, non-positive weights,
@@ -303,9 +317,9 @@ pub fn solve_linear_least_squares(
             design.data.len()
         )));
     }
-    if rhs.len() != design.rows {
+    if rhs.is_empty() || rhs.len() % design.rows != 0 {
         return Err(LeastSquaresError::ShapeMismatch(format!(
-            "right-hand side length {} disagrees with design matrix rows {}",
+            "right-hand side length {} is not a whole number of columns of the design's {} rows",
             rhs.len(),
             design.rows
         )));
@@ -328,43 +342,42 @@ pub fn solve_linear_least_squares(
     let cols = design.cols;
     let sqrt_w = validate_sqrt_weights(weights, rows)?;
     let mut mat_a = Mat::<f64>::zeros(rows, cols);
-    let mut mat_b = Mat::<f64>::zeros(rows, 1);
+    let k = rhs.len() / rows;
+    let mut mat_b = Mat::<f64>::zeros(rows, k);
     for row in 0..rows {
         let sw = sqrt_w[row];
-        mat_b[(row, 0)] = sw * rhs[row];
+        for rhs_col in 0..k {
+            mat_b[(row, rhs_col)] = sw * rhs[row * k + rhs_col];
+        }
         for col in 0..cols {
             mat_a[(row, col)] = sw * design.data[row * cols + col];
         }
     }
 
-    let (coefficients, rank, condition_number) = match method {
+    let (coefficients, rank, condition_number, singular_values) = match method {
         LeastSquaresMethod::Qr => solve_qr(&mat_a, &mat_b, rows, cols, rcond)?,
         LeastSquaresMethod::Svd => solve_svd(&mat_a, &mat_b, rows, cols, rcond)?,
     };
 
-    let mut w_sum = 0.0;
-    let mut y_mean_w = 0.0;
-    for row in 0..rows {
-        let weight = sqrt_w[row] * sqrt_w[row];
-        w_sum += weight;
-        y_mean_w += weight * rhs[row];
-    }
-    y_mean_w /= w_sum;
-
-    let mut residuals = Vec::with_capacity(rows);
+    let w_sum: f64 = sqrt_w.iter().map(|sw| sw * sw).sum();
+    let mut residuals = vec![0.0; rows * k];
     let mut ss_res_w = 0.0;
     let mut ss_tot_w = 0.0;
-    for row in 0..rows {
-        let mut pred = 0.0;
-        for col in 0..cols {
-            pred += design.data[row * cols + col] * coefficients[col];
+    for rhs_col in 0..k {
+        let y_mean_w =
+            (0..rows).map(|row| sqrt_w[row] * sqrt_w[row] * rhs[row * k + rhs_col]).sum::<f64>() / w_sum;
+        for row in 0..rows {
+            let mut pred = 0.0;
+            for col in 0..cols {
+                pred += design.data[row * cols + col] * coefficients[col * k + rhs_col];
+            }
+            let err = pred - rhs[row * k + rhs_col];
+            residuals[row * k + rhs_col] = err;
+            let weight = sqrt_w[row] * sqrt_w[row];
+            ss_res_w += weight * err * err;
+            let diff = rhs[row * k + rhs_col] - y_mean_w;
+            ss_tot_w += weight * diff * diff;
         }
-        let err = pred - rhs[row];
-        residuals.push(err);
-        let weight = sqrt_w[row] * sqrt_w[row];
-        ss_res_w += weight * err * err;
-        let diff = rhs[row] - y_mean_w;
-        ss_tot_w += weight * diff * diff;
     }
 
     let residual_norm = ss_res_w.sqrt();
@@ -385,6 +398,7 @@ pub fn solve_linear_least_squares(
         r_squared,
         rank,
         condition_number,
+        singular_values,
     })
 }
 
