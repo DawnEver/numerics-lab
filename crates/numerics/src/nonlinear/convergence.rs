@@ -82,6 +82,70 @@ pub fn has_converged_residual(
     residual_ratio < rtol && increment_ratio(x, x_next) < rtol
 }
 
+/// The measure [`NewtonStrategy`](super::NewtonStrategy)'s relative bar `rtol_energy_pct / 100` judges each
+/// iterate by: one declared measure a caller can match to another solver's (a vendor's "solution change" or
+/// "residual" convergence type). The default is the combined [`has_converged_residual`] test.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ConvergenceMeasure {
+    /// The relative residual AND the relative increment ([`has_converged_residual`]).
+    #[default]
+    ResidualAndSolutionChange,
+    /// The relative increment `||x_next - x|| / ||x||` ([`increment_ratio`]) alone.
+    SolutionChange,
+    /// The relative residual `||r(x_next)|| / max(||r(x_0)||, ||rhs||)` alone.
+    Residual,
+}
+
+impl ConvergenceMeasure {
+    /// Every measure, in its spelling.
+    pub const WORDS: [&'static str; 3] = [
+        "residual_and_solution_change",
+        "solution_change",
+        "residual",
+    ];
+
+    /// The measure spelled `word`, or `None` for a word no measure has.
+    #[must_use]
+    pub fn from_word(word: &str) -> Option<Self> {
+        match word {
+            "residual_and_solution_change" => Some(Self::ResidualAndSolutionChange),
+            "solution_change" => Some(Self::SolutionChange),
+            "residual" => Some(Self::Residual),
+            _ => None,
+        }
+    }
+
+    /// The measure's spelling.
+    #[must_use]
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::ResidualAndSolutionChange => "residual_and_solution_change",
+            Self::SolutionChange => "solution_change",
+            Self::Residual => "residual",
+        }
+    }
+
+    /// Whether the step `x -> x_next` with relative residual `residual_ratio` is under the bar
+    /// `rtol_energy_pct / 100` by this measure.
+    #[must_use]
+    pub fn judges(
+        self,
+        x: &[f64],
+        x_next: &[f64],
+        rtol_energy_pct: f64,
+        residual_ratio: f64,
+    ) -> bool {
+        let rtol = rtol_energy_pct / 100.0;
+        match self {
+            Self::ResidualAndSolutionChange => {
+                has_converged_residual(x, x_next, rtol_energy_pct, residual_ratio)
+            }
+            Self::SolutionChange => increment_ratio(x, x_next) < rtol,
+            Self::Residual => residual_ratio < rtol,
+        }
+    }
+}
+
 /// The state-change half of the ONE rule: an equation's reported
 /// [`super::AssembledState::state_change`] (a fraction) is below `rtol_energy_pct / 100`.
 /// Combined by AND with every strategy's verdict, the stagnation break included -- a strategy

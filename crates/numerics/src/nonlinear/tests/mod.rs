@@ -366,3 +366,35 @@ fn the_default_bar_is_newton_rtol_for_a_residual_stop_and_the_fixed_point_one_ot
 mod hooks;
 mod local;
 mod regressions;
+
+// -- the convergence measure Newton's bar judges ----------------------------
+
+#[test]
+fn each_convergence_measure_judges_its_own_quantity_against_the_relative_bar() {
+    // rtol_energy_pct = 1 is the fraction 0.01. A step whose increment settled (1e-3) while the
+    // residual did not (0.5), and the converse (increment 0.5, residual 1e-4).
+    let (x, settled) = ([1.0], [1.001]);
+    let moving = [1.5];
+    assert!(ConvergenceMeasure::SolutionChange.judges(&x, &settled, 1.0, 0.5));
+    assert!(!ConvergenceMeasure::Residual.judges(&x, &settled, 1.0, 0.5));
+    assert!(!ConvergenceMeasure::ResidualAndSolutionChange.judges(&x, &settled, 1.0, 0.5));
+    assert!(ConvergenceMeasure::Residual.judges(&x, &moving, 1.0, 1e-4));
+    assert!(!ConvergenceMeasure::SolutionChange.judges(&x, &moving, 1.0, 1e-4));
+    assert!(!ConvergenceMeasure::ResidualAndSolutionChange.judges(&x, &moving, 1.0, 1e-4));
+    assert!(ConvergenceMeasure::ResidualAndSolutionChange.judges(&x, &settled, 1.0, 1e-4));
+}
+
+#[test]
+fn the_combined_measure_is_the_default_and_every_word_names_its_measure() {
+    assert_eq!(
+        SolveOptions::default().convergence,
+        ConvergenceMeasure::ResidualAndSolutionChange
+    );
+    for word in ConvergenceMeasure::WORDS {
+        assert_eq!(
+            ConvergenceMeasure::from_word(word).map(ConvergenceMeasure::word),
+            Some(word)
+        );
+    }
+    assert_eq!(ConvergenceMeasure::from_word("flux_density_change"), None);
+}

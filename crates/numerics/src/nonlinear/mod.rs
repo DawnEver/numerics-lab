@@ -39,7 +39,7 @@ pub mod roots;
 pub use budget::{with_time_budget, TimeBudgetedSystem, BUDGETED_CALLS};
 pub use convergence::{
     energy_error_pct, has_converged, has_converged_residual, increment_ratio, norm, state_settled,
-    IncrementTrend, StagnationWatch, INCREMENT_RISE_STEPS,
+    ConvergenceMeasure, IncrementTrend, StagnationWatch, INCREMENT_RISE_STEPS,
 };
 pub use local::{local_change, newton_linear_tolerance, LocalFields};
 pub use newton::{
@@ -493,6 +493,8 @@ pub struct SolveOptions {
     /// overrides one method is a delegation Rust cannot express without naming every other, and
     /// its only caller is `continuation`'s natural warm start.
     pub seed: Option<Vec<f64>>,
+    /// The measure [`NewtonStrategy`]'s relative bar judges; the energy-rule strategies keep their own rule.
+    pub convergence: ConvergenceMeasure,
 }
 
 impl Default for SolveOptions {
@@ -501,6 +503,7 @@ impl Default for SolveOptions {
             max_iter: 100,
             rtol_energy_pct: RTOL_ENERGY_PCT,
             seed: None,
+            convergence: ConvergenceMeasure::ResidualAndSolutionChange,
         }
     }
 }
