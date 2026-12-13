@@ -179,3 +179,43 @@ fn invalid_controls_and_nonfinite_current_derivatives_refuse() {
         Err(Error::NonFiniteEvaluation { iteration: 0 })
     ));
 }
+
+#[test]
+fn solution_reports_objective_scaled_decrement_for_every_stop_mode() {
+    let at_min = minimize(
+        vec![0.0],
+        CONTROLS,
+        |_| evaluation(2.0, 0.0, 4.0),
+        |_| unreachable!(),
+    )
+    .unwrap();
+    assert_eq!(at_min.stop, Stop::Converged);
+    assert_eq!(at_min.decrement, 0.0);
+
+    let stalled = minimize(
+        vec![0.0],
+        Controls {
+            relative_tolerance: 0.0,
+            ..CONTROLS
+        },
+        |_| evaluation(4.0, 2.0, 2.0),
+        |_| None,
+    )
+    .unwrap();
+    assert_eq!(stalled.stop, Stop::BacktrackLimit);
+    // step = -g/h = -1, slope = g*step = -2, decrement = -0.5 * (-2) / max(|4|, 1) = 0.25.
+    assert!((stalled.decrement - 0.25).abs() < 1e-15);
+
+    let capped = minimize::<Infallible>(
+        vec![0.0],
+        Controls {
+            max_iterations: 0,
+            ..CONTROLS
+        },
+        |_| unreachable!(),
+        |_| unreachable!(),
+    )
+    .unwrap();
+    assert_eq!(capped.stop, Stop::IterationLimit);
+    assert!(capped.decrement.is_infinite());
+}

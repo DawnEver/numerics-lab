@@ -154,3 +154,122 @@ fn an_unknown_preconditioner_is_refused_by_name() {
         "the refusal does not name the problem: {err}"
     );
 }
+
+#[test]
+fn operator_preconditioner_accelerates_krylov_and_qmr_checks_transpose() {
+    let (a, b) = super::nonsymmetric_system(16);
+    let expected = solve_linear_system(&a, &b, Some("direct"), None, None).unwrap();
+    let ilu = Preconditioner::ilu0(&a).unwrap();
+
+    let one_sided = crate::linear::OperatorPreconditioner::new(|v: &[f64]| ilu.apply(v));
+    let unprecond = Method::Gmres
+        .solve_with_operator(&a, &b, None, None)
+        .unwrap();
+    let precond = Method::Gmres
+        .solve_with_operator(&a, &b, None, Some(&one_sided))
+        .unwrap();
+    assert!(
+        precond.iterations < unprecond.iterations,
+        "operator preconditioner should reduce GMRES iterations: {} vs {}",
+        precond.iterations,
+        unprecond.iterations
+    );
+    let err_gmres: f64 = precond
+        .x
+        .iter()
+        .zip(&expected)
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0, f64::max);
+    assert!(err_gmres < 1e-8, "GMRES max error {err_gmres}");
+
+    let qmr_err = Method::Qmr
+        .solve_with_operator(&a, &b, None, Some(&one_sided))
+        .expect_err("QMR must refuse a one-sided operator preconditioner");
+    assert_eq!(qmr_err, crate::linear::KrylovFailure::MissingTranspose);
+
+    let two_sided = crate::linear::OperatorPreconditioner::with_transpose(
+        |v: &[f64]| ilu.apply(v),
+        |v: &[f64]| ilu.apply_transpose(v),
+    );
+    let qmr_ok = Method::Qmr
+        .solve_with_operator(&a, &b, None, Some(&two_sided))
+        .unwrap();
+    let err_qmr: f64 = qmr_ok
+        .x
+        .iter()
+        .zip(&expected)
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0, f64::max);
+    assert!(err_qmr < 1e-8, "QMR max error {err_qmr}");
+}
+
+#[test]
+fn low_rank_correction_preconditioner_reduces_cg_iterations_and_preserves_transpose() {
+    use crate::linear::{LinearPreconditioner, LowRankCorrectionPreconditioner};
+
+    let (a, b) = spd_system(24);
+    let n = b.len();
+    let expected = solve_linear_system(&a, &b, Some("direct"), None, None).unwrap();
+    let jacobi = Preconditioner::jacobi(&a).unwrap();
+
+    // Smooth low-frequency mode (mimicking a learned coarse correction on a 1D Laplacian).
+    let mut u = vec![0.0; n];
+    for (i, ui) in u.iter_mut().enumerate() {
+        *ui = (std::f64::consts::PI * (i + 1) as f64 / (n + 1) as f64).sin();
+    }
+    let norm_u = u.iter().map(|x| x * x).sum::<f64>().sqrt();
+    for ui in &mut u {
+        *ui /= norm_u;
+    }
+    let au = a.matvec(&u).unwrap();
+    let rayleigh: f64 = u.iter().zip(&au).map(|(x, y)| x * y).sum();
+    let corr = LowRankCorrectionPreconditioner::symmetric(
+        n,
+        Some(jacobi.clone()),
+        vec![u],
+        &[1.0 / rayleigh],
+    )
+    .unwrap();
+
+    let plain = Method::Cg
+        .solve_with_operator(&a, &b, None, Some(&jacobi))
+        .unwrap();
+    let boosted = Method::Cg
+        .solve_with_operator(&a, &b, None, Some(&corr))
+        .unwrap();
+    assert!(
+        boosted.iterations < plain.iterations,
+        "low-rank correction should reduce CG iterations: {} vs {}",
+        boosted.iterations,
+        plain.iterations
+    );
+    let max_err: f64 = boosted
+        .x
+        .iter()
+        .zip(&expected)
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0, f64::max);
+    assert!(max_err < 1e-8, "CG max error {max_err}");
+
+    // General non-symmetric correction transpose identity <M^T x, y> == <x, M y>.
+    let (an, _) = super::nonsymmetric_system(12);
+    let m = an.shape().0;
+    let ilu = Preconditioner::ilu0(&an).unwrap();
+    let left: Vec<f64> = (0..m).map(|i| 0.1 * (i as f64 + 1.0)).collect();
+    let right: Vec<f64> = (0..m).map(|i| 0.2 * (m as f64 - i as f64)).collect();
+    let gen = LowRankCorrectionPreconditioner::new(m, Some(ilu), vec![left], vec![right]).unwrap();
+    let x: Vec<f64> = (0..m).map(|i| 1.0 + 0.3 * i as f64).collect();
+    let y: Vec<f64> = (0..m).map(|i| 2.0 - 0.1 * i as f64).collect();
+    let lhs: f64 = gen
+        .apply_transpose(&x)
+        .unwrap()
+        .iter()
+        .zip(&y)
+        .map(|(a, b)| a * b)
+        .sum();
+    let rhs: f64 = x.iter().zip(gen.apply(&y)).map(|(a, b)| a * b).sum();
+    assert!(
+        (lhs - rhs).abs() <= 1e-10 * lhs.abs().max(1.0),
+        "transpose mismatch: {lhs} vs {rhs}"
+    );
+}

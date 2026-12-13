@@ -8,11 +8,16 @@
 
 mod gauss;
 mod simplex;
+pub mod trajectory;
 
 pub use gauss::{gauss_legendre, tensor_cube, tensor_square, Interval};
 pub use simplex::{
     collapsed_tetrahedron, grundmann_moeller, tetrahedron_of_degree, triangle_of_degree,
     SimplexRule,
+};
+pub use trajectory::{
+    cumulative_trajectory, integrate_trajectory, trajectory_rms, StepQuadratureRule,
+    TrajectoryQuadratureError,
 };
 
 /// A selectable rule family; the `order` passed to [`rule`] means what the variant says.
