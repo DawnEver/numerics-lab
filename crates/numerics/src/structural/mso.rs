@@ -163,13 +163,21 @@ fn touched_col_count(graph: &Bipartite, subset: &[usize]) -> usize {
 ///
 /// Every returned subset `M` satisfies `M = M+`, structural redundancy `|M| - |V(M)| == 1`, and has no
 /// proper non-empty overdetermined subset (Krysander, Aslund & Nyberg 2008). Enumeration stops with
-/// [`StructureError::SearchLimitExceeded`] if more than `max_sets.unwrap_or(DEFAULT_MAX_MSO_SETS)` distinct MSO sets
-/// would be collected.
+/// [`StructureError::SearchLimitExceeded`] if more than `limit = max_sets.unwrap_or(DEFAULT_MAX_MSO_SETS)` distinct
+/// MSO sets would be collected, or if the branch-and-prune stack visits more than `limit.saturating_mul(64).max(16)`
+/// PSO frames (bounding exponential search on high-redundancy blocks even before MSOs are emitted).
 ///
 /// # Errors
-/// Returns [`StructureError::SearchLimitExceeded`] when the MSO count exceeds the configured cap.
-pub fn mso_sets(graph: &Bipartite, max_sets: Option<usize>) -> Result<Vec<Vec<usize>>, StructureError> {
+/// Returns [`StructureError::SearchLimitExceeded`] when the MSO count or visited-frame budget exceeds its cap.
+pub fn mso_sets(
+    graph: &Bipartite,
+    max_sets: Option<usize>,
+) -> Result<Vec<Vec<usize>>, StructureError> {
+    const VISITS_PER_SET: usize = 64;
+    const MIN_VISIT_BUDGET: usize = 16;
+
     let limit = max_sets.unwrap_or(DEFAULT_MAX_MSO_SETS);
+    let visit_limit = limit.saturating_mul(VISITS_PER_SET).max(MIN_VISIT_BUDGET);
     let all_rows: Vec<usize> = (0..graph.n_rows()).collect();
     let root = overdetermined_rows(graph, &all_rows);
     if root.is_empty() {
@@ -179,8 +187,17 @@ pub fn mso_sets(graph: &Bipartite, max_sets: Option<usize>) -> Result<Vec<Vec<us
     let mut found: BTreeSet<Vec<usize>> = BTreeSet::new();
     // Iterative stack frames: (current PSO equation set M, required rows R that must stay in M).
     let mut stack: Vec<(Vec<usize>, HashSet<usize>)> = vec![(root, HashSet::new())];
+    let mut visited: usize = 0;
 
     while let Some((current, mut required)) = stack.pop() {
+        visited += 1;
+        if visited > visit_limit {
+            return Err(StructureError::SearchLimitExceeded {
+                search: "mso_sets",
+                limit: visit_limit,
+                door: "pass a larger max_sets cap or decompose the overdetermined block",
+            });
+        }
         let cols = touched_col_count(graph, &current);
         let redundancy = current.len().saturating_sub(cols);
         if redundancy == 0 {

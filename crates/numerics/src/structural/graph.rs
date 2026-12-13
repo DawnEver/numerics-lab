@@ -67,7 +67,7 @@ impl fmt::Display for StructureError {
                 door,
             } => write!(
                 f,
-                "{search} exceeded its exact search cap of {limit} subsets -- {door}"
+                "{search} exceeded its exact search cap of {limit} items -- {door}"
             ),
         }
     }
