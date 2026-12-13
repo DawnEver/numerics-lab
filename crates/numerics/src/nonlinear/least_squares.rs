@@ -146,8 +146,13 @@ pub fn dogleg_point(
     if norm(gauss_newton) <= region {
         return gauss_newton.to_vec();
     }
+    let gradient_norm = norm(gradient);
+    if region <= 0.0 || gradient_norm == 0.0 {
+        // No room to move, or no descent direction outside the Gauss-Newton step: the zero step, which the caller
+        // reads as a stall.
+        return vec![0.0; gauss_newton.len()];
+    }
     if norm(cauchy) >= region {
-        let gradient_norm = norm(gradient);
         return gradient
             .iter()
             .map(|c| -region * c / gradient_norm)
@@ -402,6 +407,18 @@ mod tests {
         assert_eq!(
             dogleg_point(&[3.0, 4.0], &[3.0, 0.0], &[-1.0, 0.0], 2.0),
             vec![2.0, 0.0]
+        );
+    }
+
+    #[test]
+    fn dogleg_point_is_the_zero_step_without_a_region_or_a_gradient() {
+        assert_eq!(
+            dogleg_point(&[3.0, 4.0], &[0.0, 0.0], &[0.0, 0.0], 0.0),
+            vec![0.0, 0.0]
+        );
+        assert_eq!(
+            dogleg_point(&[3.0, 4.0], &[0.5, 0.0], &[-1.0, 0.0], -1.0),
+            vec![0.0, 0.0]
         );
     }
 }
