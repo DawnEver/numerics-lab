@@ -97,7 +97,9 @@ fn higher_order_derivatives_match_finite_differences() {
 fn greville_abscissae_reproduce_the_identity_function_exactly() {
     let basis = BSplineBasis::new(
         3,
-        vec![-1.0, -1.0, -1.0, -1.0, -0.2, 0.3, 0.3, 1.5, 2.0, 2.0, 2.0, 2.0],
+        vec![
+            -1.0, -1.0, -1.0, -1.0, -0.2, 0.3, 0.3, 1.5, 2.0, 2.0, 2.0, 2.0,
+        ],
     )
     .expect("valid basis");
     let greville = basis.greville_abscissae();
@@ -116,11 +118,11 @@ fn greville_abscissae_reproduce_the_identity_function_exactly() {
             .enumerate()
             .map(|(j, &[_, dn])| dn * greville[first + j])
             .sum();
-        assert!((val - u).abs() < 1e-14, "linear reproduction at u={u}: {val}");
         assert!(
-            (slope - 1.0).abs() < 1e-13,
-            "unit slope at u={u}: {slope}"
+            (val - u).abs() < 1e-14,
+            "linear reproduction at u={u}: {val}"
         );
+        assert!((slope - 1.0).abs() < 1e-13, "unit slope at u={u}: {slope}");
     }
 }
 
@@ -179,15 +181,9 @@ fn rational_quarter_circle_reproduces_radius_and_derivatives() {
 
 #[test]
 fn boehm_knot_insertion_preserves_curve_identically() {
-    let basis = BSplineBasis::clamped_from_breaks(3, Some(2), &[0.0, 0.4, 1.0])
-        .expect("C^2 cubic basis");
-    let controls = [
-        [0.0, 0.0],
-        [0.2, 0.5],
-        [0.6, 0.4],
-        [0.8, -0.2],
-        [1.0, 0.1],
-    ];
+    let basis =
+        BSplineBasis::clamped_from_breaks(3, Some(2), &[0.0, 0.4, 1.0]).expect("C^2 cubic basis");
+    let controls = [[0.0, 0.0], [0.2, 0.5], [0.6, 0.4], [0.8, -0.2], [1.0, 0.1]];
     assert_eq!(basis.count(), controls.len());
 
     let (refined1, op1) = basis.insert_knot(0.25).expect("insert 0.25");

@@ -447,11 +447,7 @@ impl BSplineBasis {
         // Denominator derivatives W^{(k)} = sum_j N_j^{(k)} w_j.
         let mut w_ders = vec![0.0; max_order + 1];
         for k in 0..=max_order {
-            w_ders[k] = nders[k]
-                .iter()
-                .zip(local_w)
-                .map(|(&nk, &w)| nk * w)
-                .sum();
+            w_ders[k] = nders[k].iter().zip(local_w).map(|(&nk, &w)| nk * w).sum();
         }
         let inv_w0 = 1.0 / w_ders[0];
 
