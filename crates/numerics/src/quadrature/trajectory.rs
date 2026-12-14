@@ -2,16 +2,19 @@
 //!
 //! Supports selectable integration rules ([`StepQuadratureRule`]) for total integral, cumulative
 //! antiderivative, and root-mean-square reductions over arbitrary strictly increasing time grids.
-//! Uses Neumaier compensated summation so long trajectories with small increments keep accuracy.
+//! Uses [`crate::neumaier_add`] compensated summation so long trajectories with small increments
+//! keep accuracy.
 
 use std::fmt;
 
-/// Every way trajectory quadrature can refuse its input.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+use crate::neumaier_add;
+
+/// Every way trajectory quadrature can refuse its input or reduction.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TrajectoryQuadratureError {
     /// `times` and `values` do not have the same length.
     ShapeMismatch { times: usize, values: usize },
-    /// Too few sample points for the requested reduction.
+    /// Too few sample points for the requested rule.
     TooFewSamples { required: usize, got: usize },
     /// `times` is not strictly increasing (`times[index] <= times[index - 1]`).
     NonMonotonicTime { index: usize },
@@ -19,6 +22,12 @@ pub enum TrajectoryQuadratureError {
     NonFiniteInput { kind: &'static str, index: usize },
     /// Total time span `t_last - t_first` overflows `f64`.
     NonFiniteSpan,
+    /// Mean-square energy integral came out negative (possible for non-uniform Simpson when adjacent
+    /// step widths differ by more than a factor of 2, producing negative endpoint weights).
+    NegativeMeanSquare {
+        rule: StepQuadratureRule,
+        value: f64,
+    },
 }
 
 impl fmt::Display for TrajectoryQuadratureError {
@@ -40,6 +49,11 @@ impl fmt::Display for TrajectoryQuadratureError {
                 write!(f, "non-finite {kind} at index {index}")
             }
             Self::NonFiniteSpan => f.write_str("trajectory time span is not finite"),
+            Self::NegativeMeanSquare { rule, value } => write!(
+                f,
+                "mean square under {rule:?} is negative ({value:.3e}) due to negative non-uniform \
+                 quadrature weights; use StepQuadratureRule::Trapezoidal for guaranteed non-negativity"
+            ),
         }
     }
 }
@@ -49,29 +63,41 @@ impl std::error::Error for TrajectoryQuadratureError {}
 /// Selectable integration rule over a sampled trajectory `(t_k, y_k)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum StepQuadratureRule {
-    /// Left-endpoint Riemann sum: `sum y_k * (t_{k+1} - t_k)`. Exact for constants.
+    /// Left-endpoint Riemann sum: `sum y_k * (t_{k+1} - t_k)`. Exact for constants (`n >= 2`).
     LeftRectangle,
-    /// Right-endpoint Riemann sum: `sum y_{k+1} * (t_{k+1} - t_k)`. Exact for constants.
+    /// Right-endpoint Riemann sum: `sum y_{k+1} * (t_{k+1} - t_k)`. Exact for constants (`n >= 2`).
     RightRectangle,
-    /// Composite trapezoidal rule: `sum 0.5 * (y_k + y_{k+1}) * (t_{k+1} - t_k)`. Exact for degree <= 1.
+    /// Composite trapezoidal rule: `sum 0.5 * (y_k + y_{k+1}) * (t_{k+1} - t_k)`.
+    /// Exact for degree <= 1 (`n >= 2`); always has non-negative weights.
     #[default]
     Trapezoidal,
     /// Composite non-uniform quadratic Simpson rule over 3-point panels `(t_k, t_{k+1}, t_{k+2})`.
-    /// Exact for polynomials of degree <= 2 on arbitrary non-uniform grids for any `n >= 3`
-    /// (falling back to trapezoidal when `n == 2`).
+    /// Requires `n >= 3` samples (refuses `n < 3`). Exact for polynomials of degree <= 2 on
+    /// arbitrary non-uniform grids (and degree <= 3 only on uniform grids). Note that endpoint
+    /// weights become negative when adjacent step widths differ by more than a factor of 2.
     Simpson,
 }
 
-fn validate_trajectory(times: &[f64], values: &[f64]) -> Result<(), TrajectoryQuadratureError> {
+fn validate_trajectory(
+    times: &[f64],
+    values: &[f64],
+    rule: StepQuadratureRule,
+) -> Result<(), TrajectoryQuadratureError> {
     if times.len() != values.len() {
         return Err(TrajectoryQuadratureError::ShapeMismatch {
             times: times.len(),
             values: values.len(),
         });
     }
-    if times.len() < 2 {
+    let required = match rule {
+        StepQuadratureRule::Simpson => 3,
+        StepQuadratureRule::LeftRectangle
+        | StepQuadratureRule::RightRectangle
+        | StepQuadratureRule::Trapezoidal => 2,
+    };
+    if times.len() < required {
         return Err(TrajectoryQuadratureError::TooFewSamples {
-            required: 2,
+            required,
             got: times.len(),
         });
     }
@@ -98,17 +124,6 @@ fn validate_trajectory(times: &[f64], values: &[f64]) -> Result<(), TrajectoryQu
         }
     }
     Ok(())
-}
-
-/// Neumaier compensated accumulation step.
-fn neumaier_add(sum: &mut f64, comp: &mut f64, term: f64) {
-    let next = *sum + term;
-    if sum.abs() >= term.abs() {
-        *comp += (*sum - next) + term;
-    } else {
-        *comp += (term - next) + *sum;
-    }
-    *sum = next;
 }
 
 /// Exact integral of the unique quadratic interpolating `(t0, y0), (t1, y1), (t2, y2)` over `[t0, t2]`
@@ -140,13 +155,14 @@ fn quadratic_leading_subinterval(h0: f64, h1: f64, y0: f64, y1: f64, y2: f64) ->
 /// Integrate `values(times)` over `[times[0], times[n - 1]]` using `rule`.
 ///
 /// # Errors
-/// Refuses mismatched lengths, fewer than 2 points, non-increasing times, or non-finite entries.
+/// Refuses mismatched lengths, too few samples (`< 3` for [`StepQuadratureRule::Simpson`], `< 2`
+/// otherwise), non-increasing times, or non-finite entries.
 pub fn integrate_trajectory(
     times: &[f64],
     values: &[f64],
     rule: StepQuadratureRule,
 ) -> Result<f64, TrajectoryQuadratureError> {
-    validate_trajectory(times, values)?;
+    validate_trajectory(times, values, rule)?;
     let n = times.len();
     let mut sum = 0.0_f64;
     let mut comp = 0.0_f64;
@@ -173,10 +189,6 @@ pub fn integrate_trajectory(
             }
         }
         StepQuadratureRule::Simpson => {
-            if n == 2 {
-                let dt = times[1] - times[0];
-                return Ok(0.5 * (values[0] + values[1]) * dt);
-            }
             let mut k = 0usize;
             while k + 2 < n {
                 let h0 = times[k + 1] - times[k];
@@ -208,7 +220,7 @@ pub fn integrate_trajectory(
 
 /// Cumulative integral `I[k] = integral_{t_0}^{t_k} y(t) dt` at every sample point (`I[0] = 0`).
 ///
-/// For [`StepQuadratureRule::Simpson`] with `n >= 3`, every even-index entry `I[2m]` equals the
+/// For [`StepQuadratureRule::Simpson`] (`n >= 3`), every even-index entry `I[2m]` equals the
 /// composite Simpson integral up to `t_{2m}`, and each odd-index entry uses the quadratic through
 /// its enclosing 3-point panel so all entries are exact for polynomials of degree <= 2.
 ///
@@ -219,7 +231,7 @@ pub fn cumulative_trajectory(
     values: &[f64],
     rule: StepQuadratureRule,
 ) -> Result<Vec<f64>, TrajectoryQuadratureError> {
-    validate_trajectory(times, values)?;
+    validate_trajectory(times, values, rule)?;
     let n = times.len();
     let mut out = Vec::with_capacity(n);
     out.push(0.0);
@@ -251,10 +263,6 @@ pub fn cumulative_trajectory(
             }
         }
         StepQuadratureRule::Simpson => {
-            if n == 2 {
-                out.push(0.5 * (values[0] + values[1]) * (times[1] - times[0]));
-                return Ok(out);
-            }
             let mut k = 0usize;
             while k + 2 < n {
                 let h0 = times[k + 1] - times[k];
@@ -292,17 +300,26 @@ pub fn cumulative_trajectory(
 /// `sqrt((1 / (t_last - t_first)) * integral y(t)^2 dt)`.
 ///
 /// # Errors
-/// As [`integrate_trajectory`].
+/// As [`integrate_trajectory`], plus [`TrajectoryQuadratureError::NegativeMeanSquare`] when a rule
+/// with negative weights (such as non-uniform [`StepQuadratureRule::Simpson`] with `h1 > 2 h0`)
+/// produces a negative mean-square estimate instead of clamping silently.
 pub fn trajectory_rms(
     times: &[f64],
     values: &[f64],
     rule: StepQuadratureRule,
 ) -> Result<f64, TrajectoryQuadratureError> {
-    validate_trajectory(times, values)?;
+    validate_trajectory(times, values, rule)?;
     let squared: Vec<f64> = values.iter().map(|&v| v * v).collect();
     let span = times[times.len() - 1] - times[0];
     let energy = integrate_trajectory(times, &squared, rule)?;
-    Ok((energy / span).max(0.0).sqrt())
+    let mean_sq = energy / span;
+    if mean_sq < 0.0 {
+        return Err(TrajectoryQuadratureError::NegativeMeanSquare {
+            rule,
+            value: mean_sq,
+        });
+    }
+    Ok(mean_sq.sqrt())
 }
 
 #[cfg(test)]
@@ -312,7 +329,6 @@ mod tests {
 
     #[test]
     fn non_uniform_simpson_is_exact_for_quadratics_on_both_odd_and_even_grids() {
-        // Non-uniform grids with odd (5) and even (6) sample counts.
         for times in [
             vec![0.0, 0.15, 0.5, 1.1, 2.0],
             vec![0.0, 0.1, 0.45, 0.9, 1.35, 2.0],
@@ -342,15 +358,60 @@ mod tests {
     }
 
     #[test]
+    fn non_uniform_simpson_is_not_exact_on_a_cubic() {
+        // On a non-uniform 3-point panel [0, 0.2, 1.0], the cubic error does not cancel as it
+        // does on a uniform panel: exact integral of t^3 on [0, 1] is 0.25.
+        let times = [0.0, 0.2, 1.0];
+        let cubic: Vec<f64> = times.iter().map(|&t| t * t * t).collect();
+        let got = integrate_trajectory(&times, &cubic, StepQuadratureRule::Simpson).expect("cubic");
+        let err = (got - 0.25).abs();
+        assert!(
+            err > 1e-2,
+            "non-uniform Simpson should not be exact on a cubic; got {got} (err={err:.3e})"
+        );
+    }
+
+    #[test]
+    fn observed_convergence_orders_on_halving_sine_grids() {
+        // Exact integral of sin(t) over [0, 1] is 1 - cos(1).
+        let exact = 1.0 - 1.0_f64.cos();
+        let grid_err = |n_intervals: usize, rule: StepQuadratureRule| -> f64 {
+            #[allow(clippy::cast_precision_loss)]
+            let times: Vec<f64> = (0..=n_intervals)
+                .map(|k| k as f64 / n_intervals as f64)
+                .collect();
+            let values: Vec<f64> = times.iter().map(|&t| t.sin()).collect();
+            (integrate_trajectory(&times, &values, rule).expect("integrate") - exact).abs()
+        };
+
+        let cases = [
+            (StepQuadratureRule::LeftRectangle, 0.95),
+            (StepQuadratureRule::RightRectangle, 0.95),
+            (StepQuadratureRule::Trapezoidal, 1.95),
+            (StepQuadratureRule::Simpson, 3.9),
+        ];
+        for (rule, min_order) in cases {
+            let e1 = grid_err(16, rule);
+            let e2 = grid_err(32, rule);
+            let e3 = grid_err(64, rule);
+            let order1 = (e1 / e2).log2();
+            let order2 = (e2 / e3).log2();
+            assert!(
+                order1 >= min_order && order2 >= min_order,
+                "{rule:?}: expected order >= {min_order}, observed {order1:.2}, {order2:.2} \
+                 (errors {e1:.3e}, {e2:.3e}, {e3:.3e})"
+            );
+        }
+    }
+
+    #[test]
     fn trapezoidal_and_rectangle_rules_match_exact_polynomials_and_sine_rms() {
         let times = vec![0.0, 0.3, 1.0, 2.5];
         let linear: Vec<f64> = times.iter().map(|&t| 4.0 * t + 1.0).collect();
-        // Exact integral of 4t + 1 over [0, 2.5] = 2 * 6.25 + 2.5 = 15.0.
         let trap = integrate_trajectory(&times, &linear, StepQuadratureRule::Trapezoidal)
             .expect("trapezoidal");
         assert!((trap - 15.0).abs() < 1e-13);
 
-        // Constant function exact for LeftRectangle and RightRectangle.
         let constant = vec![7.0; times.len()];
         assert!(
             (integrate_trajectory(&times, &constant, StepQuadratureRule::LeftRectangle)
@@ -367,7 +428,6 @@ mod tests {
                 < 1e-13
         );
 
-        // Sinusoid RMS over one full period equals amplitude / sqrt(2).
         let n = 101usize;
         let t_sine: Vec<f64> = (0..n)
             .map(|k| {
@@ -388,7 +448,7 @@ mod tests {
     }
 
     #[test]
-    fn refuses_malformed_trajectories() {
+    fn refuses_malformed_trajectories_short_simpson_and_negative_rms() {
         assert!(matches!(
             integrate_trajectory(&[0.0, 1.0], &[1.0], StepQuadratureRule::Trapezoidal),
             Err(TrajectoryQuadratureError::ShapeMismatch {
@@ -401,6 +461,20 @@ mod tests {
             Err(TrajectoryQuadratureError::TooFewSamples {
                 required: 2,
                 got: 1
+            })
+        ));
+        assert!(matches!(
+            integrate_trajectory(&[0.0, 1.0], &[1.0, 2.0], StepQuadratureRule::Simpson),
+            Err(TrajectoryQuadratureError::TooFewSamples {
+                required: 3,
+                got: 2
+            })
+        ));
+        assert!(matches!(
+            cumulative_trajectory(&[0.0, 1.0], &[1.0, 2.0], StepQuadratureRule::Simpson),
+            Err(TrajectoryQuadratureError::TooFewSamples {
+                required: 3,
+                got: 2
             })
         ));
         assert!(matches!(
@@ -422,5 +496,24 @@ mod tests {
                 index: 1
             })
         ));
+
+        // Non-uniform Simpson with h1 = 3 > 2*h0 gives w0 = -1/6 < 0 -> negative mean square refused.
+        let rms_err = trajectory_rms(
+            &[0.0, 1.0, 4.0],
+            &[1.0, 0.0, 0.0],
+            StepQuadratureRule::Simpson,
+        )
+        .expect_err("negative Simpson mean square must refuse");
+        assert!(matches!(
+            rms_err,
+            TrajectoryQuadratureError::NegativeMeanSquare {
+                rule: StepQuadratureRule::Simpson,
+                value,
+            } if value < 0.0
+        ));
+        assert!(
+            rms_err.to_string().contains("Trapezoidal"),
+            "error should recommend Trapezoidal: {rms_err}"
+        );
     }
 }

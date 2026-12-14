@@ -72,20 +72,18 @@ fn bdf2_refuses_unstable_variable_step_ratios_and_accepts_stable_ones() {
         h: Some(4.0),
     };
     let err = Bdf2.prepare(&counterexample, 12.0, 16.0).unwrap_err();
-    match err {
+    assert!(matches!(
+        err,
         IntegratorError::UnstableStepRatio {
             dt,
             previous,
             ratio,
             max_ratio,
-        } => {
-            assert_eq!(dt, 12.0);
-            assert_eq!(previous, 4.0);
-            assert!((ratio - 3.0).abs() < TOL);
-            assert_eq!(max_ratio, BDF2_MAX_STEP_RATIO);
-        }
-        other => panic!("expected UnstableStepRatio, got {other:?}"),
-    }
+        } if dt == 12.0
+            && previous == 4.0
+            && (ratio - 3.0).abs() < TOL
+            && max_ratio == BDF2_MAX_STEP_RATIO
+    ));
 
     // Exact stability boundary r = 1 + sqrt(2) is also refused.
     let unit = IntegratorState {

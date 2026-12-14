@@ -25,3 +25,20 @@ pub mod spectral;
 pub mod statistics;
 pub mod structural;
 pub mod weights;
+
+/// Single Neumaier compensated-summation step retaining small terms after large cancellations.
+///
+/// Leaves `comp` untouched if `sum + term` overflows so callers that rely on non-finite
+/// propagation still observe the non-finite sum.
+pub(crate) fn neumaier_add(sum: &mut f64, comp: &mut f64, term: f64) {
+    let previous = *sum;
+    let next = previous + term;
+    if next.is_finite() {
+        *comp += if previous.abs() >= term.abs() {
+            (previous - next) + term
+        } else {
+            (term - next) + previous
+        };
+    }
+    *sum = next;
+}

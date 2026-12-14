@@ -181,7 +181,7 @@ fn invalid_controls_and_nonfinite_current_derivatives_refuse() {
 }
 
 #[test]
-fn solution_reports_objective_scaled_decrement_for_every_stop_mode() {
+fn solution_reports_distinct_decrement_and_gradient_energy_across_stop_modes() {
     let at_min = minimize(
         vec![0.0],
         CONTROLS,
@@ -190,7 +190,8 @@ fn solution_reports_objective_scaled_decrement_for_every_stop_mode() {
     )
     .unwrap();
     assert_eq!(at_min.stop, Stop::Converged);
-    assert_eq!(at_min.decrement, 0.0);
+    assert_eq!(at_min.scaled_half_decrement_sq, Some(0.0));
+    assert_eq!(at_min.scaled_gradient_energy, Some(0.0));
 
     let stalled = minimize(
         vec![0.0],
@@ -203,8 +204,24 @@ fn solution_reports_objective_scaled_decrement_for_every_stop_mode() {
     )
     .unwrap();
     assert_eq!(stalled.stop, Stop::BacktrackLimit);
-    // step = -g/h = -1, slope = g*step = -2, decrement = -0.5 * (-2) / max(|4|, 1) = 0.25.
-    assert!((stalled.decrement - 0.25).abs() < 1e-15);
+    // step = -g/h = -1, slope = g*step = -2 -> -0.5 * (-2) / max(|4|, 1) = 0.25.
+    assert!((stalled.scaled_half_decrement_sq.unwrap() - 0.25).abs() < 1e-15);
+    assert!((stalled.scaled_gradient_energy.unwrap() - 0.25).abs() < 1e-15);
+
+    let no_descent = minimize(
+        vec![0.0],
+        Controls {
+            maximum_relative_shift: 0.5,
+            ..CONTROLS
+        },
+        |_| evaluation(4.0, 2.0, -2.0),
+        |_| unreachable!(),
+    )
+    .unwrap();
+    assert_eq!(no_descent.stop, Stop::DescentLimit);
+    assert_eq!(no_descent.scaled_half_decrement_sq, None);
+    // 0.5 * 2^2 / (|-2| * max(|4|, 1)) = 2 / 8 = 0.25.
+    assert!((no_descent.scaled_gradient_energy.unwrap() - 0.25).abs() < 1e-15);
 
     let capped = minimize::<Infallible>(
         vec![0.0],
@@ -217,5 +234,6 @@ fn solution_reports_objective_scaled_decrement_for_every_stop_mode() {
     )
     .unwrap();
     assert_eq!(capped.stop, Stop::IterationLimit);
-    assert!(capped.decrement.is_infinite());
+    assert_eq!(capped.scaled_half_decrement_sq, None);
+    assert_eq!(capped.scaled_gradient_energy, None);
 }

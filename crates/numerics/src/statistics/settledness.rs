@@ -107,12 +107,12 @@ pub fn cycle_envelope(
 /// into fast edges, and a bare sample mean would weight those edges far beyond their duration.
 #[must_use]
 pub fn time_weighted_mean(times: &[f64], samples: &[f64]) -> f64 {
-    let area: f64 = times
-        .windows(2)
-        .zip(samples.windows(2))
-        .map(|(t, y)| 0.5 * (t[1] - t[0]) * (y[0] + y[1]))
-        .sum();
-    area / (times[times.len() - 1] - times[0])
+    crate::quadrature::integrate_trajectory(
+        times,
+        samples,
+        crate::quadrature::StepQuadratureRule::Trapezoidal,
+    )
+    .map_or(f64::NAN, |area| area / (times[times.len() - 1] - times[0]))
 }
 
 /// The spread (peak-to-peak) of consecutive `block_periods`-period block means, each duration-weighted,

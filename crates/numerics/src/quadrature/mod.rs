@@ -1,5 +1,7 @@
-//! Quadrature rules on reference domains: Gauss-Legendre on an interval, its tensor products on the square and
-//! cube, and symmetric rules on the triangle and tetrahedron.
+//! Quadrature rules on reference domains and step quadrature over sampled trajectories:
+//! Gauss-Legendre on an interval, its tensor products on the square and cube, symmetric rules on
+//! the triangle and tetrahedron, and composite trajectory integration ([`trajectory`]) over
+//! arbitrary non-uniform time grids.
 //!
 //! Only the rules live here; mapping a rule onto a physical element (Jacobians, element geometry) belongs to the
 //! caller. Every rule states its domain explicitly: [`Interval`] picks `[-1, 1]` or `[0, 1]`, and a

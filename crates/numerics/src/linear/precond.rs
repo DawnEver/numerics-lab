@@ -20,7 +20,7 @@
 //! is the property under test, and it is stated here rather than left for a reader to infer from
 //! a count that does not match.
 
-use crate::sparse::{Csr, SparseError};
+use crate::sparse::{Csr, Scalar, SparseError};
 use std::collections::BTreeMap;
 
 /// SSOR relaxation factor.
@@ -409,17 +409,29 @@ impl Preconditioner {
 
 /// Linear preconditioner interface accepted by every Krylov method in [`crate::linear::krylov`].
 ///
-/// Built-in matrix factorizations ([`Preconditioner`]) implement this trait alongside caller-supplied
-/// matrix-free or data-driven operators ([`OperatorPreconditioner`], [`LowRankCorrectionPreconditioner`]).
-/// Returning `None` from [`LinearPreconditioner::apply_transpose`] is valid for methods that never
-/// touch `M^{-T}` (`cg`, `minres`, `gmres`, `bicgstab`); `qmr` refuses such an operator cleanly.
-pub trait LinearPreconditioner {
+/// Generic over [`Scalar`] (defaulting to `f64`) so both real and complex Krylov solves share one
+/// preconditioner seam. Built-in matrix factorizations ([`Preconditioner`]) implement
+/// `LinearPreconditioner<f64>` alongside caller-supplied matrix-free or data-driven operators
+/// ([`OperatorPreconditioner`], [`LowRankCorrectionPreconditioner`]), while multi-scalar operators
+/// such as [`crate::linear::subspace_correction::SubspaceCorrection`] implement it for every
+/// [`Scalar`]. Returning `None` from [`LinearPreconditioner::apply_transpose`] is valid for methods
+/// that never touch `M^{-T}` (`cg`, `minres`, `gmres`, `bicgstab`); `qmr` refuses such an operator
+/// cleanly.
+pub trait LinearPreconditioner<T: Scalar = f64> {
     /// Apply `M^{-1} v`.
-    fn apply(&self, v: &[f64]) -> Vec<f64>;
+    fn apply(&self, v: &[T]) -> Vec<T>;
 
     /// Apply `M^{-T} v`, if the transpose action is defined.
-    fn apply_transpose(&self, _v: &[f64]) -> Option<Vec<f64>> {
+    fn apply_transpose(&self, _v: &[T]) -> Option<Vec<T>> {
         None
+    }
+
+    /// Fallible application `M^{-1} v` for preconditioners backed by an internal solve.
+    ///
+    /// # Errors
+    /// Human-readable description of why the preconditioner action refused.
+    fn try_apply(&self, v: &[T]) -> Result<Vec<T>, String> {
+        Ok(self.apply(v))
     }
 }
 

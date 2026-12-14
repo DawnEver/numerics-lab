@@ -231,42 +231,21 @@ impl Mat {
         }
     }
 
-    /// `self @ other` (Gustavson), columns ascending; exact zeros are kept as the pattern says.
+    fn to_csr(&self) -> Csr {
+        #[allow(clippy::cast_possible_truncation)]
+        let indptr = self.ptr.iter().map(|&p| p as u32).collect();
+        #[allow(clippy::cast_possible_truncation)]
+        let indices = self.idx.iter().map(|&i| i as u32).collect();
+        Csr::from_raw_parts(self.n_rows, self.n_cols, indptr, indices, self.val.clone())
+    }
+
+    /// `self @ other`, delegated to [`Csr::matmul`] (single Gustavson sparse-product owner).
     fn matmul(&self, other: &Self) -> Self {
-        let mut ptr = Vec::with_capacity(self.n_rows + 1);
-        ptr.push(0);
-        let (mut idx, mut val) = (Vec::new(), Vec::new());
-        let mut acc = vec![0.0; other.n_cols];
-        let mut seen = vec![usize::MAX; other.n_cols];
-        let mut touched = Vec::new();
-        for i in 0..self.n_rows {
-            touched.clear();
-            let (cols, vals) = self.row(i);
-            for (&k, &a) in cols.iter().zip(vals) {
-                let (ocols, ovals) = other.row(k);
-                for (&j, &b) in ocols.iter().zip(ovals) {
-                    if seen[j] != i {
-                        seen[j] = i;
-                        acc[j] = 0.0;
-                        touched.push(j);
-                    }
-                    acc[j] += a * b;
-                }
-            }
-            touched.sort_unstable();
-            for &j in &touched {
-                idx.push(j);
-                val.push(acc[j]);
-            }
-            ptr.push(idx.len());
-        }
-        Self {
-            n_rows: self.n_rows,
-            n_cols: other.n_cols,
-            ptr,
-            idx,
-            val,
-        }
+        let product = self
+            .to_csr()
+            .matmul(&other.to_csr())
+            .unwrap_or_else(|err| unreachable!("internal AMG matmul shapes match: {err}"));
+        Self::from_csr(&product)
     }
 
     /// `max_i sum_j |a_ij| / d_i` -- the Gershgorin bound on the spectrum of `D^-1 A`.

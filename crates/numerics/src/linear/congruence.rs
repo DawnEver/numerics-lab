@@ -1,4 +1,4 @@
-//! Fixed-pattern sparse Galerkin congruence `K_red = F^* K F` and general CSR sparse product.
+//! Fixed-pattern sparse Galerkin congruence `K_red = F^* K F`.
 //!
 //! In nonlinear or time-marching finite-element loops with boundary, periodic, master-slave, or
 //! mortar folds `F`, the sparsity pattern of `K` (`n x n`) and the fold operator `F` (`n x m`) stay
@@ -93,47 +93,6 @@ pub fn csr_adjoint<T: Scalar>(matrix: &Csr<T>, adjoint: AdjointKind) -> Csr<T> {
         }
     }
     transposed
-}
-
-/// Sparse matrix-matrix product `C = A * B` in canonical sorted CSR format.
-///
-/// # Errors
-/// Refuses mismatched inner dimensions (`A.n_cols != B.n_rows`).
-pub fn csr_spmm<T: Scalar>(a: &Csr<T>, b: &Csr<T>) -> Result<Csr<T>, SparseError> {
-    let (m, k_a) = a.shape();
-    let (k_b, n) = b.shape();
-    if k_a != k_b {
-        return Err(SparseError::ShapeMismatch {
-            expected: k_a,
-            got: k_b,
-        });
-    }
-    let (a_ptr, a_idx, a_val) = (a.indptr(), a.indices(), a.values());
-    let (b_ptr, b_idx, b_val) = (b.indptr(), b.indices(), b.values());
-    let mut coo = Coo::with_capacity(m, n, a.nnz().max(b.nnz()));
-    let mut accum: BTreeMap<u32, T> = BTreeMap::new();
-    for row in 0..m {
-        accum.clear();
-        let (alo, ahi) = (a_ptr[row] as usize, a_ptr[row + 1] as usize);
-        for p in alo..ahi {
-            let mid = a_idx[p] as usize;
-            let av = a_val[p];
-            let (blo, bhi) = (b_ptr[mid] as usize, b_ptr[mid + 1] as usize);
-            for q in blo..bhi {
-                let col = b_idx[q];
-                let prod = av * b_val[q];
-                accum.entry(col).and_modify(|e| *e += prod).or_insert(prod);
-            }
-        }
-        #[allow(clippy::cast_possible_truncation)]
-        let r_u32 = row as u32;
-        for (&col, &val) in &accum {
-            if val != T::ZERO {
-                coo.push_unchecked(r_u32, col, val);
-            }
-        }
-    }
-    coo.to_csr()
 }
 
 /// Precomputed symbolic plan for repeated evaluation of `K_red = F^* K F` on a fixed CSR pattern.
@@ -399,7 +358,10 @@ mod tests {
         let mut reduced = plan.template().clone();
         plan.eval_into(&k, &mut reduced).expect("eval 1");
 
-        let expected1 = csr_spmm(&f.transpose(), &csr_spmm(&k, &f).expect("kf")).expect("ftkf");
+        let expected1 = f
+            .transpose()
+            .matmul(&k.matmul(&f).expect("kf"))
+            .expect("ftkf");
         let d_got1 = csr_to_dense(&reduced);
         let d_exp1 = csr_to_dense(&expected1);
         for i in 0..2 {
@@ -416,7 +378,10 @@ mod tests {
             }
         }
         plan.eval_into(&k, &mut reduced).expect("eval 2");
-        let expected2 = csr_spmm(&f.transpose(), &csr_spmm(&k, &f).expect("kf2")).expect("ftkf2");
+        let expected2 = f
+            .transpose()
+            .matmul(&k.matmul(&f).expect("kf2"))
+            .expect("ftkf2");
         let d_got2 = csr_to_dense(&reduced);
         let d_exp2 = csr_to_dense(&expected2);
         for i in 0..2 {
@@ -467,8 +432,9 @@ mod tests {
         for adjoint in [AdjointKind::Transpose, AdjointKind::Hermitian] {
             let plan = FixedPatternCongruence::analyze(&k, &f, adjoint).expect("plan");
             let got = plan.eval_csr(&k).expect("eval");
-            let expected =
-                csr_spmm(&csr_adjoint(&f, adjoint), &csr_spmm(&k, &f).expect("kf")).expect("ref");
+            let expected = csr_adjoint(&f, adjoint)
+                .matmul(&k.matmul(&f).expect("kf"))
+                .expect("ref");
             let diff = got.values()[0] - expected.values()[0];
             assert!(diff.modulus() < 1e-13, "{adjoint:?}: diff={diff:?}");
         }

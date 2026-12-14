@@ -117,3 +117,18 @@ fn the_iteration_ceiling_is_four_n() {
         "a converged solve exceeded its own ceiling"
     );
 }
+
+#[test]
+fn gmres_refuses_zero_hessenberg_pivot_with_named_breakdown() {
+    // A zero matrix produces a zero Arnoldi vector and zero Hessenberg pivot on step 1.
+    let zero = crate::sparse::Coo::<f64>::new(2, 2).to_csr().unwrap();
+    let err = crate::linear::gmres_solve(&zero, &[1.0, 0.0], None, None, 1e-10, 0.0, 5, 10)
+        .expect_err("zero operator must trigger Hessenberg breakdown");
+    assert!(matches!(
+        err,
+        crate::linear::KrylovFailure::Breakdown {
+            quantity: "Hessenberg diagonal",
+            iteration: 1,
+        }
+    ));
+}

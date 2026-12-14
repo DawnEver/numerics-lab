@@ -387,14 +387,13 @@ impl BSplineBasis {
             }
         }
 
-        // Scale by p! / (p - k)!.
-        let mut factor = p;
+        // Scale by p! / (p - k)! directly in f64 to avoid integer overflow or u32 saturation.
+        let mut scale = 1.0_f64;
         for (k, row) in ders.iter_mut().enumerate().skip(1).take(n_ders) {
-            let scale = usize_to_f64(factor);
+            scale *= usize_to_f64(p + 1 - k);
             for val in row {
                 *val *= scale;
             }
-            factor = factor.saturating_mul(p.saturating_sub(k));
         }
 
         Ok((span - p, ders))
@@ -471,12 +470,27 @@ impl BSplineBasis {
     /// or function identically.
     ///
     /// # Errors
-    /// - [`BSplineError::OutOfDomain`] if `u` is outside the open interior or domain endpoints.
-    /// - [`BSplineError::Invalid`] if inserting `u` would exceed multiplicity `degree + 1`.
+    /// - [`BSplineError::OutOfDomain`] if `u` is outside the basis domain.
+    /// - [`BSplineError::Invalid`] if `u` already has multiplicity `degree + 1` (including any
+    ///   clamped domain endpoint).
+    #[allow(clippy::float_cmp)] // knot multiplicity is exact knot equality
     pub fn insert_knot(&self, u: f64) -> Result<(Self, KnotInsertion), BSplineError> {
         let span = self.span(u)?;
         let p = self.degree;
         let n = self.count();
+        let existing_mult = self.knots.iter().filter(|&&k| k == u).count();
+        if existing_mult > p {
+            let [lo, hi] = self.domain();
+            let detail = if u == lo || u == hi {
+                "clamped endpoint already has maximum multiplicity"
+            } else {
+                "knot already has maximum multiplicity"
+            };
+            return Err(BSplineError::Invalid(format!(
+                "cannot insert knot {u}: {detail} {existing_mult} (degree + 1 = {})",
+                p + 1
+            )));
+        }
 
         let mut new_knots = Vec::with_capacity(self.knots.len() + 1);
         new_knots.extend_from_slice(&self.knots[..=span]);
@@ -530,9 +544,10 @@ fn find_span_unchecked(degree: usize, knots: &[f64], u: f64) -> usize {
     mid
 }
 
-/// Convert a small `usize` (degree or derivative order) to `f64` without precision loss warnings.
+/// Convert a spline degree or derivative order (`usize`, always far below `2^53`) to `f64`.
+#[allow(clippy::cast_precision_loss)]
 fn usize_to_f64(n: usize) -> f64 {
-    f64::from(u32::try_from(n).unwrap_or(u32::MAX))
+    n as f64
 }
 
 /// Exact binomial coefficient `C(n, k)` as `f64` for small derivative orders.

@@ -240,4 +240,12 @@ fn common_spans_and_error_refusals() {
         b.eval_rational_derivatives(0.5, &[1.0, 0.0, 1.0], 1),
         Err(BSplineError::Invalid(_))
     ));
+    let clamped_err = b
+        .insert_knot(0.0)
+        .expect_err("inserting at a clamped endpoint must refuse explicitly");
+    assert!(matches!(clamped_err, BSplineError::Invalid(_)));
+    assert!(
+        clamped_err.to_string().contains("clamped endpoint"),
+        "expected clamped endpoint explanation, got {clamped_err}"
+    );
 }
