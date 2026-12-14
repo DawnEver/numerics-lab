@@ -26,6 +26,7 @@ pub mod quadrature;
 pub mod refinement;
 #[cfg(feature = "threaded")]
 pub mod sparse;
+pub mod special;
 pub mod spectral;
 pub mod statistics;
 pub mod structural;
