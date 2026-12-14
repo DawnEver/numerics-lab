@@ -1,12 +1,12 @@
 //! The Levenberg-Marquardt family (geometry move) against analytic least-squares optima.
 
-use std::cell::Cell;
 use numerics::dense::solve_backward_checked;
 use numerics::nonlinear::levenberg_marquardt::{
     bounded_least_squares, bounded_least_squares_with_jacobian, damped_descent, separable_odr_step,
     BoundedOptions, BoundedSolution, BoundedStop, Criterion, DescentOptions, JacobianFault,
     OdrSample, Trial,
 };
+use std::cell::Cell;
 
 fn rosenbrock(x: &[f64]) -> Vec<f64> {
     vec![10.0 * (x[1] - x[0] * x[0]), 1.0 - x[0]]

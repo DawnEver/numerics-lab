@@ -38,7 +38,7 @@ impl Linear {
 impl StiffProblem for Linear {
     type Error = ();
     fn rhs(&mut self, _t: f64, y: &[f64]) -> Result<Vec<f64>, ()> {
-        let (p, q) = ((-1.0 - FAST) / 2.0, (-1.0 + FAST) / 2.0);
+        let (p, q) = ((-1.0 - FAST) / 2.0, f64::midpoint(-1.0, FAST));
         Ok(vec![p * y[0] + q * y[1], q * y[0] + p * y[1]])
     }
 }

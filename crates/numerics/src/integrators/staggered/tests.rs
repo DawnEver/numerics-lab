@@ -16,7 +16,7 @@ fn spring(
             vec![1.0],
             vec![0.0],
             0.0,
-            t_end / steps as f64,
+            t_end / f64::from(u32::try_from(steps).unwrap()),
             steps,
             |q, _, _| vec![-k * q[0]],
         )
@@ -71,7 +71,7 @@ fn viscous_spin_up_reaches_the_terminal_speed_on_the_exact_exponential() {
                 vec![0.0],
                 vec![0.0],
                 0.0,
-                t_end / steps as f64,
+                t_end / f64::from(u32::try_from(steps).unwrap()),
                 steps,
                 |_, _, _| vec![torque],
             )
@@ -175,7 +175,7 @@ fn the_spring_energy_does_not_drift_beyond_the_staggering_error() {
         );
         states
             .iter()
-            .map(|s| (0.5 * (s.v()[0].powi(2) + s.q()[0].powi(2)) - 0.5).abs() / 0.5)
+            .map(|s| (f64::midpoint(s.v()[0].powi(2), s.q()[0].powi(2)) - 0.5).abs() / 0.5)
             .fold(0.0_f64, f64::max)
     };
     let (coarse, fine) = (energy(2000), energy(4000));

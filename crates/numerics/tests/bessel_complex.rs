@@ -70,7 +70,7 @@ fn complex_reference_scaled() -> Vec<(c64, Vec<c64>)> {
 }
 
 fn on_kelvin_line(z: c64) -> bool {
-    z.re.abs() == z.im.abs() && z.re * z.im < 0.0
+    z.re.abs().to_bits() == z.im.abs().to_bits() && z.re * z.im < 0.0
 }
 
 #[test]
@@ -161,8 +161,8 @@ fn kelvin_reference() -> Vec<KelvinRow> {
 fn kelvin_functions_match_the_series_reference() {
     let (mut worst, mut worst_prime) = (0.0_f64, 0.0_f64);
     for row in kelvin_reference() {
-        let k = kelvin_scaled(row.n as i32, row.x).expect("x >= 0");
-        let [ber, bei, ber_p, bei_p] = row.values;
+        let k = kelvin_scaled(i32::try_from(row.n).unwrap(), row.x).expect("x >= 0");
+        let [ber, bei, real_deriv, imag_deriv] = row.values;
         // ber and bei oscillate through zeros: the error is relative to the modulus |ber + i bei|.
         let modulus = ber.hypot(bei);
         let e = (k.ber - ber).hypot(k.bei - bei) / modulus;
@@ -173,8 +173,8 @@ fn kelvin_functions_match_the_series_reference() {
             row.x
         );
         worst = worst.max(e);
-        let modulus_p = ber_p.hypot(bei_p);
-        let e = (k.ber_prime - ber_p).hypot(k.bei_prime - bei_p) / modulus_p;
+        let modulus_p = real_deriv.hypot(imag_deriv);
+        let e = (k.ber_prime - real_deriv).hypot(k.bei_prime - imag_deriv) / modulus_p;
         assert!(e < TOL, "ber'/bei'_{}({}): {k:?} ({e:e})", row.n, row.x);
         worst_prime = worst_prime.max(e);
     }
@@ -211,10 +211,10 @@ fn kelvin_derivatives_obey_the_order_one_identity() {
         let x = f64::from(i) * 2.5;
         let k0 = kelvin_scaled(0, x).unwrap();
         let k1 = kelvin_scaled(1, x).unwrap();
-        let ber_p = (k1.ber + k1.bei) * FRAC_1_SQRT_2;
-        let bei_p = (k1.bei - k1.ber) * FRAC_1_SQRT_2;
+        let real_deriv = (k1.ber + k1.bei) * FRAC_1_SQRT_2;
+        let imag_deriv = (k1.bei - k1.ber) * FRAC_1_SQRT_2;
         let modulus = k0.ber_prime.hypot(k0.bei_prime);
-        let e = (k0.ber_prime - ber_p).hypot(k0.bei_prime - bei_p) / modulus;
+        let e = (k0.ber_prime - real_deriv).hypot(k0.bei_prime - imag_deriv) / modulus;
         assert!(e < TOL, "x = {x}: {e:e}");
     }
 }
@@ -285,7 +285,7 @@ fn symmetries_and_the_real_axis() {
 fn non_finite_arguments_and_the_ratio_pole_are_refused() {
     assert!(matches!(
         bessel_j_complex(0, c64::new(f64::NAN, 1.0)),
-        Err(BesselError::NonFiniteComplex { im, .. }) if im == 1.0
+        Err(BesselError::NonFiniteComplex { im, .. }) if im.to_bits() == 1.0_f64.to_bits()
     ));
     assert_eq!(
         bessel_j0_over_j1(c64::new(1.0, f64::INFINITY)),

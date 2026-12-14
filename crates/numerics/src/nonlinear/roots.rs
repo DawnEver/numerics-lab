@@ -138,7 +138,11 @@ pub fn bisect_batch<E>(
     for _ in 0..steps {
         let mid: Vec<f64> = low.iter().zip(&high).map(|(a, b)| 0.5 * (a + b)).collect();
         let answers = below(&mid)?;
-        assert_eq!(answers.len(), mid.len(), "bisect_batch: one answer per midpoint");
+        assert_eq!(
+            answers.len(),
+            mid.len(),
+            "bisect_batch: one answer per midpoint"
+        );
         for (((lo, hi), m), is_below) in low.iter_mut().zip(high.iter_mut()).zip(mid).zip(answers) {
             if is_below {
                 *lo = m;

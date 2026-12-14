@@ -35,6 +35,10 @@ name = "amg"
 required-features = ["threaded"]
 
 [[test]]
+name = "bessel_complex"
+required-features = ["threaded"]
+
+[[test]]
 name = "condense"
 required-features = ["threaded"]
 
@@ -60,6 +64,10 @@ required-features = ["threaded"]
 
 [[test]]
 name = "golden_nnls"
+required-features = ["threaded"]
+
+[[test]]
+name = "hht"
 required-features = ["threaded"]
 
 [[test]]

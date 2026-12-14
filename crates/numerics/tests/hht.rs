@@ -39,59 +39,65 @@ fn start(integ: &dyn TimeIntegrator, omega: f64) -> IntegratorState {
 
 /// The 3x3 amplification matrix on `(u, dt v, dt^2 a)` at `omega dt = big_omega` (dt = 1).
 fn amplification(integ: &dyn TimeIntegrator, big_omega: f64) -> [[f64; 3]; 3] {
-    let mut m = [[0.0; 3]; 3];
+    let mut amp = [[0.0; 3]; 3];
     for col in 0..3 {
-        let mut x = [0.0; 3];
-        x[col] = 1.0;
-        let s = integ
-            .start(vec![x[0]], 0.0, Some(vec![x[1]]), Some(vec![x[2]]))
+        let mut basis = [0.0; 3];
+        basis[col] = 1.0;
+        let state = integ
+            .start(
+                vec![basis[0]],
+                0.0,
+                Some(vec![basis[1]]),
+                Some(vec![basis[2]]),
+            )
             .unwrap();
-        let n = step(integ, big_omega, &s, 1.0);
-        let y = [n.us[0][0], n.v.unwrap()[0], n.a.unwrap()[0]];
-        for (row, &value) in y.iter().enumerate() {
-            m[row][col] = value;
+        let next = step(integ, big_omega, &state, 1.0);
+        let col_out = [next.us[0][0], next.v.unwrap()[0], next.a.unwrap()[0]];
+        for (row, &value) in col_out.iter().enumerate() {
+            amp[row][col] = value;
         }
     }
-    m
+    amp
 }
 
 /// The eigenvalues of a real 3x3 matrix as `(re, im)`: one real root by bisection on the
 /// characteristic cubic, the other two from the deflated quadratic.
-fn eigenvalues(m: &[[f64; 3]; 3]) -> [(f64, f64); 3] {
-    let tr = m[0][0] + m[1][1] + m[2][2];
-    let minors = m[0][0] * m[1][1] - m[0][1] * m[1][0] + m[0][0] * m[2][2] - m[0][2] * m[2][0]
-        + m[1][1] * m[2][2]
-        - m[1][2] * m[2][1];
-    let det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
-        - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
-        + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
-    // p(x) = x^3 - tr x^2 + minors x - det; every root of a stable scheme lies in [-2, 2].
-    let p = |x: f64| ((x - tr) * x + minors) * x - det;
+fn eigenvalues(mat: &[[f64; 3]; 3]) -> [(f64, f64); 3] {
+    let tr = mat[0][0] + mat[1][1] + mat[2][2];
+    let minors = mat[0][0] * mat[1][1] - mat[0][1] * mat[1][0] + mat[0][0] * mat[2][2]
+        - mat[0][2] * mat[2][0]
+        + mat[1][1] * mat[2][2]
+        - mat[1][2] * mat[2][1];
+    let det = mat[0][0] * (mat[1][1] * mat[2][2] - mat[1][2] * mat[2][1])
+        - mat[0][1] * (mat[1][0] * mat[2][2] - mat[1][2] * mat[2][0])
+        + mat[0][2] * (mat[1][0] * mat[2][1] - mat[1][1] * mat[2][0]);
+    // poly(x) = x^3 - tr x^2 + minors x - det; every root of a stable scheme lies in [-2, 2].
+    let poly = |x: f64| ((x - tr) * x + minors) * x - det;
     let (mut lo, mut hi) = (-2.0, 2.0);
-    assert!(p(lo) < 0.0 && p(hi) > 0.0);
+    assert!(poly(lo) < 0.0 && poly(hi) > 0.0);
     for _ in 0..200 {
-        let mid = 0.5 * (lo + hi);
-        if p(mid) < 0.0 {
+        let mid = f64::midpoint(lo, hi);
+        if poly(mid) < 0.0 {
             lo = mid;
         } else {
             hi = mid;
         }
     }
-    let r = 0.5 * (lo + hi);
-    // x^3 - tr x^2 + minors x - det = (x - r)(x^2 + b x + c), matching the x^2 and x^1 terms.
-    let b = r - tr;
-    let c = minors + r * b;
-    let disc = b * b - 4.0 * c;
+    let root = f64::midpoint(lo, hi);
+    // x^3 - tr x^2 + minors x - det = (x - root)(x^2 + lin x + con), matching the x^2 and x^1 terms.
+    let lin = root - tr;
+    let con = minors + root * lin;
+    let disc = lin * lin - 4.0 * con;
     let pair = if disc < 0.0 {
         let im = (-disc).sqrt() / 2.0;
-        [(-b / 2.0, im), (-b / 2.0, -im)]
+        [(-lin / 2.0, im), (-lin / 2.0, -im)]
     } else {
         [
-            ((-b + disc.sqrt()) / 2.0, 0.0),
-            ((-b - disc.sqrt()) / 2.0, 0.0),
+            (f64::midpoint(-lin, disc.sqrt()), 0.0),
+            ((-lin - disc.sqrt()) / 2.0, 0.0),
         ]
     };
-    [(r, 0.0), pair[0], pair[1]]
+    [(root, 0.0), pair[0], pair[1]]
 }
 
 fn spectral_radius(integ: &dyn TimeIntegrator, big_omega: f64) -> f64 {
@@ -129,14 +135,19 @@ fn hht_at_alpha_zero_is_average_acceleration_newmark_bit_for_bit() {
 
 #[test]
 fn the_spectral_radius_at_infinite_omega_dt_is_the_closed_form() {
-    for alpha in [0.0, 0.05, 0.1, 0.2, 1.0 / 3.0] {
+    for (alpha, tol) in [
+        (0.0, 1e-9),
+        (0.05, 1e-9),
+        (0.1, 1e-9),
+        (0.2, 1e-9),
+        // At alpha = 1/3 the principal pair coalesces into a double root at infinity, so the
+        // finite-Omega radius approaches the limit like sqrt(1/Omega) rather than 1/Omega.
+        (1.0 / 3.0, 2e-4),
+    ] {
         let hht = Hht::new(alpha).unwrap();
         let rho = spectral_radius(&hht, 1e6);
         let closed = (1.0 - alpha) / (1.0 + alpha);
         println!("alpha {alpha}: rho(1e6) = {rho:.12}, (1-alpha)/(1+alpha) = {closed:.12}");
-        // At alpha = 1/3 the principal pair coalesces into a double root at infinity, so the
-        // finite-Omega radius approaches the limit like sqrt(1/Omega) rather than 1/Omega.
-        let tol = if alpha == 1.0 / 3.0 { 2e-4 } else { 1e-9 };
         assert!(
             (rho - closed).abs() < tol,
             "alpha {alpha}: {rho} vs {closed}"

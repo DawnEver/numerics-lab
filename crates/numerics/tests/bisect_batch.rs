@@ -14,21 +14,31 @@ fn each_bracket_closes_on_its_own_crossing_in_one_call_per_step() {
     assert_eq!(calls, 60);
     for ((lo, hi), c) in low.iter().zip(&high).zip(&crossings) {
         assert!(lo <= c && c <= hi, "{lo} <= {c} <= {hi}");
-        assert!(hi - lo <= 1e-17_f64.max(f64::EPSILON * c.abs()), "width {}", hi - lo);
+        assert!(
+            hi - lo <= 1e-17_f64.max(f64::EPSILON * c.abs()),
+            "width {}",
+            hi - lo
+        );
     }
 }
 
 #[test]
 fn the_width_halves_exactly_per_step() {
-    let (low, high) = bisect_batch(vec![-2.0], vec![6.0], 10, |m: &[f64]| Ok::<_, ()>(vec![m[0] < 1.234])).unwrap();
+    let (low, high) = bisect_batch(vec![-2.0], vec![6.0], 10, |m: &[f64]| {
+        Ok::<_, ()>(vec![m[0] < 1.234])
+    })
+    .unwrap();
     assert_eq!(high[0] - low[0], 8.0 / 1024.0);
 }
 
 #[test]
 fn no_brackets_ask_nothing_and_an_error_stops_at_once() {
-    let (low, high) = bisect_batch(Vec::new(), Vec::new(), 5, |_: &[f64]| -> Result<Vec<bool>, ()> {
-        panic!("never asked")
-    })
+    let (low, high) = bisect_batch(
+        Vec::new(),
+        Vec::new(),
+        5,
+        |_: &[f64]| -> Result<Vec<bool>, ()> { panic!("never asked") },
+    )
     .unwrap();
     assert!(low.is_empty() && high.is_empty());
     let mut calls = 0;

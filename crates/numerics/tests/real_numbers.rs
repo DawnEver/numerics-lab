@@ -222,9 +222,9 @@ fn a_dual_carries_the_analytic_slope_of_every_transcendental() {
     let x = 1.3;
     let d = Dual::new(x, 1.0);
     let f = d * d.sin() / (Dual::constant(1.0) + d * d);
-    let (s, c) = fmath::sin_cos(x);
-    let q = 1.0 + x * x;
-    let slope = ((s + x * c) * q - x * s * 2.0 * x) / (q * q);
+    let (sin_x, cos_x) = fmath::sin_cos(x);
+    let denom = 1.0 + x * x;
+    let slope = ((sin_x + x * cos_x) * denom - x * sin_x * 2.0 * x) / (denom * denom);
     assert!(
         (f.1 - slope).abs() <= 1e-14,
         "chain slope {} vs {slope}",

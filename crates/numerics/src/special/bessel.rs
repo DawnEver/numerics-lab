@@ -410,8 +410,12 @@ fn hankel_pq(nu: f64, x: f64) -> (f64, f64) {
         }
         term = next;
         // P = a_0 - a_2/x^2 + a_4/x^4 - ..., Q = a_1/x - a_3/x^3 + ...: the sign flips every second k.
-        let signed = if (k / 2) % 2 == 0 { term } else { -term };
-        if k % 2 == 0 {
+        let signed = if (k / 2).is_multiple_of(2) {
+            term
+        } else {
+            -term
+        };
+        if k.is_multiple_of(2) {
             p += signed;
         } else {
             q += signed;

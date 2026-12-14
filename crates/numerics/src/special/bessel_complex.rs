@@ -153,21 +153,25 @@ pub fn kelvin_scaled(n: i32, x: f64) -> Result<Kelvin, BesselError> {
     // u = x e^{-pi i / 4}; J_n(x e^{3 pi i / 4}) = (-1)^n J_n(u) and J_n'(-u) = (-1)^{n+1} J_n'(u).
     // x / sqrt 2 as r + r_lo (Dekker): the phase of J at |u| = 1e3 is x / sqrt 2 itself, and its rounding alone
     // would cost 1e3 ulps.
-    let r = x * FRAC_1_SQRT_2;
-    let r_lo = x.mul_add(FRAC_1_SQRT_2, -r) + x * FRAC_1_SQRT_2_LO;
-    let j = quadrant_table(order + 1, c64::new(r, -r), r_lo);
-    let parity = if order % 2 == 0 { 1.0 } else { -1.0 };
-    let value = j[order] * parity;
-    let below = if order == 0 { -j[1] } else { j[order - 1] };
-    let j_prime = (below - j[order + 1]) * 0.5;
-    let c = c64::new(-FRAC_1_SQRT_2, FRAC_1_SQRT_2);
-    let slope = c * j_prime * (-parity);
-    let s = reflect(n);
+    let radius = x * FRAC_1_SQRT_2;
+    let r_lo = x.mul_add(FRAC_1_SQRT_2, -radius) + x * FRAC_1_SQRT_2_LO;
+    let values = quadrant_table(order + 1, c64::new(radius, -radius), r_lo);
+    let parity = if order.is_multiple_of(2) { 1.0 } else { -1.0 };
+    let value = values[order] * parity;
+    let below = if order == 0 {
+        -values[1]
+    } else {
+        values[order - 1]
+    };
+    let j_prime = (below - values[order + 1]) * 0.5;
+    let rot = c64::new(-FRAC_1_SQRT_2, FRAC_1_SQRT_2);
+    let slope = rot * j_prime * (-parity);
+    let sign = reflect(n);
     Ok(Kelvin {
-        ber: s * value.re,
-        bei: s * value.im,
-        ber_prime: s * slope.re,
-        bei_prime: s * slope.im,
+        ber: sign * value.re,
+        bei: sign * value.im,
+        ber_prime: sign * slope.re,
+        bei_prime: sign * slope.im,
     })
 }
 
@@ -298,7 +302,7 @@ fn miller(top: usize, w: c64) -> (Vec<c64>, c64) {
         let next = inverse * here * (2.0 * (n + 1) as f64) - above;
         above = here;
         here = next;
-        phase = phase * c64::new(0.0, -1.0);
+        phase *= c64::new(0.0, -1.0);
         if n <= top {
             b[n] = here;
         }
@@ -331,8 +335,12 @@ fn hankel_scaled(nu: u8, w: c64, re_lo: f64) -> c64 {
         }
         term = next;
         // P = a_0 - a_2/w^2 + a_4/w^4 - ..., Q = a_1/w - a_3/w^3 + ...: the sign flips every second k.
-        let signed = if (k / 2) % 2 == 0 { term } else { -term };
-        if k % 2 == 0 {
+        let signed = if (k / 2).is_multiple_of(2) {
+            term
+        } else {
+            -term
+        };
+        if k.is_multiple_of(2) {
             p += signed;
         } else {
             q += signed;
@@ -357,7 +365,7 @@ fn hankel_scaled(nu: u8, w: c64, re_lo: f64) -> c64 {
     };
     // e^{b} cosh b = (1 + e^{2b}) / 2, e^{b} sinh b = (e^{2b} - 1) / 2.
     let e2 = (2.0 * w.im).exp();
-    let (ch, sh) = (0.5 * (1.0 + e2), 0.5 * (e2 - 1.0));
+    let (ch, sh) = (f64::midpoint(1.0, e2), 0.5 * (e2 - 1.0));
     let cos_w = c64::new(cos_a * ch, -sin_a * sh);
     let sin_w = c64::new(sin_a * ch, cos_a * sh);
     let amplitude = (c64::new(FRAC_2_PI, 0.0) / w).sqrt();

@@ -7,7 +7,7 @@
 //! time `t_eval` -- the field solve stays outside, one call per step, never iterated.
 //!
 //! Any second-order [`TimeIntegrator`] drives the step (Newmark, generalized-alpha, ...): its
-//! [`StepForm`] makes `q'' = alpha2 q + h_ddot` and `q' = alpha1 q + h_dot` at the sample point,
+//! [`super::StepForm`] makes `q'' = alpha2 q + h_ddot` and `q' = alpha1 q + h_dot` at the sample point,
 //! so the step is the one small dense solve
 //!
 //! ```text
@@ -244,8 +244,10 @@ impl StaggeredMarch {
         }
         for i in 0..n {
             for j in 0..i {
-                let (x, y) = (m[i * n + j], m[j * n + i]);
-                if (x - y).abs() > 1e-12 * x.abs().max(y.abs()).max(f64::MIN_POSITIVE) {
+                let (upper, lower) = (m[i * n + j], m[j * n + i]);
+                if (upper - lower).abs()
+                    > 1e-12 * upper.abs().max(lower.abs()).max(f64::MIN_POSITIVE)
+                {
                     return Err(StaggeredError::InertiaNotSymmetric { row: i, col: j });
                 }
             }
@@ -379,10 +381,11 @@ impl StaggeredMarch {
         mut force: impl FnMut(&[f64], &[f64], f64) -> Vec<f64>,
     ) -> Result<Vec<StaggeredState>, StaggeredError> {
         let mut f = force(&q0, &v0, t0);
-        let mut states = vec![self.start(integ, q0, v0, t0, &f)?];
+        let first = self.start(integ, q0, v0, t0, &f)?;
+        let mut states = Vec::with_capacity(steps + 1);
+        states.push(first);
         for _ in 0..steps {
-            let last = states.last().expect("start pushed one state");
-            let next = self.step(integ, last, dt, &f)?;
+            let next = self.step(integ, &states[states.len() - 1], dt, &f)?;
             f = force(next.q(), next.v(), next.t());
             states.push(next);
         }

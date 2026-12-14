@@ -52,7 +52,7 @@ fn by_argument() -> Vec<(f64, Vec<Row>)> {
     let mut groups: Vec<(f64, Vec<Row>)> = Vec::new();
     for row in reference() {
         match groups.last_mut() {
-            Some((x, rows)) if *x == row.x => rows.push(row),
+            Some((x, rows)) if x.to_bits() == row.x.to_bits() => rows.push(row),
             _ => groups.push((row.x, vec![row])),
         }
     }
@@ -77,7 +77,7 @@ fn j_error(n: usize, x: f64, got: f64, want: f64, modulus: f64) -> Option<f64> {
 
 #[test]
 fn every_order_matches_the_series_reference() {
-    let (mut worst_j, mut worst_y, mut worst_jp, mut worst_yp) =
+    let (mut worst_j, mut worst_y, mut worst_j_slope, mut worst_y_deriv) =
         (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
     for (x, rows) in by_argument() {
         let got = bessel_orders(64, x).expect("x > 0");
@@ -108,16 +108,18 @@ fn every_order_matches_the_series_reference() {
             let modulus_p = jp.hypot(yp);
             if let Some(e) = j_error(n, x, got.j_prime[n], jp, modulus_p) {
                 assert!(e < TOL, "J_{n}'({x}): {} vs {jp} ({e:e})", got.j_prime[n]);
-                worst_jp = worst_jp.max(e);
+                worst_j_slope = worst_j_slope.max(e);
             }
             if yp.is_finite() {
                 let e = (got.y_prime[n] - yp).abs() / modulus_p;
                 assert!(e < TOL, "Y_{n}'({x}): {} vs {yp} ({e:e})", got.y_prime[n]);
-                worst_yp = worst_yp.max(e);
+                worst_y_deriv = worst_y_deriv.max(e);
             }
         }
     }
-    println!("worst error: J {worst_j:e}, Y {worst_y:e}, J' {worst_jp:e}, Y' {worst_yp:e}");
+    println!(
+        "worst error: J {worst_j:e}, Y {worst_y:e}, J' {worst_j_slope:e}, Y' {worst_y_deriv:e}"
+    );
 }
 
 #[test]
@@ -259,20 +261,20 @@ fn large_arguments_follow_hankel_expansion() {
 fn negative_orders_reflect() {
     for x in [0.7, 13.0, 140.0] {
         for n in 1..=7 {
-            let s = if n % 2 == 0 { 1.0 } else { -1.0 };
-            assert_eq!(bessel_j(-n, x).unwrap(), s * bessel_j(n, x).unwrap());
-            assert_eq!(bessel_y(-n, x).unwrap(), s * bessel_y(n, x).unwrap());
+            let sign = if n % 2 == 0 { 1.0 } else { -1.0 };
+            assert_eq!(bessel_j(-n, x).unwrap(), sign * bessel_j(n, x).unwrap());
+            assert_eq!(bessel_y(-n, x).unwrap(), sign * bessel_y(n, x).unwrap());
             assert_eq!(
                 bessel_j_prime(-n, x).unwrap(),
-                s * bessel_j_prime(n, x).unwrap()
+                sign * bessel_j_prime(n, x).unwrap()
             );
             assert_eq!(
                 bessel_y_prime(-n, x).unwrap(),
-                s * bessel_y_prime(n, x).unwrap()
+                sign * bessel_y_prime(n, x).unwrap()
             );
-            let (a, b) = hankel1(-n, x).unwrap();
-            let (c, d) = hankel1(n, x).unwrap();
-            assert_eq!((a, b), (s * c, s * d));
+            let (neg_re, neg_im) = hankel1(-n, x).unwrap();
+            let (pos_re, pos_im) = hankel1(n, x).unwrap();
+            assert_eq!((neg_re, neg_im), (sign * pos_re, sign * pos_im));
         }
     }
 }
@@ -285,7 +287,7 @@ fn scalars_agree_with_the_batch() {
     let near = |a: f64, b: f64| (a - b).abs() <= TOL * t.j[0].hypot(t.y[0]);
     let j_only = bessel_j_orders(12, x).unwrap();
     for n in 0..=12 {
-        let i = n as i32;
+        let i = i32::try_from(n).unwrap();
         assert!(near(bessel_j(i, x).unwrap(), t.j[n]));
         assert!(near(j_only[n], t.j[n]));
         assert_eq!(bessel_y(i, x).unwrap(), t.y[n]);
