@@ -148,13 +148,28 @@ fn check_bit_exact(name: &str, got: &[f64], expected: &[f64]) -> Option<String> 
     ))
 }
 
-fn misses(moved: bool) -> Vec<String> {
+#[derive(Clone, Copy)]
+enum Perturbation {
+    None,
+    OneUlpFirstEntry,
+    DiagonalShift(f64),
+}
+
+fn misses(perturbation: Perturbation) -> Vec<String> {
     let strict_triangular = reference_box();
     let mut out = Vec::new();
     for c in cases() {
         let mut a = c.a.clone();
-        if moved {
-            a[0] = f64::from_bits(a[0].to_bits() + 1);
+        match perturbation {
+            Perturbation::None => {}
+            Perturbation::OneUlpFirstEntry => {
+                a[0] = f64::from_bits(a[0].to_bits() + 1);
+            }
+            Perturbation::DiagonalShift(delta) => {
+                for i in 0..c.n {
+                    a[i * c.n + i] += delta;
+                }
+            }
         }
         if c.n > MAX_N {
             // Past the measured identity the same transcription runs and matches SciPy to round-off, not to the bit:
@@ -170,7 +185,7 @@ fn misses(moved: bool) -> Vec<String> {
                 Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
             ) {
                 out.push(format!(
-                    "{}: past MAX_N off by {worst:e} of {scale:e}",
+                    "{}: past MAX_N off by {worst:e} of {scale:e} (bound {PAST_MAX_N_REL:e})",
                     c.name
                 ));
             }
@@ -206,8 +221,8 @@ fn misses(moved: bool) -> Vec<String> {
 }
 
 #[test]
-fn every_fixture_exponential_is_scipys_bit_for_bit() {
-    let m = misses(false);
+fn every_fixture_exponential_matches_scipy_within_declared_tier() {
+    let m = misses(Perturbation::None);
     assert!(m.is_empty(), "{} misses: {}", m.len(), m.join("; "));
 }
 
@@ -232,48 +247,31 @@ fn planted_past_max_n_a_relative_move_of_1e_10_is_seen() {
 
 #[test]
 fn planted_triangular_move_above_derived_bound_is_seen() {
-    // Perturbing the largest-magnitude entry of each triangular/diagonal fixture (`n <= MAX_N`) by 4x its derived
-    // normwise bound must exceed the portable gate on every host (normwise check covers large entries).
-    let triangular: Vec<Case> = cases()
+    // Perturb every input matrix by `A + delta * I` (`delta = 1e-7`), which preserves triangularity and scales
+    // `exp(A + delta * I) = exp(delta) * exp(A)` by `~1e-7 >> ROUND_OFF_RELATIVE`, then run through `misses()` so
+    // the computation and gate are both exercised end-to-end.
+    let expected_triangular: Vec<String> = cases()
         .into_iter()
         .filter(|c| c.n <= MAX_N && is_triangular(&c.a, c.n))
+        .map(|c| c.name)
         .collect();
     assert!(
-        !triangular.is_empty(),
+        !expected_triangular.is_empty(),
         "the fixture carries triangular/diagonal matrices within MAX_N"
     );
-    for c in triangular {
-        let got = expm(&c.a, c.n).expect("a triangular exponential");
-        let bound = triangular_libm_bound(&c.a, c.n);
-        let (peak_idx, scale) =
-            c.e.iter()
-                .enumerate()
-                .fold((0_usize, 0.0_f64), |(best_i, best_v), (i, v)| {
-                    let av = v.abs();
-                    if av > best_v {
-                        (i, av)
-                    } else {
-                        (best_i, best_v)
-                    }
-                });
-        let mut shifted = c.e.clone();
-        shifted[peak_idx] += 4.0 * bound * scale;
-        let worst = got
-            .iter()
-            .zip(&shifted)
-            .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()));
+    let reported = misses(Perturbation::DiagonalShift(1e-7));
+    for name in &expected_triangular {
+        let prefix = format!("{name}:");
         assert!(
-            worst > bound * scale,
-            "{}: a 4x derived-bound ({:e}) move on the peak entry passed",
-            c.name,
-            4.0 * bound
+            reported.iter().any(|line| line.starts_with(&prefix)),
+            "{name}: 1e-7 diagonal input shift passed the triangular gate"
         );
     }
 }
 
 #[test]
 fn planted_a_one_ulp_input_move_is_seen() {
-    let moved = misses(true);
+    let moved = misses(Perturbation::OneUlpFirstEntry);
     let dense = moved
         .iter()
         .filter(|m| m.starts_with("dense") && !m.contains("past MAX_N"))
