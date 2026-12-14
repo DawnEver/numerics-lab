@@ -16,6 +16,7 @@ _HINT: Final = 're-render: <venv python> -m dev_lab.dev.famfiles --deltas tests/
 _OWNED_HERE: Final[dict[str, str]] = {
     'Cargo.toml': 'the Rust workspace: its members and THE version of numerics-lab (maturin reads it)',
     'Cargo.lock': 'the Rust resolution, committed: the crates ship in the wheel',
+    'retired.toml': 'the lab layer of the retired-name registry (dev_lab.dev.retired): the names this engine retired',
 }
 
 
