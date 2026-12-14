@@ -49,6 +49,11 @@
 //! stated rather than hidden. For a second-order integrator the restart CARRIES the landing
 //! step's `v`/`a` — continuous state is preserved, only the derivative HISTORY is dropped.
 
+pub mod affine_first_order;
+pub mod clock;
+pub mod curvature;
+pub mod cycle_correction;
+
 use crate::integrators::{IntegratorError, IntegratorState, TimeIntegrator};
 use std::fmt;
 
