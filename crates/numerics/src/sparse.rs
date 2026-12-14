@@ -504,12 +504,12 @@ impl<T: Scalar> Csr<T> {
         let mut touched: Vec<u32> = Vec::new();
         for row in 0..m {
             touched.clear();
-            let (alo, ahi) = (self.indptr[row] as usize, self.indptr[row + 1] as usize);
-            for p in alo..ahi {
+            let (a_lo, a_hi) = (self.indptr[row] as usize, self.indptr[row + 1] as usize);
+            for p in a_lo..a_hi {
                 let mid = self.indices[p] as usize;
                 let av = self.values[p];
-                let (blo, bhi) = (other.indptr[mid] as usize, other.indptr[mid + 1] as usize);
-                for q in blo..bhi {
+                let (b_lo, b_hi) = (other.indptr[mid] as usize, other.indptr[mid + 1] as usize);
+                for q in b_lo..b_hi {
                     let col_u32 = other.indices[q];
                     let col = col_u32 as usize;
                     if seen[col] != row {

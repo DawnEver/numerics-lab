@@ -121,16 +121,16 @@ fn bdf2_refuses_unstable_variable_step_ratios_and_accepts_stable_ones() {
             dt / h
         );
 
-        let hom = Bdf2.prepare(&unit, dt, t_new).unwrap();
-        let u_hom = -hom.h_dot[0] / hom.weights.alpha1.re;
+        let homogeneous = Bdf2.prepare(&unit, dt, t_new).unwrap();
+        let u_homogeneous = -homogeneous.h_dot[0] / homogeneous.weights.alpha1.re;
         let r = dt / h;
         let rho = r * r / (1.0 + 2.0 * r);
         assert!(rho < 1.0);
         // u_{n+1} - u_n = rho * (u_n - u_{n-1}) = rho for u_{n-1} = 0, u_n = 1.
         assert!(
-            ((u_hom - 1.0) - rho).abs() < TOL,
+            ((u_homogeneous - 1.0) - rho).abs() < TOL,
             "expected parasitic damping rho={rho}, got {}",
-            u_hom - 1.0
+            u_homogeneous - 1.0
         );
     }
 }

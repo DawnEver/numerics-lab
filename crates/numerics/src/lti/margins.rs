@@ -220,7 +220,7 @@ fn log_grid(num: &[f64], den: &[f64]) -> Vec<f64> {
         .collect()
 }
 
-/// numpy `unwrap`: a jump of at least `pi` between neighbours is folded by `2 pi`.
+/// numpy `unwrap`: a jump of at least `pi` between neighbors is folded by `2 pi`.
 fn unwrap(angles: &[f64]) -> Vec<f64> {
     let mut out = angles.to_vec();
     let mut correction = 0.0;

@@ -231,7 +231,7 @@ fn blocks(grid: &[&[Option<&[f64]>]], rows: &[usize], cols: &[usize]) -> Vec<f64
 pub struct Bode {
     /// `20 log10 |G_ij(w_k)|`, entry-major: `[i * m + j][k]`.
     pub magnitude_db: Vec<Vec<f64>>,
-    /// `arg G_ij(w_k)` in degrees, unwrapped along the grid (no jump above 180 between neighbours).
+    /// `arg G_ij(w_k)` in degrees, unwrapped along the grid (no jump above 180 between neighbors).
     pub phase_deg: Vec<Vec<f64>>,
 }
 

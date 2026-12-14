@@ -810,9 +810,9 @@ mod tests {
         // 32 x 32 = 1024 filaments on a 2-D grid with logarithmic mutual inductance kernel.
         let side = 32u32;
         let mut points = Vec::with_capacity((side * side) as usize);
-        for iy in 0..side {
-            for ix in 0..side {
-                points.push([f64::from(ix) * 0.01, f64::from(iy) * 0.01]);
+        for y_idx in 0..side {
+            for x_idx in 0..side {
+                points.push([f64::from(x_idx) * 0.01, f64::from(y_idx) * 0.01]);
             }
         }
         let n = points.len();
@@ -874,13 +874,13 @@ mod tests {
         // Two separated 3-D point clouds (4x4x4 each, 128 points total) so far-field 64x64 blocks compress cleanly.
         let mut points = Vec::with_capacity(128);
         for offset in [0.0, 1.2] {
-            for iz in 0..4 {
-                for iy in 0..4 {
-                    for ix in 0..4 {
+            for z_idx in 0..4 {
+                for y_idx in 0..4 {
+                    for x_idx in 0..4 {
                         points.push([
-                            offset + f64::from(ix) * 0.1,
-                            f64::from(iy) * 0.1,
-                            f64::from(iz) * 0.1,
+                            offset + f64::from(x_idx) * 0.1,
+                            f64::from(y_idx) * 0.1,
+                            f64::from(z_idx) * 0.1,
                         ]);
                     }
                 }

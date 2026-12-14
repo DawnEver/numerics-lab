@@ -621,32 +621,32 @@ mod tests {
         omega: f64,
     ) -> (Csr<c64>, Csr<f64>, Vec<c64>) {
         let n_nodes = (nx + 1) * (ny + 1);
-        let node = |ix: usize, iy: usize| iy * (nx + 1) + ix;
+        let node = |x_idx: usize, y_idx: usize| y_idx * (nx + 1) + x_idx;
 
         let mut edges: Vec<(usize, usize)> = Vec::new();
         let mut pinned_edges: Vec<usize> = Vec::new();
-        for iy in 0..=ny {
-            for ix in 0..nx {
+        for y_idx in 0..=ny {
+            for x_idx in 0..nx {
                 let idx = edges.len();
-                edges.push((node(ix, iy), node(ix + 1, iy)));
-                if iy == 0 || iy == ny {
+                edges.push((node(x_idx, y_idx), node(x_idx + 1, y_idx)));
+                if y_idx == 0 || y_idx == ny {
                     pinned_edges.push(idx);
                 }
             }
         }
         let n_horiz = edges.len();
-        for iy in 0..ny {
-            for ix in 0..=nx {
+        for y_idx in 0..ny {
+            for x_idx in 0..=nx {
                 let idx = edges.len();
-                edges.push((node(ix, iy), node(ix, iy + 1)));
-                if ix == 0 || ix == nx {
+                edges.push((node(x_idx, y_idx), node(x_idx, y_idx + 1)));
+                if x_idx == 0 || x_idx == nx {
                     pinned_edges.push(idx);
                 }
             }
         }
         let n_edges = edges.len();
-        let h_edge = |ix: usize, iy: usize| iy * nx + ix;
-        let v_edge = |ix: usize, iy: usize| n_horiz + iy * (nx + 1) + ix;
+        let h_edge = |x_idx: usize, y_idx: usize| y_idx * nx + x_idx;
+        let v_edge = |x_idx: usize, y_idx: usize| n_horiz + y_idx * (nx + 1) + x_idx;
 
         let mut is_pinned = vec![false; n_edges];
         for &e in &pinned_edges {
@@ -655,15 +655,15 @@ mod tests {
 
         let n_faces = nx * ny;
         let mut c_coo = Coo::with_capacity(n_faces, n_edges, n_faces * 4);
-        for iy in 0..ny {
-            for ix in 0..nx {
+        for y_idx in 0..ny {
+            for x_idx in 0..nx {
                 #[allow(clippy::cast_possible_truncation)]
-                let face = (iy * nx + ix) as u32;
+                let face = (y_idx * nx + x_idx) as u32;
                 let entries = [
-                    (h_edge(ix, iy), 1.0_f64),
-                    (v_edge(ix + 1, iy), 1.0_f64),
-                    (h_edge(ix, iy + 1), -1.0_f64),
-                    (v_edge(ix, iy), -1.0_f64),
+                    (h_edge(x_idx, y_idx), 1.0_f64),
+                    (v_edge(x_idx + 1, y_idx), 1.0_f64),
+                    (h_edge(x_idx, y_idx + 1), -1.0_f64),
+                    (v_edge(x_idx, y_idx), -1.0_f64),
                 ];
                 for (e, s) in entries {
                     if !is_pinned[e] {

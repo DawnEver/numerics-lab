@@ -150,9 +150,9 @@ pub struct LinearLeastSquaresResult {
     pub residuals: Vec<f64>,
     /// Weighted residual norm `||W^(1/2) (A X - B)||_F` (Euclidean for one right-hand side).
     pub residual_norm: f64,
-    /// Coefficient of determination `R^2`, pooled over the right-hand sides, each centred on its own mean (weighted
+    /// Coefficient of determination `R^2`, pooled over the right-hand sides, each centered on its own mean (weighted
     /// when `weights` is supplied; `1.0` for constant exact fits). Note: for no-intercept models such as
-    /// [`CorrectionModel::Ratio`], centred total sum of squares means `R^2` can be negative when the proportional
+    /// [`CorrectionModel::Ratio`], centered total sum of squares means `R^2` can be negative when the proportional
     /// model fits worse than the sample mean.
     pub r_squared: f64,
     /// Numerical rank of the weighted design matrix (exact singular-value count under [`LeastSquaresMethod::Svd`];

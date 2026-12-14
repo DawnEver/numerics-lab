@@ -213,12 +213,17 @@ struct Saturating {
 
 impl Saturating {
     fn nu(&self, x: f64) -> f64 {
-        let x8 = x.powi(8);
+        // Match Python/NumPy's `x**8` (`libm::pow(x, 8.0)`, ~0.5 ULP) rather than `powi(8)`:
+        // `powi` lowers to `pow` on MSVC debug but to 3 chained multiplies (`__powidf2` / inline
+        // squaring, up to ~3.5 ULP) on GNU debug and in release builds; at `saturating/anderson`
+        // step 15 (`cond(dF) ~ 9.2e5`), that 2-ULP gap amplifies past `RTOL = 1e-12`.
+        let x8 = x.powf(8.0);
         self.k1 + (1.0 - self.k1) * x8 / (x8 + 1.0)
     }
 
     fn dnu(&self, x: f64) -> f64 {
-        (1.0 - self.k1) * 8.0 * x.powi(7) / (x.powi(8) + 1.0).powi(2)
+        let denom = x.powf(8.0) + 1.0;
+        (1.0 - self.k1) * 8.0 * x.powf(7.0) / (denom * denom)
     }
 }
 
