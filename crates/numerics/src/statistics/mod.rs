@@ -50,11 +50,6 @@ impl std::error::Error for StatisticsError {}
 /// # Errors
 /// [`StatisticsError::Input`] if `p` is not strictly between zero and one.
 pub fn normal_quantile(p: f64) -> Result<f64, StatisticsError> {
-    if !(p > 0.0 && p < 1.0) {
-        return Err(StatisticsError::Input(format!(
-            "normal quantile probability {p} must lie strictly inside (0, 1)"
-        )));
-    }
     const A: [f64; 6] = [
         -3.969_683_028_665_376e1,
         2.209_460_984_245_205e2,
@@ -85,6 +80,11 @@ pub fn normal_quantile(p: f64) -> Result<f64, StatisticsError> {
         3.754_408_661_907_416,
     ];
     const LOW: f64 = 0.024_25;
+    if !(p > 0.0 && p < 1.0) {
+        return Err(StatisticsError::Input(format!(
+            "normal quantile probability {p} must lie strictly inside (0, 1)"
+        )));
+    }
     let tail = |q: f64| {
         let t = (-2.0 * q.ln()).sqrt();
         (((((C[0] * t + C[1]) * t + C[2]) * t + C[3]) * t + C[4]) * t + C[5])
@@ -101,32 +101,6 @@ pub fn normal_quantile(p: f64) -> Result<f64, StatisticsError> {
             / (((((B[0] * r + B[1]) * r + B[2]) * r + B[3]) * r + B[4]) * r + 1.0)
     };
     Ok(quantile)
-}
-
-#[cfg(test)]
-mod normal_quantile_tests {
-    use super::normal_quantile;
-
-    #[test]
-    fn central_and_tail_quantiles_match_reference_values() {
-        for (p, expected) in [
-            (0.5, 0.0),
-            (0.025, -1.959_963_984_540_054),
-            (0.975, 1.959_963_984_540_054),
-            (1.0e-12, -7.034_483_825_301_131),
-        ] {
-            let actual = normal_quantile(p).unwrap();
-            assert!((actual - expected).abs() < 1.0e-8, "{p}: {actual}");
-        }
-        assert!(normal_quantile(f64::from_bits(1)).unwrap().is_finite());
-    }
-
-    #[test]
-    fn endpoints_and_nonprobabilities_are_refused() {
-        for p in [0.0, 1.0, -0.1, 1.1, f64::NAN, f64::INFINITY] {
-            assert!(normal_quantile(p).is_err(), "{p}");
-        }
-    }
 }
 
 pub(crate) fn check_series(
@@ -188,4 +162,30 @@ pub(crate) fn ptp(v: &[f64]) -> f64 {
 #[allow(clippy::cast_precision_loss)]
 pub(crate) fn mean(v: &[f64]) -> f64 {
     v.iter().sum::<f64>() / v.len() as f64
+}
+
+#[cfg(test)]
+mod normal_quantile_tests {
+    use super::normal_quantile;
+
+    #[test]
+    fn central_and_tail_quantiles_match_reference_values() {
+        for (p, expected) in [
+            (0.5, 0.0),
+            (0.025, -1.959_963_984_540_054),
+            (0.975, 1.959_963_984_540_054),
+            (1.0e-12, -7.034_483_825_301_131),
+        ] {
+            let actual = normal_quantile(p).unwrap();
+            assert!((actual - expected).abs() < 1.0e-8, "{p}: {actual}");
+        }
+        assert!(normal_quantile(f64::from_bits(1)).unwrap().is_finite());
+    }
+
+    #[test]
+    fn endpoints_and_nonprobabilities_are_refused() {
+        for p in [0.0, 1.0, -0.1, 1.1, f64::NAN, f64::INFINITY] {
+            assert!(normal_quantile(p).is_err(), "{p}");
+        }
+    }
 }
