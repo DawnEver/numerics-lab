@@ -7,12 +7,17 @@
 use core::fmt;
 
 use super::lapack::per_column;
+#[cfg(feature = "threaded")]
 use crate::parallel::Parallelism;
+#[cfg(feature = "threaded")]
 use faer::dyn_stack::{MemBuffer, MemStack};
+#[cfg(feature = "threaded")]
 use faer::linalg::cholesky::llt::factor::{
     cholesky_in_place, cholesky_in_place_scratch, LltError, LltRegularization,
 };
+#[cfg(feature = "threaded")]
 use faer::MatMut;
+use faer::Spec;
 
 /// How [`DenseCholesky::factor`] treats its input.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -77,6 +82,9 @@ impl DenseCholesky {
     /// # Errors
     /// [`CholeskyError::NotPositiveDefinite`] at the first non-positive pivot, [`CholeskyError::IllConditioned`]
     /// past `options.max_condition`.
+    ///
+    /// # Panics
+    /// If `a.len() != n * n`.
     pub fn factor(a: &[f64], n: usize, options: CholeskyOptions) -> Result<Self, CholeskyError> {
         assert_eq!(a.len(), n * n, "A must be n x n row-major");
         let mut l = vec![0.0_f64; n * n];
@@ -115,6 +123,7 @@ impl DenseCholesky {
     ///
     /// # Panics
     /// When `a.len() != n * n`.
+    #[cfg(feature = "threaded")]
     pub fn factor_with(
         a: &[f64],
         n: usize,
@@ -134,14 +143,13 @@ impl DenseCholesky {
             work[i + i * n] += options.jitter;
         }
         let outcome = par.run(|par| {
-            let mut buf =
-                MemBuffer::new(cholesky_in_place_scratch::<f64>(n, par, Default::default()));
+            let mut buf = MemBuffer::new(cholesky_in_place_scratch::<f64>(n, par, Spec::default()));
             cholesky_in_place(
                 MatMut::from_column_major_slice_mut(&mut work, n, n),
                 LltRegularization::default(),
                 par,
                 MemStack::new(&mut buf),
-                Default::default(),
+                Spec::default(),
             )
         });
         if let Err(LltError::NonPositivePivot { index }) = outcome {

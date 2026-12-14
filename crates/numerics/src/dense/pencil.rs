@@ -3,6 +3,7 @@
 use faer::diag::Diag;
 use faer::dyn_stack::{MemBuffer, MemStack};
 use faer::linalg::gevd::{gevd_cplx, gevd_scratch, ComputeEigenvectors};
+use faer::Spec;
 use faer::{c64, Mat, Par};
 
 /// One paired mode, with complex components stored as `[real, imaginary]`.
@@ -50,7 +51,7 @@ pub fn generalized_modes(a: &[f64], e: &[f64], n: usize) -> Result<Vec<PencilMod
         ComputeEigenvectors::Yes,
         ComputeEigenvectors::Yes,
         Par::Seq,
-        Default::default(),
+        Spec::default(),
     ))
     .map_err(|_| "QZ workspace allocation refused; use a smaller dense pencil or more memory")?;
     let mut a = Mat::from_fn(n, n, |i, j| c64::new(a[i * n + j], 0.0));
@@ -68,7 +69,7 @@ pub fn generalized_modes(a: &[f64], e: &[f64], n: usize) -> Result<Vec<PencilMod
         Some(right.as_mut()),
         Par::Seq,
         MemStack::new(&mut workspace),
-        Default::default(),
+        Spec::default(),
     )
     .map_err(|why| format!("QZ failed: {why:?}; inspect the descriptor pencil"))?;
     (0..n).map(|mode| {

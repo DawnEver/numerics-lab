@@ -1,4 +1,4 @@
-"""FORMATS-MIGRATE-ONCE for the sealed transient checkpoint (user ruling D51, 2026-11-11).
+"""FORMATS-MIGRATE-ONCE for the sealed transient checkpoint (user ruling, 2026-11-11).
 
 The reader keeps only the current envelope. An older one is refused BY NAME with its migration instruction
 (re-run the march), never upgraded on read; an unknown or newer one is refused as unknown.

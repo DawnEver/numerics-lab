@@ -1,8 +1,8 @@
-//! numpy's dense `np.linalg.solve` and `np.linalg.cond` of a small square matrix, bit for bit as the OpenBLAS numpy
-//! links calls them (MEASURED against numpy by motronics-studio's
+//! numpy's dense `np.linalg.solve` and `np.linalg.cond` of a small square matrix, bit for bit as the `OpenBLAS` numpy
+//! links calls them (MEASURED against numpy by a downstream consumer's
 //! `tests/unit/laplace/control/test_a_wide_algebraic_loop_solves_natively_as_python.py`).
 //!
-//! * [`solve`]: `dgesv` = OpenBLAS `getrf_single` (the [`expm`](mod@super::expm) transcription, `getf2` at these sizes) then
+//! * [`solve`]: `dgesv` = `OpenBLAS` `getrf_single` (the [`expm`](mod@super::expm) transcription, `getf2` at these sizes) then
 //!   `getrs_N_single` for one right-hand side: the row interchanges, `trsv_NLU` and `trsv_NUN` (each update one
 //!   `daxpy` FMA, each diagonal a division).
 //!   [`DenseLu`] holds that factor for many right-hand sides.
@@ -11,15 +11,21 @@
 //!   a larger `n` meets the iterative dqds, untranscribed, and is refused by the caller.
 
 use super::expm::{getrf, ExpmError};
+#[cfg(feature = "threaded")]
 use crate::parallel::Parallelism;
+#[cfg(feature = "threaded")]
 use faer::dyn_stack::{MemBuffer, MemStack};
+#[cfg(feature = "threaded")]
 use faer::linalg::lu::partial_pivoting::factor::{lu_in_place, lu_in_place_scratch};
+#[cfg(feature = "threaded")]
 use faer::MatMut;
+#[cfg(feature = "threaded")]
+use faer::Spec;
 
 /// [`solve`] with a near-singular refusal: `None` also when the solution is not finite or its relative backward
 /// error `max_i |Ax - b|_i / max_i (|A||x| + |b|)_i` exceeds `max_backward_error` -- the systems a pivot threshold
-/// would refuse although no pivot is exactly zero (pivot growth, overflow). The motronics geometry crate's fits use
-/// `1e-10` (D79 move of its `solve_dense`).
+/// would refuse although no pivot is exactly zero (pivot growth, overflow). A downstream geometry crate's fits use
+/// `1e-10` (the move of its `solve_dense`).
 #[must_use]
 pub fn solve_backward_checked(
     a: &[f64],
@@ -88,6 +94,7 @@ impl DenseLu {
     /// many threads -- the same `P A = L U` to rounding (its pivots may differ on ties), not bit for bit numpy.
     /// The solves are shared: the faer row permutation is stored as the equivalent LAPACK interchange sequence.
     #[must_use]
+    #[cfg(feature = "threaded")]
     pub fn factor_with(a: &[f64], n: usize, par: &Parallelism) -> Option<Self> {
         if matches!(par, Parallelism::Serial) {
             return Self::factor(a, n);
@@ -99,7 +106,7 @@ impl DenseLu {
                 n,
                 n,
                 par,
-                Default::default(),
+                Spec::default(),
             ));
             lu_in_place(
                 MatMut::from_column_major_slice_mut(&mut lu, n, n),
@@ -107,7 +114,7 @@ impl DenseLu {
                 &mut perm_inv,
                 par,
                 MemStack::new(&mut buf),
-                Default::default(),
+                Spec::default(),
             );
         });
         // getrf's refusal, kept: an exactly zero pivot of U.
@@ -166,6 +173,7 @@ impl DenseLu {
 
 /// The LAPACK interchange sequence (`ipiv[i]`: swap rows `i` and `ipiv[i]`, in order) that applies the row
 /// permutation `perm` (row `i` of `P A` is row `perm[i]` of `A`).
+#[cfg(feature = "threaded")]
 fn interchanges(perm: &[usize]) -> Vec<usize> {
     let n = perm.len();
     // at[k]: the original row now at position k; pos[r]: the position of original row r
@@ -203,6 +211,12 @@ pub(crate) fn per_column(b: &[f64], n: usize, m: usize, solve: impl Fn(&mut [f64
 const SFMIN: f64 = f64::MIN_POSITIVE;
 
 /// LAPACK `dlascl('G')` of `values` from `cfrom` to `cto`: multiplied by `cto / cfrom` in steps that never overflow.
+// Mathematical notation of LAPACK `dlascl`, whose exact float tests are the reference's own.
+#[allow(
+    clippy::many_single_char_names,
+    clippy::similar_names,
+    clippy::float_cmp
+)]
 fn dlascl(cfrom: f64, cto: f64, values: &mut [f64]) {
     let smlnum = SFMIN;
     let bignum = 1.0 / smlnum;
@@ -245,6 +259,8 @@ fn dlascl(cfrom: f64, cto: f64, values: &mut [f64]) {
 }
 
 /// LAPACK `dlapy2(x, y)` for finite operands: `sqrt(x^2 + y^2)` without overflow.
+// Mathematical notation of LAPACK `dlapy2`.
+#[allow(clippy::many_single_char_names, clippy::similar_names)]
 fn dlapy2(x: f64, y: f64) -> f64 {
     let (xa, ya) = (x.abs(), y.abs());
     let w = xa.max(ya);
@@ -258,6 +274,8 @@ fn dlapy2(x: f64, y: f64) -> f64 {
 }
 
 /// LAPACK `dlas2(f, g, h)`: the singular values `(ssmin, ssmax)` of `[[f, g], [0, h]]`, unfused as compiled.
+// Mathematical notation of LAPACK `dlas2`.
+#[allow(clippy::many_single_char_names, clippy::similar_names)]
 fn dlas2(f: f64, g: f64, h: f64) -> (f64, f64) {
     let (fa, ga, ha) = (f.abs(), g.abs(), h.abs());
     let fhmn = fa.min(ha);

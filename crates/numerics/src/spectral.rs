@@ -64,10 +64,10 @@ pub fn time_weighted_mean(times: &[f64], samples: &[f64]) -> Result<f64, WindowM
     if samples.iter().any(|sample| !sample.is_finite()) {
         return Err(WindowMeanError::NonfiniteSample);
     }
-    let mut mean = samples[0].midpoint(samples[1]);
+    let mut mean = f64::midpoint(samples[0], samples[1]);
     for (time, value) in times.windows(2).zip(samples.windows(2)).skip(1) {
         let width = (time[1] - time[0]) / (time[1] - start);
-        let segment = value[0].midpoint(value[1]);
+        let segment = f64::midpoint(value[0], value[1]);
         // Same-sign endpoints have a finite difference; opposite signs have a finite sum.
         mean = if mean.is_sign_positive() == segment.is_sign_positive() {
             (segment - mean).mul_add(width, mean)

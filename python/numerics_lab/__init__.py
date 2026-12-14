@@ -1,6 +1,8 @@
 """numerics-lab -- equation-solving numerics: linear and nonlinear solves, time integration.
 
-Depends only on numpy and scipy; the Rust core is ``numerics_lab._native``.
+Depends only on numpy and scipy; the Rust core is ``numerics_lab._native``. Optimization strategies and sampling
+are optimi_lab's (``optimi_lab.operator.trust_region``, ``optimi_lab.operator.quasi_newton``,
+``optimi_lab.core.random_streams``).
 """
 
 from pkgutil import extend_path

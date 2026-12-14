@@ -44,6 +44,8 @@ fn select(times: &[f64], samples: &[f64], lo: f64, hi: f64) -> (Vec<f64>, Vec<f6
 ///
 /// # Errors
 /// A malformed series ([`StatisticsError::Input`]).
+// `f64::midpoint` rounds differently near overflow; the written form keeps the numerics.
+#[allow(clippy::manual_midpoint)]
 pub fn cycle_midpoints(
     times: &[f64],
     samples: &[f64],
@@ -201,6 +203,8 @@ impl SettleVerdict {
 }
 
 /// The median of `v` (`numpy.median`); a NaN anywhere makes it NaN.
+// `f64::midpoint` rounds differently near overflow; the written form keeps the numerics.
+#[allow(clippy::manual_midpoint)]
 fn median(v: &[f64]) -> f64 {
     if v.iter().any(|x| x.is_nan()) {
         return f64::NAN;

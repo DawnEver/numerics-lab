@@ -86,9 +86,12 @@ impl Synth {
     /// `g(x) = slope * x + b`, elementwise — the Python's `_FixedPointSystem`, with the slope
     /// allowed to differ per component so a multi-secant method has something to find.
     fn affine(slope: Vec<f64>, b: Vec<f64>) -> Self {
-        let (s, c) = (slope.clone(), b.clone());
+        // r(x) = x - g(x) = (1 - slope) x - b, so the tangent is diag(1 - slope).
+        let tangent = slope.iter().map(|m| 1.0 - m).collect();
+        let n = b.len();
+        let (s, c) = (slope, b);
         let mut sys = Self::new(
-            vec![0.0; b.len()],
+            vec![0.0; n],
             |x, _| x.iter().map(|v| v * v).sum(),
             move |x, _| {
                 x.iter()
@@ -98,8 +101,7 @@ impl Synth {
                     .collect()
             },
         );
-        // r(x) = x - g(x) = (1 - slope) x - b, so the tangent is diag(1 - slope).
-        sys.tangent_diag = Some(slope.iter().map(|m| 1.0 - m).collect());
+        sys.tangent_diag = Some(tangent);
         sys
     }
 
@@ -227,9 +229,10 @@ fn opts(max_iter: usize) -> SolveOptions {
 
 /// A genuinely linear system: `solve_linear` returns a fixed target regardless of `x`.
 fn linear_system(target: Vec<f64>) -> Synth {
-    let t = target.clone();
+    let n = target.len();
+    let t = target;
     let mut s = Synth::new(
-        vec![0.0; target.len()],
+        vec![0.0; n],
         |x, _| x.iter().map(|v| v * v).sum(),
         move |_, _| t.clone(),
     );
@@ -277,6 +280,8 @@ fn plain_picard_diverges_on_an_expansive_map_and_says_so() {
 }
 
 #[test]
+// An undamped step is exactly 1.0 on purpose.
+#[allow(clippy::float_cmp)]
 fn damped_picard_engages_under_relaxation_where_plain_picard_does_not() {
     let mut damped = Synth::affine(vec![-1.5], vec![1.0]);
     DampedPicardStrategy.solve(&mut damped, &opts(25)).unwrap();
@@ -313,7 +318,7 @@ fn the_registry_resolves_every_declared_name_and_refuses_the_rest() {
     ));
     // The requirement is DATA, askable without running anything.
     assert_eq!(strategy_requires("coefficient-damped").unwrap().len(), 2);
-    assert!(strategy_requires("picard").unwrap().is_empty());
+    assert_eq!(strategy_requires("picard").unwrap(), [] as [&str; 0]);
     let sys = linear_system(vec![1.0]);
     assert!(!strategy_runs_on("coefficient-damped", &sys).unwrap());
     assert!(strategy_runs_on("picard", &sys).unwrap());

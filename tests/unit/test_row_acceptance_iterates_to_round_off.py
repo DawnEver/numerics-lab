@@ -2,7 +2,7 @@
 
 A fixed ``ADMISSION_BAR`` of each row's scale is LOOSER than the arithmetic on a well-scaled system:
 Newton's quadratic last step lands at round-off, and stopping one step earlier left a varistor's
-recovered exponent at rel 2.9e-11 where the global-norm march had reached 2e-15 (motronics,
+recovered exponent at rel 2.9e-11 where the global-norm march had reached 2e-15 (a downstream consumer,
 2026-11-06). The rule now: every row within its bar, and then Newton is allowed to finish -- it
 stops at the row's round-off floor, or when its correction no longer reduces the scaled residual.
 ``row_tol`` LOOSENS the bar for cost; ``row_tol=ADMISSION_BAR`` is the old fixed bar, the planted

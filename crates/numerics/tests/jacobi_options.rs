@@ -1,4 +1,4 @@
-//! The Jacobi options of `symmetric_eigen` (D79 geometry move): every preset against analytic eigenpairs.
+//! The Jacobi options of `symmetric_eigen` (geometry move): every preset against analytic eigenpairs.
 use numerics::dense::{
     pseudo_inverse_diagonal, symmetric_eigen, EigenOrder, JacobiCap, JacobiOptions, JacobiPivot,
     JacobiReference, SymmetricEigenMethod,

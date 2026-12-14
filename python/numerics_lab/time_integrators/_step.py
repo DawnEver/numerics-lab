@@ -551,7 +551,7 @@ class RowConvergence:
 
     A fixed ``ADMISSION_BAR`` of each row's scale is LOOSER than the arithmetic on a well-scaled step:
     the quadratic last step lands at round-off, and stopping one step early left a varistor's exponent at
-    rel 2.9e-11 where the global-norm march reached 2e-15 (motronics, 2026-11-06). With ``tol=None`` an
+    rel 2.9e-11 where the global-norm march reached 2e-15 (a downstream consumer, 2026-11-06). With ``tol=None`` an
     iterate within :data:`ADMISSION_BAR` is accepted only once (a) every row is at its round-off bar
     (:attr:`RowAcceptance.roundoff`), or (b) Newton has STAGNATED: the last correction did not halve
     ``max |r_i| / roundoff_i`` (:data:`_STAGNATION_RATIO`), or it was itself at the state's round-off.

@@ -1,6 +1,6 @@
 """Small native kernels with no Python twin: the dense transcriptions and the block algebra.
 
-Moved from motronics-studio on 2026-11-19 (``crates/numerics/src/dense/``, ``linear/direct/fill.rs``,
+Moved from a downstream consumer on 2026-11-19 (``crates/numerics/src/dense/``, ``linear/direct/fill.rs``,
 ``linear/condense.rs``); each is the Rust kernel, reached here so a consumer imports a public module,
 never ``_native``.
 

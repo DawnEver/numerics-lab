@@ -1,6 +1,6 @@
 """The algebraic-row elimination of massless accelerations picks its pivots by MAGNITUDE, not by storage order.
 
-THE MEASURED CASE (motronics, 2026-11-08): the three-phase transformer chopper, an isolated star with an
+THE MEASURED CASE (a downstream consumer, 2026-11-08): the three-phase transformer chopper, an isolated star with an
 OPEN line node. 7531 massless accelerations were eliminated through a STRUCTURAL maximum matching of the
 twice-differentiated algebraic rows. Which maximum matching came back depended on the CSR index order of
 the caller's matrix: with the order the march handed in, the open node's acceleration column was paired

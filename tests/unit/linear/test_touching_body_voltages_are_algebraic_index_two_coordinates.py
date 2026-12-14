@@ -1,7 +1,7 @@
 """Two conducting bodies that SHARE boundary nodes leave their voltages algebraic, as one body does.
 
 Golden: the joint border handed to ``_sparse_joint_border`` by a turning voltage-driven ring whose magnet is
-split into two adjacent conducting segments (motronics
+split into two adjacent conducting segments (a downstream consumer
 ``test_a_turning_rotor_with_touching_conducting_bodies_admits_its_pair``). State coordinates 96, 97 are the two
 body voltages; their rates enter the hidden lift rows only through the difference ``rate(V1) - rate(V2)`` with
 coefficients that cancel to within their computed entry error. Rank discovery therefore leaves
