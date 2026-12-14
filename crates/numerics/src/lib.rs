@@ -23,6 +23,7 @@ pub mod nonlinear;
 #[cfg(feature = "threaded")]
 pub mod parallel;
 pub mod quadrature;
+pub mod real;
 pub mod refinement;
 #[cfg(feature = "threaded")]
 pub mod sparse;

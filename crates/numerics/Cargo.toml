@@ -13,6 +13,8 @@ faer = { version = "0.24.4", default-features = false, features = ["std", "rayon
 # `rayon` above: the selectable threaded factorizations (`crate::parallel`); serial stays the default.
 # Block condensation runs one task per independent block (`linear::condense`).
 rayon = { version = "1", optional = true }
+# Pure-Rust transcendentals, bit-identical on every target (`real::fmath`).
+libm = "0.2.16"
 
 [features]
 default = ["threaded", "dense_least_squares"]
