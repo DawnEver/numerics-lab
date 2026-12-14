@@ -1,8 +1,9 @@
 //! Dense real descriptor pencils, reduced by QZ without forming an inverse of the mass matrix.
 
 use faer::diag::Diag;
-use faer::dyn_stack::{MemBuffer, MemStack};
+use faer::dyn_stack::{MemBuffer, MemStack, StackReq};
 use faer::linalg::gevd::{gevd_cplx, gevd_scratch, ComputeEigenvectors};
+use faer::linalg::temp_mat_scratch;
 use faer::Spec;
 use faer::{c64, Mat, Par};
 
@@ -46,14 +47,28 @@ pub fn generalized_modes(a: &[f64], e: &[f64], n: usize) -> Result<Vec<PencilMod
     if n == 0 {
         return Ok(Vec::new());
     }
-    let mut workspace = MemBuffer::try_new(gevd_scratch::<c64>(
+    let qz_scratch = gevd_scratch::<c64>(
         n,
         ComputeEigenvectors::Yes,
         ComputeEigenvectors::Yes,
         Par::Seq,
         Spec::default(),
-    ))
-    .map_err(|_| "QZ workspace allocation refused; use a smaller dense pencil or more memory")?;
+    );
+    // `faer` 0.24.4 `gevd_scratch` omits the eigenvector pass (`qz_to_gevd_cplx`), which allocates two
+    // `f64` and two `c64` length-`n` column buffers on `stack`; for small `n` (such as `n = 1`), those
+    // exceed QR/QZ scratch and panic in `temp_mat_zeroed`. Combining with `StackReq::all_of` keeps the
+    // workspace safe even if a future `faer` release holds QZ temporaries live alongside the eigenvector
+    // buffers.
+    let eigenvector_scratch = StackReq::all_of(&[
+        temp_mat_scratch::<f64>(n, 1),
+        temp_mat_scratch::<f64>(n, 1),
+        temp_mat_scratch::<c64>(n, 1),
+        temp_mat_scratch::<c64>(n, 1),
+    ]);
+    let mut workspace = MemBuffer::try_new(StackReq::all_of(&[qz_scratch, eigenvector_scratch]))
+        .map_err(|_| {
+            "QZ workspace allocation refused; use a smaller dense pencil or more memory"
+        })?;
     let mut a = Mat::from_fn(n, n, |i, j| c64::new(a[i * n + j], 0.0));
     let mut e = Mat::from_fn(n, n, |i, j| c64::new(e[i * n + j], 0.0));
     let mut alpha = Diag::zeros(n);

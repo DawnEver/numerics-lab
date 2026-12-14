@@ -1,18 +1,21 @@
 //! One-dimensional interpolation: the monotone PCHIP slope rule and the piecewise polynomial built on it.
 //!
 //! * [`pchip_slopes`]: scipy `PchipInterpolator`'s knot slopes (Fritsch-Carlson interior, Moler's edge rule).
+//! * [`BSplineBasis`]: non-uniform B-spline and rational NURBS basis, arbitrary derivatives, Greville abscissae, and
+//!   Boehm knot insertion.
 //! * [`periodic_basis`]: the periodic uniform B-spline basis and its slope on the integer knots.
 //! * [`RegularGrid`], [`BreakpointTable`]: N-D multilinear and 1-D jump-admitting table lookups.
 //! * [`PiecewisePoly`]: scipy `PPoly` in the local power basis -- evaluation, derivatives, exact antiderivative.
 //!
-//! Both reproduce `SciPy` to `1e-12` (`tests/golden_interp.rs`). Moved here from a downstream consumer's `core_num`
-//! crate on 2026-11-19 (`bh::pchip_slopes`, `ppoly`), with no unit in the interface.
+//! Both reproduce `SciPy` to `1e-12` (`tests/golden_interp.rs`), with a unit-free numeric interface.
 
+pub mod bspline;
 pub mod lookup;
 pub mod pchip;
 pub mod ppoly;
 pub mod uniform_bspline;
 
+pub use bspline::{BSplineBasis, BSplineError, KnotInsertion};
 pub use lookup::{
     Between, BreakpointTable, LookupError, OutOfRange, RegularGrid, Side, TableOrder,
 };

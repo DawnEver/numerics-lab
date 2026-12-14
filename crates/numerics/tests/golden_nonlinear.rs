@@ -213,12 +213,17 @@ struct Saturating {
 
 impl Saturating {
     fn nu(&self, x: f64) -> f64 {
-        let x8 = x.powi(8);
+        // Match Python/NumPy's `x**8` (`libm::pow(x, 8.0)`, ~0.5 ULP) rather than `powi(8)`:
+        // `powi` lowers to `pow` on MSVC debug but to 3 chained multiplies (`__powidf2` / inline
+        // squaring, up to ~3.5 ULP) on GNU debug and in release builds; at `saturating/anderson`
+        // step 15 (`cond(dF) ~ 9.2e5`), that 2-ULP gap amplifies past `RTOL = 1e-12`.
+        let x8 = x.powf(8.0);
         self.k1 + (1.0 - self.k1) * x8 / (x8 + 1.0)
     }
 
     fn dnu(&self, x: f64) -> f64 {
-        (1.0 - self.k1) * 8.0 * x.powi(7) / (x.powi(8) + 1.0).powi(2)
+        let denom = x.powf(8.0) + 1.0;
+        (1.0 - self.k1) * 8.0 * x.powf(7.0) / (denom * denom)
     }
 }
 
@@ -400,6 +405,7 @@ fn every_strategy_walks_the_python_trajectory_on_every_fixture() {
                 max_iter,
                 rtol_energy_pct: rtol_pct,
                 seed: None,
+                ..SolveOptions::default()
             };
             let strategy: Box<dyn IterationStrategy<Affine>> =
                 get_strategy(Some(name)).unwrap_or_else(|e| panic!("{fixture_name}/{name}: {e}"));
@@ -463,6 +469,7 @@ fn the_saturating_fixture_walks_the_python_recovery() {
             max_iter,
             rtol_energy_pct: rtol_pct,
             seed: None,
+            ..SolveOptions::default()
         };
         let strategy: Box<dyn IterationStrategy<Saturating>> =
             get_strategy(Some(name)).unwrap_or_else(|e| panic!("saturating/{name}: {e}"));
@@ -512,6 +519,7 @@ fn coefficient_damped_mixes_the_raw_arrays_the_way_the_python_does() {
         max_iter: nu["max_iter"].as_u64().expect("max_iter") as usize,
         rtol_energy_pct: g["rtol_energy_pct"].as_f64().expect("rtol"),
         seed: None,
+        ..SolveOptions::default()
     };
     let strategy: Box<dyn IterationStrategy<NuMix>> =
         get_strategy(Some("coefficient-damped")).unwrap();

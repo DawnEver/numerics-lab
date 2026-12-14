@@ -17,6 +17,7 @@ use faer::linalg::cholesky::llt::factor::{
 };
 #[cfg(feature = "threaded")]
 use faer::MatMut;
+#[cfg(feature = "threaded")]
 use faer::Spec;
 
 /// How [`DenseCholesky::factor`] treats its input.

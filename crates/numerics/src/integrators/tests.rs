@@ -63,6 +63,79 @@ fn bdf2_keeps_exactly_two_past_states() {
 }
 
 #[test]
+fn bdf2_refuses_unstable_variable_step_ratios_and_accepts_stable_ones() {
+    // Counterexample at r = dt / h = 3 (parasitic root rho = r^2 / (1 + 2 r) = 9/7 > 1):
+    // history [1.0, 4.0] spaced by h = 4.0 followed by dt = 12.0 is refused.
+    let counterexample = IntegratorState {
+        us: vec![vec![1.0], vec![4.0]],
+        t: 4.0,
+        v: None,
+        a: None,
+        h: Some(4.0),
+    };
+    let err = Bdf2.prepare(&counterexample, 12.0, 16.0).unwrap_err();
+    assert!(matches!(
+        err,
+        IntegratorError::UnstableStepRatio {
+            dt,
+            previous,
+            ratio,
+            max_ratio,
+        } if (dt - 12.0).abs() < 1e-12
+            && (previous - 4.0).abs() < 1e-12
+            && (ratio - 3.0).abs() < TOL
+            && max_ratio == BDF2_MAX_STEP_RATIO
+    ));
+
+    // Exact stability boundary r = 1 + sqrt(2) is also refused.
+    let unit = IntegratorState {
+        us: vec![vec![0.0], vec![1.0]],
+        t: 1.0,
+        v: None,
+        a: None,
+        h: Some(1.0),
+    };
+    assert!(matches!(
+        Bdf2.prepare(&unit, BDF2_MAX_STEP_RATIO, 1.0 + BDF2_MAX_STEP_RATIO),
+        Err(IntegratorError::UnstableStepRatio { .. })
+    ));
+
+    // Stable expansion (r = 2 < 1 + sqrt(2)) and contraction (r = 0.25) are exact on u(t) = t^2
+    // and damp the homogeneous u' = 0 difference by rho = r^2 / (1 + 2 r) < 1.
+    for dt in [2.0, 0.25] {
+        let h = 1.0;
+        let t_new = h + dt;
+        let quad = IntegratorState {
+            us: vec![vec![0.0], vec![h * h]],
+            t: h,
+            v: None,
+            a: None,
+            h: Some(h),
+        };
+        let form = Bdf2.prepare(&quad, dt, t_new).unwrap();
+        let u_new = t_new * t_new;
+        let u_dot = form.weights.alpha1.re * u_new + form.h_dot[0];
+        assert!(
+            (u_dot - 2.0 * t_new).abs() < TOL,
+            "variable-step BDF2 must differentiate t^2 exactly at r={}",
+            dt / h
+        );
+
+        let homogeneous = Bdf2.prepare(&unit, dt, t_new).unwrap();
+        let u_homogeneous = -homogeneous.h_dot[0] / homogeneous.weights.alpha1.re;
+        let r = dt / h;
+        let rho = r * r / (1.0 + 2.0 * r);
+        assert!(rho < 1.0);
+        // u_{n+1} - u_n = rho * (u_n - u_{n-1}) = rho for u_{n-1} = 0, u_n = 1.
+        assert!(
+            ((u_homogeneous - 1.0) - rho).abs() < TOL,
+            "expected parasitic damping rho={rho}, got {}",
+            u_homogeneous - 1.0
+        );
+    }
+}
+
+#[test]
 fn the_newmark_defaults_give_the_average_acceleration_weights() {
     let w = Newmark::default().weights(0.5).unwrap();
     assert!((w.alpha1.re - 2.0 / 0.5).abs() < TOL);

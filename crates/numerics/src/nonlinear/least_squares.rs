@@ -279,7 +279,7 @@ pub struct LeastSquaresResult {
     pub stop: LeastSquaresStop,
 }
 
-/// Minimise `0.5 |r(x)|^2` from `start` by `options.method`, with the analytic Jacobian `jacobian(x)` by columns.
+/// Minimize `0.5 |r(x)|^2` from `start` by `options.method`, with the analytic Jacobian `jacobian(x)` by columns.
 pub fn least_squares<R, J>(
     residuals: &R,
     jacobian: &J,

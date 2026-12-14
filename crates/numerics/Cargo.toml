@@ -61,6 +61,34 @@ name = "golden_nnls"
 required-features = ["threaded"]
 
 [[test]]
+name = "logm"
+required-features = ["threaded"]
+
+[[test]]
+name = "lti_identification"
+required-features = ["threaded"]
+
+[[test]]
+name = "lti_margins"
+required-features = ["threaded"]
+
+[[test]]
+name = "lti_participation"
+required-features = ["threaded"]
+
+[[test]]
+name = "lti_state_space"
+required-features = ["threaded"]
+
+[[test]]
+name = "minimum_norm_least_squares"
+required-features = ["threaded"]
+
+[[test]]
+name = "nonsymmetric_eigen"
+required-features = ["threaded"]
+
+[[test]]
 name = "stochastic"
 required-features = ["threaded"]
 

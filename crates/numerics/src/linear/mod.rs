@@ -34,11 +34,14 @@
 
 pub mod amg;
 pub mod condense;
+pub mod congruence;
 pub mod constrained;
 pub mod direct;
+pub mod hmatrix;
 pub mod krylov;
 pub mod nnls;
 pub mod precond;
+pub mod subspace_correction;
 
 #[cfg(test)]
 mod tests;
@@ -52,10 +55,13 @@ pub use constrained::master_slave::{resolve_constraint_chains, Constraint, Const
 pub use constrained::pin_rows::pin_rows;
 pub use direct::fill::cholesky_factor_len;
 pub use krylov::{
-    KrylovFailure, KrylovOutcome, Method, GMRES_RESTART, KRYLOV_ATOL, KRYLOV_MAXITER_FACTOR,
-    KRYLOV_RTOL,
+    gmres_solve, GmresOptions, KrylovFailure, KrylovOutcome, Method, PreconditionSide,
+    GMRES_RESTART, KRYLOV_ATOL, KRYLOV_MAXITER_FACTOR, KRYLOV_RTOL,
 };
-pub use precond::{Preconditioner, PreconditionerError, KNOWN_PRECONDITIONERS, SSOR_OMEGA};
+pub use precond::{
+    LinearPreconditioner, LowRankCorrectionPreconditioner, OperatorPreconditioner, Preconditioner,
+    PreconditionerError, KNOWN_PRECONDITIONERS, SSOR_OMEGA,
+};
 
 /// Direct-solve singular guard: the largest relative residual a direct factorization may report.
 ///

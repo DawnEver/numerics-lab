@@ -107,14 +107,20 @@ pub fn cycle_envelope(
 
 /// The duration-weighted (trapezoidal) mean of `samples` over `times`: an adaptive grid packs samples
 /// into fast edges, and a bare sample mean would weight those edges far beyond their duration.
-#[must_use]
-pub fn time_weighted_mean(times: &[f64], samples: &[f64]) -> f64 {
-    let area: f64 = times
-        .windows(2)
-        .zip(samples.windows(2))
-        .map(|(t, y)| 0.5 * (t[1] - t[0]) * (y[0] + y[1]))
-        .sum();
-    area / (times[times.len() - 1] - times[0])
+///
+/// # Errors
+/// Propagates any [`crate::quadrature::TrajectoryQuadratureError`] when the grid or samples are
+/// malformed.
+pub fn time_weighted_mean(
+    times: &[f64],
+    samples: &[f64],
+) -> Result<f64, crate::quadrature::TrajectoryQuadratureError> {
+    let area = crate::quadrature::integrate_trajectory(
+        times,
+        samples,
+        crate::quadrature::StepQuadratureRule::Trapezoidal,
+    )?;
+    Ok(area / (times[times.len() - 1] - times[0]))
 }
 
 /// The spread (peak-to-peak) of consecutive `block_periods`-period block means, each duration-weighted,
@@ -145,7 +151,9 @@ pub fn per_cycle_drift(
     let at = |k: usize| t0 + k as f64 * period;
     while at(k + block_periods) <= last + END_SLACK {
         let (t, y) = select(times, samples, at(k), at(k + block_periods));
-        means.push(time_weighted_mean(&t, &y));
+        means.push(
+            time_weighted_mean(&t, &y).map_err(|err| StatisticsError::Input(err.to_string()))?,
+        );
         k += block_periods;
     }
     if means.len() < minimum_blocks {

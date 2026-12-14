@@ -114,6 +114,10 @@ pub enum AmgError {
         got: usize,
         want: usize,
     },
+    /// A coarse-level offset or column index exceeded `u32::MAX`.
+    IndexOverflow {
+        value: usize,
+    },
 }
 
 impl std::fmt::Display for AmgError {
@@ -144,6 +148,12 @@ impl std::fmt::Display for AmgError {
             }
             Self::RhsLength { got, want } => {
                 write!(f, "AMG rhs has {got} entries, the operator {want} rows")
+            }
+            Self::IndexOverflow { value } => {
+                write!(
+                    f,
+                    "AMG sparse matrix offset or index {value} exceeds u32::MAX"
+                )
             }
         }
     }
@@ -231,42 +241,33 @@ impl Mat {
         }
     }
 
-    /// `self @ other` (Gustavson), columns ascending; exact zeros are kept as the pattern says.
-    fn matmul(&self, other: &Self) -> Self {
-        let mut ptr = Vec::with_capacity(self.n_rows + 1);
-        ptr.push(0);
-        let (mut idx, mut val) = (Vec::new(), Vec::new());
-        let mut acc = vec![0.0; other.n_cols];
-        let mut seen = vec![usize::MAX; other.n_cols];
-        let mut touched = Vec::new();
-        for i in 0..self.n_rows {
-            touched.clear();
-            let (cols, vals) = self.row(i);
-            for (&k, &a) in cols.iter().zip(vals) {
-                let (ocols, ovals) = other.row(k);
-                for (&j, &b) in ocols.iter().zip(ovals) {
-                    if seen[j] != i {
-                        seen[j] = i;
-                        acc[j] = 0.0;
-                        touched.push(j);
-                    }
-                    acc[j] += a * b;
-                }
-            }
-            touched.sort_unstable();
-            for &j in &touched {
-                idx.push(j);
-                val.push(acc[j]);
-            }
-            ptr.push(idx.len());
-        }
-        Self {
-            n_rows: self.n_rows,
-            n_cols: other.n_cols,
-            ptr,
-            idx,
-            val,
-        }
+    fn to_csr(&self) -> Result<Csr, AmgError> {
+        let indptr = self
+            .ptr
+            .iter()
+            .map(|&p| u32::try_from(p).map_err(|_| AmgError::IndexOverflow { value: p }))
+            .collect::<Result<Vec<u32>, _>>()?;
+        let indices = self
+            .idx
+            .iter()
+            .map(|&i| u32::try_from(i).map_err(|_| AmgError::IndexOverflow { value: i }))
+            .collect::<Result<Vec<u32>, _>>()?;
+        Ok(Csr::from_raw_parts(
+            self.n_rows,
+            self.n_cols,
+            indptr,
+            indices,
+            self.val.clone(),
+        ))
+    }
+
+    /// `self @ other`, delegated to [`Csr::matmul`] (single Gustavson sparse-product owner).
+    fn matmul(&self, other: &Self) -> Result<Self, AmgError> {
+        let product = self
+            .to_csr()?
+            .matmul(&other.to_csr()?)
+            .unwrap_or_else(|err| unreachable!("internal AMG matmul shapes match: {err}"));
+        Ok(Self::from_csr(&product))
     }
 
     /// `max_i sum_j |a_ij| / d_i` -- the Gershgorin bound on the spectrum of `D^-1 A`.
@@ -393,10 +394,10 @@ fn tentative(labels: &[usize], count: usize) -> Mat {
 }
 
 /// `(1 - w/rho D^-1 F) T` -- one damped Jacobi step of `F` on the tentative prolongation.
-fn smooth(operator: &Mat, t: &Mat, weight: f64) -> Mat {
+fn smooth(operator: &Mat, t: &Mat, weight: f64) -> Result<Mat, AmgError> {
     let diagonal = operator.diagonal();
     let upper = operator.gershgorin(&diagonal);
-    let mut ft = operator.matmul(t);
+    let mut ft = operator.matmul(t)?;
     for i in 0..ft.n_rows {
         let scale = weight / (upper * diagonal[i]);
         for v in &mut ft.val[ft.ptr[i]..ft.ptr[i + 1]] {
@@ -412,7 +413,7 @@ fn smooth(operator: &Mat, t: &Mat, weight: f64) -> Mat {
             Err(_) => unreachable!("F T holds T's own pattern: F has a diagonal"),
         }
     }
-    ft
+    Ok(ft)
 }
 
 /// The filtered operator: strong couplings kept, `a_ii` plus the row's weak couplings on the diagonal.
@@ -454,19 +455,24 @@ fn filtered(a: &Mat, theta: f64) -> Mat {
 }
 
 /// One level's prolongation, or `None` when the coarsening cannot shrink it.
-fn prolongation(a: &Mat, coarsening: Coarsening, theta: f64, smoothing: Smoothing) -> Option<Mat> {
+fn prolongation(
+    a: &Mat,
+    coarsening: Coarsening,
+    theta: f64,
+    smoothing: Smoothing,
+) -> Result<Option<Mat>, AmgError> {
     let (labels, count) = aggregate_labels(a, coarsening, theta);
     if count == a.n_rows {
-        return None;
+        return Ok(None);
     }
     let t = tentative(&labels, count);
-    Some(match smoothing {
+    Ok(Some(match smoothing {
         Smoothing::None => t,
         // Strict damping keeps I - B A nonsingular at the spectral bound, so no tentative column is erased.
-        Smoothing::Full => smooth(a, &t, 2.0 / 3.0),
+        Smoothing::Full => smooth(a, &t, 2.0 / 3.0)?,
         // 4/3 over a Gershgorin bound of the filtered operator stays below 2 / rho.
-        Smoothing::Filtered => smooth(&filtered(a, theta), &t, 4.0 / 3.0),
-    })
+        Smoothing::Filtered => smooth(&filtered(a, theta), &t, 4.0 / 3.0)?,
+    }))
 }
 
 struct Level {
@@ -567,13 +573,13 @@ impl Amg {
             if matrix.n_rows <= COARSEST {
                 break;
             }
-            let Some(p) = prolongation(&matrix, coarsening, theta, smoothing) else {
+            let Some(p) = prolongation(&matrix, coarsening, theta, smoothing)? else {
                 break;
             };
             let upper = matrix.gershgorin(&diagonal);
             let inverse = diagonal.iter().map(|d| (2.0 / 3.0) / (upper * d)).collect();
             let pt = p.transpose();
-            let coarse = pt.matmul(&matrix.matmul(&p));
+            let coarse = pt.matmul(&matrix.matmul(&p)?)?;
             levels.push(Level {
                 a: std::mem::replace(&mut matrix, coarse),
                 inverse,

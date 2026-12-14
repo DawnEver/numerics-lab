@@ -81,7 +81,7 @@ pub enum Stop {
     IterationLimit,
 }
 
-/// Last valid iterate and the number of accepted steps.
+/// Last valid iterate, number of accepted steps, termination reason, and final optimality measures.
 #[derive(Debug)]
 pub struct Solution {
     /// The initial or most recently accepted point.
@@ -90,6 +90,13 @@ pub struct Solution {
     pub iterations: usize,
     /// Termination reason.
     pub stop: Stop,
+    /// Objective-scaled half squared Newton decrement `-0.5 * g^T p / max(|f|, 1) = 0.5 * lambda^2 / max(|f|, 1)`
+    /// at the last evaluated iterate where a descent direction `p` existed (`Some(0.0)` for an exact
+    /// zero gradient; `None` on [`Stop::DescentLimit`] or when `max_iterations == 0`).
+    pub scaled_half_decrement_sq: Option<f64>,
+    /// Objective-scaled diagonal gradient energy `0.5 * ||g||^2 / (scale * max(|f|, 1))` at the last
+    /// evaluated iterate (`None` only when `max_iterations == 0`).
+    pub scaled_gradient_energy: Option<f64>,
 }
 
 /// A malformed policy or a failure evaluating the current iterate (not a rejected trial).
@@ -165,7 +172,7 @@ impl<E: std::error::Error + 'static> std::error::Error for Error<E> {
     }
 }
 
-/// Minimise an objective with a shifted dense Hessian and Armijo backtracking.
+/// Minimize an objective with a shifted dense Hessian and Armijo backtracking.
 ///
 /// The unshifted Newton direction is tried first. Singular or non-descending directions are
 /// retried under a geometrically increasing diagonal shift. A trial value of `None` means the
@@ -188,6 +195,8 @@ pub fn minimize<E>(
         return Err(Error::NonFiniteInitialPoint);
     }
     let n = point.len();
+    let mut last_half_decrement_sq: Option<f64> = None;
+    let mut last_gradient_energy: Option<f64> = None;
     for iteration in 0..controls.max_iterations {
         let Evaluation {
             value,
@@ -200,11 +209,18 @@ pub fn minimize<E>(
         if !value.is_finite() || gradient.iter().chain(&hessian).any(|v| !v.is_finite()) {
             return Err(Error::NonFiniteEvaluation { iteration });
         }
+        let denom = value.abs().max(1.0);
+        let scale = diagonal_scale(&hessian, n);
+        let grad_sq: f64 = gradient.iter().map(|g| g * g).sum();
+        let gradient_energy = 0.5 * grad_sq / scale / denom;
+        last_gradient_energy = Some(gradient_energy);
         if gradient.iter().all(|&g| g == 0.0) {
             return Ok(Solution {
                 point,
                 iterations: iteration,
                 stop: Stop::Converged,
+                scaled_half_decrement_sq: Some(0.0),
+                scaled_gradient_energy: Some(0.0),
             });
         }
         let Some((step, slope)) = descent(&hessian, &gradient, controls)
@@ -214,60 +230,72 @@ pub fn minimize<E>(
                 point,
                 iterations: iteration,
                 stop: Stop::DescentLimit,
+                scaled_half_decrement_sq: None,
+                scaled_gradient_energy: last_gradient_energy,
             });
         };
-        if -0.5 * slope <= controls.relative_tolerance * value.abs().max(1.0) {
+        let half_decrement_sq = -0.5 * slope / denom;
+        last_half_decrement_sq = Some(half_decrement_sq);
+        if -0.5 * slope <= controls.relative_tolerance * denom {
             return Ok(Solution {
                 point,
                 iterations: iteration,
                 stop: Stop::Converged,
+                scaled_half_decrement_sq: last_half_decrement_sq,
+                scaled_gradient_energy: last_gradient_energy,
             });
         }
-        let mut alpha = 1.0;
-        loop {
-            if alpha <= controls.minimum_step {
-                return Ok(Solution {
-                    point,
-                    iterations: iteration,
-                    stop: Stop::BacktrackLimit,
-                });
-            }
-            let trial: Vec<f64> = point
-                .iter()
-                .zip(&step)
-                .map(|(x, p)| x + alpha * p)
-                .collect();
-            if trial == point {
-                // A smaller step cannot move any coordinate once all have rounded back.
-                return Ok(Solution {
-                    point,
-                    iterations: iteration,
-                    stop: Stop::BacktrackLimit,
-                });
-            }
-            if trial.iter().all(|v| v.is_finite())
-                && trial_value(&trial)
-                    .is_some_and(|v| v.is_finite() && v <= value + controls.armijo * alpha * slope)
-            {
-                point = trial;
-                break;
-            }
-            let next = alpha * controls.step_shrink;
-            if next >= alpha {
-                return Ok(Solution {
-                    point,
-                    iterations: iteration,
-                    stop: Stop::BacktrackLimit,
-                });
-            }
-            alpha = next;
-        }
+        let Some(accepted) = backtrack(&point, value, &step, slope, controls, &mut trial_value)
+        else {
+            return Ok(Solution {
+                point,
+                iterations: iteration,
+                stop: Stop::BacktrackLimit,
+                scaled_half_decrement_sq: last_half_decrement_sq,
+                scaled_gradient_energy: last_gradient_energy,
+            });
+        };
+        point = accepted;
     }
     Ok(Solution {
         point,
         iterations: controls.max_iterations,
         stop: Stop::IterationLimit,
+        scaled_half_decrement_sq: last_half_decrement_sq,
+        scaled_gradient_energy: last_gradient_energy,
     })
+}
+
+fn backtrack(
+    point: &[f64],
+    value: f64,
+    step: &[f64],
+    slope: f64,
+    controls: Controls,
+    trial_value: &mut impl FnMut(&[f64]) -> Option<f64>,
+) -> Option<Vec<f64>> {
+    let mut alpha = 1.0;
+    loop {
+        if alpha <= controls.minimum_step {
+            return None;
+        }
+        let trial: Vec<f64> = point.iter().zip(step).map(|(x, p)| x + alpha * p).collect();
+        if trial == point {
+            // A smaller step cannot move any coordinate once all have rounded back.
+            return None;
+        }
+        if trial.iter().all(|v| v.is_finite())
+            && trial_value(&trial)
+                .is_some_and(|v| v.is_finite() && v <= value + controls.armijo * alpha * slope)
+        {
+            return Some(trial);
+        }
+        let next = alpha * controls.step_shrink;
+        if next >= alpha {
+            return None;
+        }
+        alpha = next;
+    }
 }
 
 #[allow(clippy::cast_precision_loss)]

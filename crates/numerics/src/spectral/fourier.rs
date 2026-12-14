@@ -134,18 +134,7 @@ fn rotate([real, imaginary]: [f64; 2], (sine, cosine): (f64, f64)) -> [f64; 2] {
 /// Neumaier compensation retains a small term after larger terms cancel.
 fn accumulate(sum: &mut [f64; 2], correction: &mut [f64; 2], rotated: [f64; 2]) {
     for i in 0..2 {
-        let term = rotated[i];
-        let previous = sum[i];
-        let next = previous + term;
-        // The unscaled legacy callers still propagate nonfinite sums.
-        if next.is_finite() {
-            correction[i] += if previous.abs() >= term.abs() {
-                (previous - next) + term
-            } else {
-                (term - next) + previous
-            };
-        }
-        sum[i] = next;
+        crate::neumaier_add(&mut sum[i], &mut correction[i], rotated[i]);
     }
 }
 

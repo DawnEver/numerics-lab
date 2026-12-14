@@ -461,6 +461,82 @@ impl<T: Scalar> Csr<T> {
         &mut self.values
     }
 
+    /// Construct a [`Csr`] from pre-validated canonical CSR buffers (columns strictly ascending
+    /// and unique per row).
+    pub(crate) fn from_raw_parts(
+        n_rows: usize,
+        n_cols: usize,
+        indptr: Vec<u32>,
+        indices: Vec<u32>,
+        values: Vec<T>,
+    ) -> Self {
+        Self {
+            n_rows,
+            n_cols,
+            indptr,
+            indices,
+            values,
+        }
+    }
+
+    /// Sparse matrix-matrix product `C = self * other` in canonical sorted CSR format (Gustavson).
+    ///
+    /// Columns in each output row are strictly ascending and unique. Structural entries produced
+    /// by cancellation are kept in the pattern, matching [`Coo::to_csr`].
+    ///
+    /// # Errors
+    /// [`SparseError::ShapeMismatch`] when `self.n_cols != other.n_rows`.
+    pub fn matmul(&self, other: &Self) -> Result<Self, SparseError> {
+        let (m, k_a) = self.shape();
+        let (k_b, n) = other.shape();
+        if k_a != k_b {
+            return Err(SparseError::ShapeMismatch {
+                expected: k_a,
+                got: k_b,
+            });
+        }
+        let mut indptr = Vec::with_capacity(m + 1);
+        indptr.push(0u32);
+        let mut indices = Vec::with_capacity(self.nnz().max(other.nnz()));
+        let mut values = Vec::with_capacity(self.nnz().max(other.nnz()));
+        let mut acc = vec![T::ZERO; n];
+        let mut seen = vec![usize::MAX; n];
+        let mut touched: Vec<u32> = Vec::new();
+        for row in 0..m {
+            touched.clear();
+            let (a_lo, a_hi) = (self.indptr[row] as usize, self.indptr[row + 1] as usize);
+            for p in a_lo..a_hi {
+                let mid = self.indices[p] as usize;
+                let av = self.values[p];
+                let (b_lo, b_hi) = (other.indptr[mid] as usize, other.indptr[mid + 1] as usize);
+                for q in b_lo..b_hi {
+                    let col_u32 = other.indices[q];
+                    let col = col_u32 as usize;
+                    if seen[col] != row {
+                        seen[col] = row;
+                        acc[col] = T::ZERO;
+                        touched.push(col_u32);
+                    }
+                    acc[col] += av * other.values[q];
+                }
+            }
+            touched.sort_unstable();
+            for &col_u32 in &touched {
+                indices.push(col_u32);
+                values.push(acc[col_u32 as usize]);
+            }
+            #[allow(clippy::cast_possible_truncation)]
+            indptr.push(indices.len() as u32);
+        }
+        Ok(Self {
+            n_rows: m,
+            n_cols: n,
+            indptr,
+            indices,
+            values,
+        })
+    }
+
     /// `y = A x`.
     ///
     /// # Errors
@@ -758,5 +834,62 @@ mod tests {
             "A = A^T is symmetric"
         );
         assert!(!pair(z(1.0, -2.0)).is_symmetric(1e-12), "A = A^H is not");
+    }
+
+    #[test]
+    fn matmul_matches_dense_product_for_real_and_complex_and_refuses_mismatch() {
+        let a = tri().to_csr().unwrap();
+        let b = Coo::from_triplets(
+            3,
+            2,
+            vec![0, 1, 1, 2],
+            vec![0, 0, 1, 1],
+            vec![1.0, 2.0, -1.0, 3.0],
+        )
+        .unwrap()
+        .to_csr()
+        .unwrap();
+        let c = a.matmul(&b).unwrap();
+        assert!(c.check_invariants());
+        assert_eq!(c.shape(), (3, 2));
+        // A = [[2,-1,0],[-1,2,-1],[0,-1,2]], B = [[1,0],[2,-1],[0,3]]
+        // C = [[0, 1], [3, -5], [-2, 7]]
+        assert_eq!(c.matvec(&[1.0, 0.0]).unwrap(), vec![0.0, 3.0, -2.0]);
+        assert_eq!(c.matvec(&[0.0, 1.0]).unwrap(), vec![1.0, -5.0, 7.0]);
+
+        assert!(matches!(
+            b.matmul(&a),
+            Err(SparseError::ShapeMismatch {
+                expected: 2,
+                got: 3
+            })
+        ));
+
+        let ac = Coo::from_triplets(
+            2,
+            2,
+            vec![0, 0, 1],
+            vec![0, 1, 1],
+            vec![c64::new(1.0, 1.0), c64::new(0.0, 2.0), c64::new(3.0, -1.0)],
+        )
+        .unwrap()
+        .to_csr()
+        .unwrap();
+        let bc = Coo::from_triplets(
+            2,
+            1,
+            vec![0, 1],
+            vec![0, 0],
+            vec![c64::new(2.0, 0.0), c64::new(1.0, -1.0)],
+        )
+        .unwrap()
+        .to_csr()
+        .unwrap();
+        let cc = ac.matmul(&bc).unwrap();
+        assert!(cc.check_invariants());
+        assert_eq!(
+            cc.matvec(&[c64::ONE]).unwrap(),
+            vec![c64::new(4.0, 4.0), c64::new(2.0, -4.0)]
+        );
     }
 }

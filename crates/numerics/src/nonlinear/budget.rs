@@ -129,6 +129,10 @@ impl<S: NonlinearSystem, C: Fn() -> f64> NonlinearSystem for TimeBudgetedSystem<
         self.inner.rhs_norm(state)
     }
 
+    fn operator_norm(&mut self, state: &StateOf<Self>) -> Result<Option<f64>, NonlinearError> {
+        self.inner.operator_norm(state)
+    }
+
     fn local_values(&self, state: &StateOf<Self>) -> Result<super::LocalFields, NonlinearError> {
         self.inner.local_values(state)
     }

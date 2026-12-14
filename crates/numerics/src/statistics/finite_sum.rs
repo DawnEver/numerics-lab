@@ -102,9 +102,71 @@ fn encode(words: &Limbs, sign: u64) -> Option<f64> {
         .then(|| f64::from_bits(sign | (exponent << FRACTION_BITS) | (rounded & FRACTION_MASK)))
 }
 
+/// Return the IEEE-754 binary64 unbiased exponent `e` matching `frexp(|x|)` (`0.5 <= m < 1.0`, `|x| = m * 2^e`).
+///
+/// Caller guarantees `value` is finite and non-zero.
+fn frexp_exponent(value: f64) -> i32 {
+    const FRACTION_BITS_I32: i32 = 52;
+    let bits = value.abs().to_bits();
+    let raw_exp = i32::try_from((bits >> FRACTION_BITS) & EXPONENT_MASK).expect("11-bit exponent");
+    if raw_exp != 0 {
+        raw_exp - 1022
+    } else {
+        // Subnormal: mantissa has leading bit at position `63 - leading_zeros` (< 52).
+        let mantissa = bits & FRACTION_MASK;
+        let leading = i32::try_from(mantissa.leading_zeros()).expect("u64 leading zeros <= 64");
+        let msb = 63 - leading; // in 0..=51
+        -1021 - (FRACTION_BITS_I32 - msb)
+    }
+}
+
+/// Conservatively certify that a polynomial of degree at most `degree` with at most `terms` summed terms
+/// evaluated over binary64 `operands` stays strictly within normal-or-exact-zero binary64 arithmetic,
+/// including its unit-roundoff error bound.
+///
+/// A binary64 operand with `frexp` exponent `e` has quantum `2^(e - 53)`. No product of at most `degree`
+/// operands can create a finer quantum than `degree * min(e - 53)`, regardless of contraction order; retaining
+/// an extra 53 exponent bits covers multiplication by unit roundoff (`2^-53`) without subnormal underflow.
+/// Likewise, `degree * max(e) + ceil(log2(max(terms, 1))) < 1024` excludes intermediate overflow.
+///
+/// Safe inputs may be declined (conservative); any non-finite operand returns `false`. Division is not a
+/// polynomial and requires a separate check.
+#[must_use]
+pub fn normal_polynomial_domain(operands: &[&[f64]], degree: u32, terms: usize) -> bool {
+    const MIN_NORMAL_EXP: i64 = -1022;
+    const MAX_NORMAL_EXP: i64 = 1024;
+    const PRECISION_BITS: i64 = 53;
+
+    let mut lower: i32 = 0;
+    let mut upper: i32 = 0;
+    for slice in operands {
+        for &value in *slice {
+            if !value.is_finite() {
+                return false;
+            }
+            if value != 0.0 {
+                let exp = frexp_exponent(value);
+                lower = lower.min(exp - 53);
+                upper = upper.max(exp);
+            }
+        }
+    }
+    let deg = i64::from(degree);
+    let term_bits = if terms <= 1 {
+        0_i64
+    } else {
+        i64::from(usize::BITS - (terms - 1).leading_zeros())
+    };
+    deg.saturating_mul(i64::from(lower)) >= MIN_NORMAL_EXP + PRECISION_BITS
+        && deg
+            .saturating_mul(i64::from(upper))
+            .saturating_add(term_bits)
+            < MAX_NORMAL_EXP
+}
+
 #[cfg(test)]
 mod tests {
-    use super::sum;
+    use super::{normal_polynomial_domain, sum};
 
     #[test]
     fn cancels_out_of_range_subtotals_and_keeps_a_subnormal_in_either_order() {
@@ -172,5 +234,25 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("term 1"));
+    }
+
+    #[test]
+    fn normal_polynomial_domain_certifies_safe_ranges_and_declines_underflow_overflow_or_nonfinite()
+    {
+        let mid = [1.0, -3.5, 1e-6, 1e6, 0.0];
+        assert!(normal_polynomial_domain(&[&mid], 3, 16));
+        assert!(normal_polynomial_domain(&[&[0.0, -0.0]], 4, 1));
+        assert!(!normal_polynomial_domain(&[&[1.0, f64::NAN]], 1, 2));
+        assert!(!normal_polynomial_domain(&[&[1.0, f64::INFINITY]], 1, 2));
+
+        // Near-underflow: 2^-300 cubed with 53-bit quantum + 53-bit gamma margin crosses -1022.
+        let tiny = [2.0_f64.powi(-300)];
+        assert!(normal_polynomial_domain(&[&tiny], 2, 4));
+        assert!(!normal_polynomial_domain(&[&tiny], 3, 4));
+
+        // Near-overflow: 2^510 squared = 2^1020; summing 16 terms adds 4 bits -> 1024 (declined).
+        let huge = [2.0_f64.powi(510)];
+        assert!(normal_polynomial_domain(&[&huge], 2, 1));
+        assert!(!normal_polynomial_domain(&[&huge], 2, 16));
     }
 }
