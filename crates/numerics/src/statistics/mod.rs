@@ -44,6 +44,10 @@ impl std::error::Error for StatisticsError {}
 
 /// Inverse cumulative distribution function of a standard normal variate (Acklam rational approximation).
 ///
+/// Accuracy: Acklam's rational form has a relative error of at most about 1.15e-9 over (0, 1); it is
+/// not accurate to round-off. A caller that needs round-off accuracy refines the result with one
+/// Newton or Halley step on the normal CDF.
+///
 /// For lower-tail work pass the small probability directly: for the upper tail of size `q`,
 /// negate `normal_quantile(q)` instead of subtracting `q` from one before taking a quantile.
 ///
@@ -168,6 +172,9 @@ pub(crate) fn mean(v: &[f64]) -> f64 {
 mod normal_quantile_tests {
     use super::normal_quantile;
 
+    /// Acklam's published bound on the relative error of the rational approximation.
+    const ACKLAM_RELATIVE_ERROR: f64 = 1.15e-9;
+
     #[test]
     fn central_and_tail_quantiles_match_reference_values() {
         for (p, expected) in [
@@ -177,7 +184,11 @@ mod normal_quantile_tests {
             (1.0e-12, -7.034_483_825_301_131),
         ] {
             let actual = normal_quantile(p).unwrap();
-            assert!((actual - expected).abs() < 1.0e-8, "{p}: {actual}");
+            // The declared accuracy: relative error at most ~1.15e-9 (exact zero at the median).
+            assert!(
+                (actual - expected).abs() <= ACKLAM_RELATIVE_ERROR * expected.abs(),
+                "{p}: {actual}"
+            );
         }
         assert!(normal_quantile(f64::from_bits(1)).unwrap().is_finite());
     }
