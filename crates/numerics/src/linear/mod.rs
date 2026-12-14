@@ -55,8 +55,8 @@ pub use constrained::master_slave::{resolve_constraint_chains, Constraint, Const
 pub use constrained::pin_rows::pin_rows;
 pub use direct::fill::cholesky_factor_len;
 pub use krylov::{
-    gmres_solve, KrylovFailure, KrylovOutcome, Method, GMRES_RESTART, KRYLOV_ATOL,
-    KRYLOV_MAXITER_FACTOR, KRYLOV_RTOL,
+    gmres_solve, GmresOptions, KrylovFailure, KrylovOutcome, Method, PreconditionSide,
+    GMRES_RESTART, KRYLOV_ATOL, KRYLOV_MAXITER_FACTOR, KRYLOV_RTOL,
 };
 pub use precond::{
     LinearPreconditioner, LowRankCorrectionPreconditioner, OperatorPreconditioner, Preconditioner,

@@ -263,11 +263,16 @@ fn low_rank_correction_preconditioner_reduces_cg_iterations_and_preserves_transp
     let lhs: f64 = gen
         .apply_transpose(&x)
         .unwrap()
+        .unwrap()
         .iter()
         .zip(&y)
         .map(|(a, b)| a * b)
         .sum();
-    let rhs: f64 = x.iter().zip(gen.apply(&y)).map(|(a, b)| a * b).sum();
+    let rhs: f64 = x
+        .iter()
+        .zip(gen.apply(&y).unwrap())
+        .map(|(a, b)| a * b)
+        .sum();
     assert!(
         (lhs - rhs).abs() <= 1e-10 * lhs.abs().max(1.0),
         "transpose mismatch: {lhs} vs {rhs}"

@@ -120,9 +120,15 @@ fn the_iteration_ceiling_is_four_n() {
 
 #[test]
 fn gmres_refuses_zero_hessenberg_pivot_with_named_breakdown() {
-    // A zero matrix produces a zero Arnoldi vector and zero Hessenberg pivot on step 1.
     let zero = crate::sparse::Coo::<f64>::new(2, 2).to_csr().unwrap();
-    let err = crate::linear::gmres_solve(&zero, &[1.0, 0.0], None, None, 1e-10, 0.0, 5, 10)
+    let opts = crate::linear::GmresOptions {
+        rtol: 1e-10,
+        atol: 0.0,
+        restart: 5,
+        maxiter: 10,
+        side: crate::linear::PreconditionSide::Right,
+    };
+    let err = crate::linear::gmres_solve(&zero, &[1.0, 0.0], None, None, opts)
         .expect_err("zero operator must trigger Hessenberg breakdown");
     assert!(matches!(
         err,
@@ -130,5 +136,44 @@ fn gmres_refuses_zero_hessenberg_pivot_with_named_breakdown() {
             quantity: "Hessenberg diagonal",
             iteration: 1,
         }
+    ));
+}
+
+#[test]
+fn gmres_supports_both_left_and_right_preconditioning_and_refuses_bad_x0() {
+    use crate::linear::{gmres_solve, GmresOptions, PreconditionSide, Preconditioner};
+
+    let (a, b) = nonsymmetric_system(40);
+    let reference = direct::solve(&a, &b).expect("direct nonsymmetric");
+    let ilu = Preconditioner::ilu0(&a).expect("ilu0");
+
+    for side in [PreconditionSide::Right, PreconditionSide::Left] {
+        let out = gmres_solve(
+            &a,
+            &b,
+            None,
+            Some(&ilu),
+            GmresOptions {
+                rtol: KRYLOV_RTOL,
+                atol: 0.0,
+                restart: 20,
+                maxiter: 4 * 40,
+                side,
+            },
+        )
+        .unwrap_or_else(|e| panic!("gmres {side:?}: {e:?}"));
+        assert_close(&out.x, &reference, 1e-7, "gmres preconditioned");
+        assert!(out.residual <= KRYLOV_RTOL * 10.0);
+    }
+
+    // Wrong-length warm start x0 is explicitly refused on public gmres_solve.
+    let err = gmres_solve(&a, &b, Some(&[0.0; 3]), Some(&ilu), GmresOptions::default())
+        .expect_err("wrong-length x0 must refuse");
+    assert!(matches!(
+        err,
+        crate::linear::KrylovFailure::Shape(crate::sparse::SparseError::ShapeMismatch {
+            expected: 40,
+            got: 3,
+        })
     ));
 }

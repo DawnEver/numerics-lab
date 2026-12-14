@@ -98,6 +98,46 @@ impl From<SparseError> for KrylovFailure {
     }
 }
 
+/// Which side a preconditioner `M^{-1}` is applied on in GMRES.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PreconditionSide {
+    /// Right preconditioning (`A M^{-1} y = b, x = M^{-1} y`): the Arnoldi Hessenberg system
+    /// directly minimizes the true unpreconditioned residual `||b - A x||_2`.
+    #[default]
+    Right,
+    /// Left preconditioning (`M^{-1} A x = M^{-1} b`): the inner Arnoldi loop monitors the
+    /// preconditioned residual estimate while the outer restart loop verifies the true residual
+    /// `||b - A x||_2 <= tol`.
+    Left,
+}
+
+/// Configuration for [`gmres_solve`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GmresOptions {
+    /// Relative residual target `||b - A x||_2 <= max(rtol * ||b||_2, atol)`.
+    pub rtol: f64,
+    /// Absolute residual target.
+    pub atol: f64,
+    /// Arnoldi restart length `m`.
+    pub restart: usize,
+    /// Maximum total matrix-vector products against `A`.
+    pub maxiter: usize,
+    /// Whether `M^{-1}` is applied on the right (default) or left.
+    pub side: PreconditionSide,
+}
+
+impl Default for GmresOptions {
+    fn default() -> Self {
+        Self {
+            rtol: KRYLOV_RTOL,
+            atol: KRYLOV_ATOL,
+            restart: GMRES_RESTART,
+            maxiter: GMRES_RESTART * KRYLOV_MAXITER_FACTOR,
+            side: PreconditionSide::Right,
+        }
+    }
+}
+
 /// The five registered Krylov methods.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Method {
@@ -228,7 +268,20 @@ impl Method {
             Self::Minres => minres(st, m),
             Self::Gmres => {
                 let maxiter = st.maxiter;
-                gmres_solve(a, b, x0, m, rtol, atol, GMRES_RESTART, maxiter)
+                let seed = x0.filter(|v| v.len() == st.n);
+                gmres_solve(
+                    a,
+                    b,
+                    seed,
+                    m,
+                    GmresOptions {
+                        rtol,
+                        atol,
+                        restart: GMRES_RESTART,
+                        maxiter,
+                        side: PreconditionSide::Right,
+                    },
+                )
             }
             Self::BicgStab => bicgstab(st, m),
             Self::Qmr => qmr(st, m),
@@ -330,7 +383,7 @@ fn precondition(
 ) -> Result<Vec<f64>, KrylovFailure> {
     match m {
         None => Ok(v.to_vec()),
-        Some(p) => p.try_apply(v).map_err(KrylovFailure::Preconditioner),
+        Some(p) => p.apply(v).map_err(KrylovFailure::Preconditioner),
     }
 }
 
@@ -507,14 +560,76 @@ fn minres(
     Err(st.exhausted(r_norm))
 }
 
-/// Execute one restarted Arnoldi cycle of right-preconditioned GMRES over any [`Scalar`] (`f64` or `c64`).
+/// Back-substitute the upper-triangular Hessenberg factor and refuse a zero/non-finite pivot.
+fn solve_hessenberg<T: Scalar>(
+    h_cols: &[Vec<T>],
+    rhs_hess: &[T],
+    k_done: usize,
+    iteration: usize,
+) -> Result<Vec<T>, KrylovFailure> {
+    let mut coeffs = vec![T::ZERO; k_done];
+    for row in (0..k_done).rev() {
+        let mut acc = rhs_hess[row];
+        for (col_idx, col) in h_cols.iter().enumerate().take(k_done).skip(row + 1) {
+            acc -= col[row] * coeffs[col_idx];
+        }
+        let pivot = h_cols[row][row];
+        if !pivot.is_finite() || pivot.modulus() == 0.0 {
+            return Err(KrylovFailure::Breakdown {
+                quantity: "Hessenberg diagonal",
+                iteration,
+            });
+        }
+        coeffs[row] = acc / pivot;
+    }
+    Ok(coeffs)
+}
+
+/// Apply accumulated Givens rotations to `h_col`, then append a new unitary rotation eliminating
+/// `h_col[step + 1]`.
+fn apply_givens_step<T: Scalar>(
+    step: usize,
+    h_col: &mut [T],
+    cs: &mut Vec<T>,
+    sn: &mut Vec<T>,
+    rhs_hess: &mut [T],
+) {
+    for row in 0..step {
+        let c_conj = conj_scalar(cs[row]);
+        let s_conj = conj_scalar(sn[row]);
+        let tmp = c_conj * h_col[row] + s_conj * h_col[row + 1];
+        h_col[row + 1] = -sn[row] * h_col[row] + cs[row] * h_col[row + 1];
+        h_col[row] = tmp;
+    }
+
+    let a_val = h_col[step];
+    let b_val = h_col[step + 1];
+    let denom = a_val.modulus().hypot(b_val.modulus());
+    let (cj, sj) = if denom == 0.0 {
+        (T::ONE, T::ZERO)
+    } else {
+        (a_val.scale(1.0 / denom), b_val.scale(1.0 / denom))
+    };
+    let cj_conj = conj_scalar(cj);
+    let sj_conj = conj_scalar(sj);
+    h_col[step] = cj_conj * a_val + sj_conj * b_val;
+    h_col[step + 1] = T::ZERO;
+    let g_next = -sj * rhs_hess[step];
+    rhs_hess[step] = cj_conj * rhs_hess[step];
+    rhs_hess[step + 1] = g_next;
+    cs.push(cj);
+    sn.push(sj);
+}
+
+/// Execute one restarted Arnoldi cycle of GMRES (right- or left-preconditioned) over any [`Scalar`].
 #[allow(clippy::too_many_arguments)]
 fn gmres_cycle<T: Scalar>(
     matrix: &Csr<T>,
     precond: Option<&dyn LinearPreconditioner<T>>,
+    side: PreconditionSide,
     initial_residual: &[T],
     beta: f64,
-    tol: f64,
+    inner_tol: f64,
     steps_limit: usize,
     total_iters_before: usize,
     solution: &mut [T],
@@ -537,14 +652,26 @@ fn gmres_cycle<T: Scalar>(
 
     let mut k_done = 0usize;
     for step in 0..steps_limit {
-        let precond_vec = match precond {
-            Some(p) => p
-                .try_apply(&basis[step])
-                .map_err(KrylovFailure::Preconditioner)?,
-            None => basis[step].clone(),
+        let mut arnoldi_vec = match side {
+            PreconditionSide::Right => {
+                let precond_vec = match precond {
+                    Some(p) => p
+                        .apply(&basis[step])
+                        .map_err(KrylovFailure::Preconditioner)?,
+                    None => basis[step].clone(),
+                };
+                let w = matrix.matvec(&precond_vec)?;
+                precond_basis.push(precond_vec);
+                w
+            }
+            PreconditionSide::Left => {
+                let av = matrix.matvec(&basis[step])?;
+                match precond {
+                    Some(p) => p.apply(&av).map_err(KrylovFailure::Preconditioner)?,
+                    None => av,
+                }
+            }
         };
-        let mut arnoldi_vec = matrix.matvec(&precond_vec)?;
-        precond_basis.push(precond_vec);
 
         let mut h_col = vec![T::ZERO; step + 2];
         for _pass in 0..2 {
@@ -565,56 +692,21 @@ fn gmres_cycle<T: Scalar>(
             basis.push(vec![T::ZERO; n_rows]);
         }
 
-        for row in 0..step {
-            let c_conj = conj_scalar(cs[row]);
-            let s_conj = conj_scalar(sn[row]);
-            let tmp = c_conj * h_col[row] + s_conj * h_col[row + 1];
-            h_col[row + 1] = -sn[row] * h_col[row] + cs[row] * h_col[row + 1];
-            h_col[row] = tmp;
-        }
-
-        let a_val = h_col[step];
-        let b_val = h_col[step + 1];
-        let denom = a_val.modulus().hypot(b_val.modulus());
-        let (cj, sj) = if denom == 0.0 {
-            (T::ONE, T::ZERO)
-        } else {
-            (a_val.scale(1.0 / denom), b_val.scale(1.0 / denom))
-        };
-        let cj_conj = conj_scalar(cj);
-        let sj_conj = conj_scalar(sj);
-        h_col[step] = cj_conj * a_val + sj_conj * b_val;
-        h_col[step + 1] = T::ZERO;
-        let g_next = -sj * rhs_hess[step];
-        rhs_hess[step] = cj_conj * rhs_hess[step];
-        rhs_hess[step + 1] = g_next;
-
-        cs.push(cj);
-        sn.push(sj);
+        apply_givens_step(step, &mut h_col, &mut cs, &mut sn, &mut rhs_hess);
         h_cols.push(h_col);
         k_done = step + 1;
 
-        if rhs_hess[step + 1].modulus() <= tol || h_next == 0.0 {
+        if rhs_hess[step + 1].modulus() <= inner_tol || h_next == 0.0 {
             break;
         }
     }
 
-    let mut coeffs = vec![T::ZERO; k_done];
-    for row in (0..k_done).rev() {
-        let mut acc = rhs_hess[row];
-        for (col_idx, col) in h_cols.iter().enumerate().take(k_done).skip(row + 1) {
-            acc -= col[row] * coeffs[col_idx];
-        }
-        let pivot = h_cols[row][row];
-        if !pivot.is_finite() || pivot.modulus() == 0.0 {
-            return Err(KrylovFailure::Breakdown {
-                quantity: "Hessenberg diagonal",
-                iteration: total_iters_before + k_done,
-            });
-        }
-        coeffs[row] = acc / pivot;
-    }
-    for (coeff, zj) in coeffs.iter().zip(&precond_basis) {
+    let coeffs = solve_hessenberg(&h_cols, &rhs_hess, k_done, total_iters_before + k_done)?;
+    let update_basis = match side {
+        PreconditionSide::Right => &precond_basis[..k_done],
+        PreconditionSide::Left => &basis[..k_done],
+    };
+    for (coeff, zj) in coeffs.iter().zip(update_basis) {
         for (xi, &zji) in solution.iter_mut().zip(zj) {
             *xi += *coeff * zji;
         }
@@ -622,35 +714,32 @@ fn gmres_cycle<T: Scalar>(
     Ok(k_done)
 }
 
-/// Right-preconditioned restarted GMRES(`restart`) over any [`Scalar`] (`f64` or `c64`).
+/// Restarted GMRES(`options.restart`) over any [`Scalar`] (`f64` or `c64`), with selectable
+/// [`PreconditionSide::Right`] (default) or [`PreconditionSide::Left`] preconditioning.
 ///
-/// Right preconditioning preserves the true unpreconditioned residual norm `||b - A x||_2`
-/// directly in the Arnoldi Hessenberg system; the outer loop re-measures the true residual
-/// before declaring convergence.
+/// The outer loop always measures the true unpreconditioned residual `||b - A x||_2` before
+/// declaring convergence.
 ///
 /// # Errors
-/// [`KrylovFailure`] on invalid tolerances or parameters, shape mismatch, non-finite RHS,
-/// preconditioner failure, Hessenberg breakdown, or non-convergence within `maxiter`.
-#[allow(clippy::too_many_arguments)]
+/// [`KrylovFailure`] on invalid tolerances or parameters, shape mismatch (including a wrong-length
+/// `x0`), non-finite RHS, preconditioner failure, Hessenberg breakdown, or non-convergence within
+/// `options.maxiter`.
 pub fn gmres_solve<T: Scalar>(
     a: &Csr<T>,
     b: &[T],
     x0: Option<&[T]>,
     m: Option<&dyn LinearPreconditioner<T>>,
-    rtol: f64,
-    atol: f64,
-    restart: usize,
-    maxiter: usize,
+    options: GmresOptions,
 ) -> Result<KrylovOutcome<T>, KrylovFailure> {
-    if !rtol.is_finite()
-        || rtol < 0.0
-        || !atol.is_finite()
-        || atol < 0.0
-        || (rtol == 0.0 && atol == 0.0)
+    if !options.rtol.is_finite()
+        || options.rtol < 0.0
+        || !options.atol.is_finite()
+        || options.atol < 0.0
+        || (options.rtol == 0.0 && options.atol == 0.0)
     {
         return Err(KrylovFailure::InvalidTolerance);
     }
-    if restart == 0 || maxiter == 0 {
+    if options.restart == 0 || options.maxiter == 0 {
         return Err(KrylovFailure::InvalidParameter(
             "restart and maxiter must be positive",
         ));
@@ -666,18 +755,25 @@ pub fn gmres_solve<T: Scalar>(
         }
         .into());
     }
+    let mut solution = match x0 {
+        Some(v) if v.len() != n_rows => {
+            return Err(SparseError::ShapeMismatch {
+                expected: n_rows,
+                got: v.len(),
+            }
+            .into());
+        }
+        Some(v) => v.to_vec(),
+        None => vec![T::ZERO; n_rows],
+    };
     for (index, &bi) in b.iter().enumerate() {
         if !bi.is_finite() {
             return Err(KrylovFailure::NonFiniteInput { index });
         }
     }
 
-    let mut solution = match x0 {
-        Some(v) if v.len() == n_rows => v.to_vec(),
-        _ => vec![T::ZERO; n_rows],
-    };
     let b_norm = scalar_norm2(b);
-    let tol = (rtol * b_norm).max(atol);
+    let tol = (options.rtol * b_norm).max(options.atol);
     let relative = |abs_res: f64| {
         if b_norm > 0.0 {
             abs_res / b_norm
@@ -686,27 +782,50 @@ pub fn gmres_solve<T: Scalar>(
         }
     };
 
-    let m_cap = restart.min(n_rows).max(1);
+    let m_cap = options.restart.min(n_rows).max(1);
     let mut total_iters = 0usize;
 
-    while total_iters < maxiter {
+    while total_iters < options.maxiter {
         let ax = a.matvec(&solution)?;
         let res0: Vec<T> = b.iter().zip(&ax).map(|(&bi, &axi)| bi - axi).collect();
-        let beta = scalar_norm2(&res0);
-        if beta <= tol {
+        let true_beta = scalar_norm2(&res0);
+        if true_beta <= tol {
             return Ok(KrylovOutcome {
                 x: solution,
                 iterations: total_iters,
-                residual: relative(beta),
+                residual: relative(true_beta),
             });
         }
-        let steps_limit = m_cap.min(maxiter - total_iters);
+        let (cycle_res, cycle_beta, inner_tol) = match options.side {
+            PreconditionSide::Right => (res0, true_beta, tol),
+            PreconditionSide::Left => {
+                let p_res = match m {
+                    Some(p) => p.apply(&res0).map_err(KrylovFailure::Preconditioner)?,
+                    None => res0,
+                };
+                let p_beta = scalar_norm2(&p_res);
+                if p_beta == 0.0 {
+                    return Err(KrylovFailure::Breakdown {
+                        quantity: "M^-1 r0",
+                        iteration: total_iters,
+                    });
+                }
+                let p_tol = if options.rtol > 0.0 {
+                    options.rtol * p_beta
+                } else {
+                    options.atol
+                };
+                (p_res, p_beta, p_tol)
+            }
+        };
+        let steps_limit = m_cap.min(options.maxiter - total_iters);
         let done = gmres_cycle(
             a,
             m,
-            &res0,
-            beta,
-            tol,
+            options.side,
+            &cycle_res,
+            cycle_beta,
+            inner_tol,
             steps_limit,
             total_iters,
             &mut solution,
@@ -726,7 +845,7 @@ pub fn gmres_solve<T: Scalar>(
     } else {
         Err(KrylovFailure::NotConverged {
             residual: relative(abs_res),
-            maxiter,
+            maxiter: options.maxiter,
         })
     }
 }
@@ -850,6 +969,7 @@ fn qmr(
             None => z.clone(),
             Some(pc) => pc
                 .apply_transpose(&z)
+                .map_err(KrylovFailure::Preconditioner)?
                 .ok_or(KrylovFailure::MissingTranspose)?,
         };
         if k == 1 {

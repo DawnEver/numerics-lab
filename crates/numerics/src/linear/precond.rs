@@ -414,34 +414,32 @@ impl Preconditioner {
 /// `LinearPreconditioner<f64>` alongside caller-supplied matrix-free or data-driven operators
 /// ([`OperatorPreconditioner`], [`LowRankCorrectionPreconditioner`]), while multi-scalar operators
 /// such as [`crate::linear::subspace_correction::SubspaceCorrection`] implement it for every
-/// [`Scalar`]. Returning `None` from [`LinearPreconditioner::apply_transpose`] is valid for methods
-/// that never touch `M^{-T}` (`cg`, `minres`, `gmres`, `bicgstab`); `qmr` refuses such an operator
-/// cleanly.
+/// [`Scalar`]. Returning `Ok(None)` from [`LinearPreconditioner::apply_transpose`] is valid for
+/// methods that never touch `M^{-T}` (`cg`, `minres`, `gmres`, `bicgstab`); `qmr` refuses such an
+/// operator cleanly.
 pub trait LinearPreconditioner<T: Scalar = f64> {
     /// Apply `M^{-1} v`.
-    fn apply(&self, v: &[T]) -> Vec<T>;
-
-    /// Apply `M^{-T} v`, if the transpose action is defined.
-    fn apply_transpose(&self, _v: &[T]) -> Option<Vec<T>> {
-        None
-    }
-
-    /// Fallible application `M^{-1} v` for preconditioners backed by an internal solve.
     ///
     /// # Errors
-    /// Human-readable description of why the preconditioner action refused.
-    fn try_apply(&self, v: &[T]) -> Result<Vec<T>, String> {
-        Ok(self.apply(v))
+    /// Human-readable description when an internal solve or shape check refuses.
+    fn apply(&self, v: &[T]) -> Result<Vec<T>, String>;
+
+    /// Apply `M^{-T} v`, if the transpose action is defined.
+    ///
+    /// # Errors
+    /// Human-readable description when an internal transpose solve refuses.
+    fn apply_transpose(&self, _v: &[T]) -> Result<Option<Vec<T>>, String> {
+        Ok(None)
     }
 }
 
 impl LinearPreconditioner for Preconditioner {
-    fn apply(&self, v: &[f64]) -> Vec<f64> {
-        Self::apply(self, v)
+    fn apply(&self, v: &[f64]) -> Result<Vec<f64>, String> {
+        Ok(Self::apply(self, v))
     }
 
-    fn apply_transpose(&self, v: &[f64]) -> Option<Vec<f64>> {
-        Some(Self::apply_transpose(self, v))
+    fn apply_transpose(&self, v: &[f64]) -> Result<Option<Vec<f64>>, String> {
+        Ok(Some(Self::apply_transpose(self, v)))
     }
 }
 
@@ -499,17 +497,17 @@ where
     F: Fn(&[f64]) -> Vec<f64>,
     FT: Fn(&[f64]) -> Vec<f64>,
 {
-    fn apply(&self, v: &[f64]) -> Vec<f64> {
-        (self.apply)(v)
+    fn apply(&self, v: &[f64]) -> Result<Vec<f64>, String> {
+        Ok((self.apply)(v))
     }
 
-    fn apply_transpose(&self, v: &[f64]) -> Option<Vec<f64>> {
+    fn apply_transpose(&self, v: &[f64]) -> Result<Option<Vec<f64>>, String> {
         if let Some(ref f_t) = self.apply_transpose {
-            Some(f_t(v))
+            Ok(Some(f_t(v)))
         } else if self.symmetric {
-            Some((self.apply)(v))
+            Ok(Some((self.apply)(v)))
         } else {
-            None
+            Ok(None)
         }
     }
 }
@@ -617,7 +615,7 @@ impl LowRankCorrectionPreconditioner {
 }
 
 impl LinearPreconditioner for LowRankCorrectionPreconditioner {
-    fn apply(&self, v: &[f64]) -> Vec<f64> {
+    fn apply(&self, v: &[f64]) -> Result<Vec<f64>, String> {
         let mut out = self
             .base
             .as_ref()
@@ -628,10 +626,10 @@ impl LinearPreconditioner for LowRankCorrectionPreconditioner {
                 *dst += coeff * ui;
             }
         }
-        out
+        Ok(out)
     }
 
-    fn apply_transpose(&self, v: &[f64]) -> Option<Vec<f64>> {
+    fn apply_transpose(&self, v: &[f64]) -> Result<Option<Vec<f64>>, String> {
         let mut out = self
             .base
             .as_ref()
@@ -642,7 +640,7 @@ impl LinearPreconditioner for LowRankCorrectionPreconditioner {
                 *dst += coeff * wi;
             }
         }
-        Some(out)
+        Ok(Some(out))
     }
 }
 

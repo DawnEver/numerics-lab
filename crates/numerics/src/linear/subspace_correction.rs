@@ -590,11 +590,7 @@ impl SubspaceCorrection<c64> {
 }
 
 impl<T: Scalar> LinearPreconditioner<T> for SubspaceCorrection<T> {
-    fn apply(&self, v: &[T]) -> Vec<T> {
-        Self::apply(self, v).unwrap_or_else(|_| vec![T::from_real(f64::NAN); v.len()])
-    }
-
-    fn try_apply(&self, v: &[T]) -> Result<Vec<T>, String> {
+    fn apply(&self, v: &[T]) -> Result<Vec<T>, String> {
         Self::apply(self, v).map_err(|err| err.to_string())
     }
 }
@@ -603,7 +599,7 @@ impl<T: Scalar> LinearPreconditioner<T> for SubspaceCorrection<T> {
 mod tests {
     use super::*;
     use crate::linear::direct;
-    use crate::linear::krylov::{gmres_solve, Method};
+    use crate::linear::krylov::{gmres_solve, GmresOptions, Method, PreconditionSide};
 
     fn complex_norm2(v: &[c64]) -> f64 {
         v.iter()
@@ -736,18 +732,39 @@ mod tests {
         .expect("additive precond");
         assert!(precond_add.coarse_dim() > 0);
 
-        let out_add = gmres_solve(
+        let gmres_opts = GmresOptions {
+            rtol: 1.0e-10,
+            atol: 0.0,
+            restart: 40,
+            maxiter: 200,
+            side: PreconditionSide::Right,
+        };
+        let out_add = gmres_solve(&a_mat, &rhs, None, Some(&precond_add), gmres_opts)
+            .expect("additive gmres");
+        let out_unprecond = gmres_solve(&a_mat, &rhs, None, None, gmres_opts);
+
+        // Left-preconditioned complex GMRES also reaches the same direct solution.
+        let out_left = gmres_solve(
             &a_mat,
             &rhs,
             None,
             Some(&precond_add),
-            1.0e-10,
-            0.0,
-            40,
-            200,
+            GmresOptions {
+                side: PreconditionSide::Left,
+                ..gmres_opts
+            },
         )
-        .expect("additive gmres");
-        let out_unprecond = gmres_solve(&a_mat, &rhs, None, None, 1.0e-10, 0.0, 40, 200);
+        .expect("left-preconditioned complex gmres");
+        let err_left: Vec<c64> = out_left
+            .x
+            .iter()
+            .zip(&x_direct)
+            .map(|(&a, &b)| a - b)
+            .collect();
+        assert!(
+            complex_norm2(&err_left) / complex_norm2(&x_direct) < 1.0e-8,
+            "left-preconditioned complex GMRES missed direct solution"
+        );
 
         let err_add: Vec<c64> = out_add
             .x
@@ -785,7 +802,7 @@ mod tests {
                 },
             )
             .expect("multiplicative precond");
-            let out = gmres_solve(&a_mat, &rhs, None, Some(&precond), 1.0e-10, 0.0, 40, 200)
+            let out = gmres_solve(&a_mat, &rhs, None, Some(&precond), gmres_opts)
                 .expect("multiplicative gmres");
             let err: Vec<c64> = out.x.iter().zip(&x_direct).map(|(&a, &b)| a - b).collect();
             let rel_err = complex_norm2(&err) / complex_norm2(&x_direct);
