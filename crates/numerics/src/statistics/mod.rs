@@ -42,13 +42,15 @@ impl fmt::Display for StatisticsError {
 
 impl std::error::Error for StatisticsError {}
 
+/// Relative error bound of [`normal_quantile`] (Acklam's rational approximation) over `(0, 1)`.
+///
+/// The rational form achieves relative error `<= 1.15e-9` across the open unit interval, not `f64` round-off.
+pub const NORMAL_QUANTILE_RELATIVE_ERROR: f64 = 1.15e-9;
+
 /// Inverse cumulative distribution function of a standard normal variate (Acklam rational approximation).
 ///
-/// Accuracy: Acklam's rational form has a relative error of at most about 1.15e-9 over (0, 1); it is
-/// not accurate to round-off. A caller that needs round-off accuracy refines the result with one
-/// Newton or Halley step on the normal CDF.
-///
-/// For lower-tail work pass the small probability directly: for the upper tail of size `q`,
+/// Accurate to a relative error within [`NORMAL_QUANTILE_RELATIVE_ERROR`] (`1.15e-9`) across `(0, 1)` (exact
+/// `0.0` at `p = 0.5`). For lower-tail work pass the small probability directly: for the upper tail of size `q`,
 /// negate `normal_quantile(q)` instead of subtracting `q` from one before taking a quantile.
 ///
 /// # Errors
@@ -170,24 +172,22 @@ pub(crate) fn mean(v: &[f64]) -> f64 {
 
 #[cfg(test)]
 mod normal_quantile_tests {
-    use super::normal_quantile;
-
-    /// Acklam's published bound on the relative error of the rational approximation.
-    const ACKLAM_RELATIVE_ERROR: f64 = 1.15e-9;
+    use super::{normal_quantile, NORMAL_QUANTILE_RELATIVE_ERROR};
 
     #[test]
     fn central_and_tail_quantiles_match_reference_values() {
+        assert_eq!(normal_quantile(0.5).unwrap().to_bits(), 0.0_f64.to_bits());
         for (p, expected) in [
-            (0.5, 0.0),
-            (0.025, -1.959_963_984_540_054),
+            (0.025_f64, -1.959_963_984_540_054_f64),
             (0.975, 1.959_963_984_540_054),
             (1.0e-12, -7.034_483_825_301_131),
         ] {
             let actual = normal_quantile(p).unwrap();
-            // The declared accuracy: relative error at most ~1.15e-9 (exact zero at the median).
+            let bound = NORMAL_QUANTILE_RELATIVE_ERROR * expected.abs();
             assert!(
-                (actual - expected).abs() <= ACKLAM_RELATIVE_ERROR * expected.abs(),
-                "{p}: {actual}"
+                (actual - expected).abs() <= bound,
+                "{p}: actual={actual}, expected={expected}, |d|={:e} > bound={bound:e}",
+                (actual - expected).abs()
             );
         }
         assert!(normal_quantile(f64::from_bits(1)).unwrap().is_finite());
