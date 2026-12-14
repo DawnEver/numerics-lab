@@ -7,7 +7,7 @@
 //! * [`RegularGrid`], [`BreakpointTable`]: N-D multilinear and 1-D jump-admitting table lookups.
 //! * [`PiecewisePoly`]: scipy `PPoly` in the local power basis -- evaluation, derivatives, exact antiderivative.
 //!
-//! Both reproduce SciPy to `1e-12` (`tests/golden_interp.rs`), with a unit-free numeric interface.
+//! Both reproduce `SciPy` to `1e-12` (`tests/golden_interp.rs`), with a unit-free numeric interface.
 
 pub mod bspline;
 pub mod lookup;

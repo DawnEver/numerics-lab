@@ -49,7 +49,10 @@ pub enum MarginError {
     /// A NaN or infinite coefficient.
     NotFinite,
     /// `deg num > deg den`: an improper loop has no finite high-frequency gain.
-    Improper { numerator_degree: usize, denominator_degree: usize },
+    Improper {
+        numerator_degree: usize,
+        denominator_degree: usize,
+    },
     /// The leading denominator coefficient is not positive (scale the pair so it is).
     LeadingDenominator { value: f64 },
     /// A pole is not in the open left half-plane (Routh array).
@@ -99,14 +102,19 @@ pub fn margins(num: &[f64], den: &[f64]) -> Result<Margins, MarginError> {
         return Err(MarginError::Empty { what: "numerator" });
     }
     if den.is_empty() {
-        return Err(MarginError::Empty { what: "denominator" });
+        return Err(MarginError::Empty {
+            what: "denominator",
+        });
     }
     if num.iter().chain(den).any(|v| !v.is_finite()) {
         return Err(MarginError::NotFinite);
     }
     let num = trim_leading_zeros(num);
     if num.len() > den.len() {
-        return Err(MarginError::Improper { numerator_degree: num.len() - 1, denominator_degree: den.len() - 1 });
+        return Err(MarginError::Improper {
+            numerator_degree: num.len() - 1,
+            denominator_degree: den.len() - 1,
+        });
     }
     if den[0] <= 0.0 {
         return Err(MarginError::LeadingDenominator { value: den[0] });
@@ -119,33 +127,53 @@ pub fn margins(num: &[f64], den: &[f64]) -> Result<Margins, MarginError> {
     let phase = unwrap(&h.iter().map(|z| z.arg()).collect::<Vec<_>>());
 
     let gain = |w: f64| response(num, den, w).norm() - 1.0;
-    let gain_crossover = lowest_crossing(&grid, &h.iter().map(|z| z.norm() - 1.0).collect::<Vec<_>>(), |_| {
-        move |w: f64| gain(w)
-    })
+    let gain_crossover = lowest_crossing(
+        &grid,
+        &h.iter().map(|z| z.norm() - 1.0).collect::<Vec<_>>(),
+        |_| move |w: f64| gain(w),
+    )
     .unwrap_or(0.0);
 
     let continuous = |i: usize| {
         let (phase_i, h_i) = (phase[i], h[i]);
         move |w: f64| phase_i + (response(num, den, w) / h_i).arg() + PI
     };
-    let phase_crossover =
-        lowest_crossing(&grid, &phase.iter().map(|p| p + PI).collect::<Vec<_>>(), continuous).unwrap_or(f64::INFINITY);
-    let gain_margin =
-        if phase_crossover.is_finite() { 1.0 / response(num, den, phase_crossover).norm() } else { f64::INFINITY };
+    let phase_crossover = lowest_crossing(
+        &grid,
+        &phase.iter().map(|p| p + PI).collect::<Vec<_>>(),
+        continuous,
+    )
+    .unwrap_or(f64::INFINITY);
+    let gain_margin = if phase_crossover.is_finite() {
+        1.0 / response(num, den, phase_crossover).norm()
+    } else {
+        f64::INFINITY
+    };
 
     // The phase at the gain crossover, continued from DC (H(0) real: the branch is anchored there, not at the grid's
     // first principal angle).
     let phase_margin = if gain_crossover > 0.0 {
-        let points = ((12.0 * POINTS_PER_DECADE) as usize).max(2);
-        let path: Vec<f64> = (0..points)
-            .map(|k| gain_crossover * 10f64.powf(-12.0 * (1.0 - k as f64 / (points - 1) as f64)))
+        const PHASE_PATH_POINTS: u32 = 12 * 455;
+        let denom = f64::from(PHASE_PATH_POINTS - 1);
+        let path: Vec<f64> = (0..PHASE_PATH_POINTS)
+            .map(|k| gain_crossover * 10f64.powf(-12.0 * (1.0 - f64::from(k) / denom)))
             .collect();
-        let angles = unwrap(&path.iter().map(|&w| response(num, den, w).arg()).collect::<Vec<_>>());
-        180.0 + angles[points - 1].to_degrees()
+        let angles = unwrap(
+            &path
+                .iter()
+                .map(|&w| response(num, den, w).arg())
+                .collect::<Vec<_>>(),
+        );
+        180.0 + angles[angles.len() - 1].to_degrees()
     } else {
         180.0
     };
-    Ok(Margins { gain_margin, phase_margin, phase_crossover, gain_crossover })
+    Ok(Margins {
+        gain_margin,
+        phase_margin,
+        phase_crossover,
+        gain_crossover,
+    })
 }
 
 fn trim_leading_zeros(c: &[f64]) -> &[f64] {
@@ -157,7 +185,7 @@ fn trim_leading_zeros(c: &[f64]) -> &[f64] {
 
 /// Cauchy bounds `(min, max)` on the nonzero root magnitudes of a descending-power polynomial (`None`: no root).
 fn root_bounds(c: &[f64]) -> Option<(f64, f64)> {
-    let c = &c[..c.iter().rposition(|v| *v != 0.0)? + 1];
+    let c = &c[..=c.iter().rposition(|v| *v != 0.0)?];
     if c.len() < 2 {
         return None;
     }
@@ -178,8 +206,18 @@ fn log_grid(num: &[f64], den: &[f64]) -> Vec<f64> {
             hi = hi.max(max.log10() + BAND_MARGIN_DECADES);
         }
     }
-    let points = (POINTS_PER_DECADE * (hi - lo)).round() as usize + 1;
-    (0..points).map(|k| 10f64.powf(lo + (hi - lo) * k as f64 / (points - 1) as f64)).collect()
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "clamped positive integer grid count well within u32"
+    )]
+    let intervals = (POINTS_PER_DECADE * (hi - lo))
+        .round()
+        .clamp(1.0, f64::from(u32::MAX - 1)) as u32;
+    let denom = f64::from(intervals);
+    (0..=intervals)
+        .map(|k| 10f64.powf(lo + (hi - lo) * f64::from(k) / denom))
+        .collect()
 }
 
 /// numpy `unwrap`: a jump of at least `pi` between neighbours is folded by `2 pi`.
@@ -198,12 +236,19 @@ fn unwrap(angles: &[f64]) -> Vec<f64> {
 
 /// The lowest zero of `values` sampled on `grid`: an exact zero node, or a sign-change bracket polished by `brentq`
 /// on `function(i)` in `log10 w`.
-fn lowest_crossing<F: Fn(f64) -> f64>(grid: &[f64], values: &[f64], function: impl Fn(usize) -> F) -> Option<f64> {
+fn lowest_crossing<F: Fn(f64) -> f64>(
+    grid: &[f64],
+    values: &[f64],
+    function: impl Fn(usize) -> F,
+) -> Option<f64> {
     for i in 0..values.len() {
         if values[i] == 0.0 {
             return Some(grid[i]);
         }
-        if i + 1 < values.len() && values[i + 1] != 0.0 && values[i].signum() != values[i + 1].signum() {
+        if i + 1 < values.len()
+            && values[i + 1] != 0.0
+            && values[i].signum() != values[i + 1].signum()
+        {
             let f = function(i);
             let (root, _) = brentq(
                 |x: f64| Ok::<f64, core::convert::Infallible>(f(10f64.powf(x))),

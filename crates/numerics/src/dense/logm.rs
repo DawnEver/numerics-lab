@@ -44,8 +44,18 @@ impl fmt::Display for LogmError {
 impl std::error::Error for LogmError {}
 
 /// Gauss-Legendre nodes and weights on `[-1, 1]`, 8 points (the positive half; the rule is symmetric).
-const NODES: [f64; 4] = [0.183_434_642_495_649_8, 0.525_532_409_916_329, 0.796_666_477_413_626_7, 0.960_289_856_497_536_3];
-const WEIGHTS: [f64; 4] = [0.362_683_783_378_362, 0.313_706_645_877_887_3, 0.222_381_034_453_374_5, 0.101_228_536_290_376_3];
+const NODES: [f64; 4] = [
+    0.183_434_642_495_649_8,
+    0.525_532_409_916_329,
+    0.796_666_477_413_626_7,
+    0.960_289_856_497_536_3,
+];
+const WEIGHTS: [f64; 4] = [
+    0.362_683_783_378_362,
+    0.313_706_645_877_887_3,
+    0.222_381_034_453_374_5,
+    0.101_228_536_290_376_3,
+];
 /// `||X - I||_1` at which the quadrature takes over.
 const NEAR_IDENTITY: f64 = 0.25;
 /// Square roots before giving up (each halves the logarithm; 64 reach any finite spectrum).
@@ -62,16 +72,22 @@ fn identity(n: usize) -> Vec<f64> {
 }
 
 fn norm1(a: &[f64], n: usize) -> f64 {
-    (0..n).map(|j| (0..n).map(|i| a[i * n + j].abs()).sum::<f64>()).fold(0.0, f64::max)
+    (0..n)
+        .map(|j| (0..n).map(|i| a[i * n + j].abs()).sum::<f64>())
+        .fold(0.0, f64::max)
 }
 
 fn inverse(a: &[f64], n: usize) -> Result<Vec<f64>, LogmError> {
-    let lu = DenseLu::factor(a, n).ok_or(LogmError::NotConverged { what: "square root (a singular iterate)" })?;
+    let lu = DenseLu::factor(a, n).ok_or(LogmError::NotConverged {
+        what: "square root (a singular iterate)",
+    })?;
     let inv = lu.solve_many(&identity(n), n);
     if inv.iter().all(|x| x.is_finite()) {
         Ok(inv)
     } else {
-        Err(LogmError::NotConverged { what: "square root (a singular iterate)" })
+        Err(LogmError::NotConverged {
+            what: "square root (a singular iterate)",
+        })
     }
 }
 
@@ -97,12 +113,17 @@ fn sqrtm(a: &[f64], n: usize) -> Result<Vec<f64>, LogmError> {
         z = z.iter().zip(&y_inv).map(|(p, q)| 0.5 * (p + q)).collect();
         let step: Vec<f64> = next.iter().zip(&y).map(|(p, q)| p - q).collect();
         y = next;
-        #[allow(clippy::cast_precision_loss, reason = "a matrix dimension is far below 2^52")]
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "a matrix dimension is far below 2^52"
+        )]
         if norm1(&step, n) <= 4.0 * f64::EPSILON * n as f64 * norm1(&y, n) {
             return Ok(y);
         }
     }
-    Err(LogmError::NotConverged { what: "Denman-Beavers square root" })
+    Err(LogmError::NotConverged {
+        what: "Denman-Beavers square root",
+    })
 }
 
 /// The principal logarithm of the row-major real `n x n` matrix `a`.
@@ -117,9 +138,13 @@ pub fn logm(a: &[f64], n: usize) -> Result<Vec<f64>, LogmError> {
     if let Some(index) = a.iter().position(|x| !x.is_finite()) {
         return Err(LogmError::NonFinite { index });
     }
-    let spectrum = eigenvalues(a, n).map_err(|_| LogmError::NotConverged { what: "eigenvalue iteration" })?;
+    let spectrum = eigenvalues(a, n).map_err(|_| LogmError::NotConverged {
+        what: "eigenvalue iteration",
+    })?;
     if let Some(lambda) = spectrum.iter().find(|l| l.im == 0.0 && l.re <= 0.0) {
-        return Err(LogmError::NoRealLogarithm { eigenvalue: lambda.re });
+        return Err(LogmError::NoRealLogarithm {
+            eigenvalue: lambda.re,
+        });
     }
     let eye = identity(n);
     let mut x = a.to_vec();
@@ -127,7 +152,9 @@ pub fn logm(a: &[f64], n: usize) -> Result<Vec<f64>, LogmError> {
     let mut y: Vec<f64> = x.iter().zip(&eye).map(|(p, q)| p - q).collect();
     while norm1(&y, n) > NEAR_IDENTITY {
         if roots == MAX_ROOTS {
-            return Err(LogmError::NotConverged { what: "inverse scaling (square roots)" });
+            return Err(LogmError::NotConverged {
+                what: "inverse scaling (square roots)",
+            });
         }
         x = sqrtm(&x, n)?;
         roots += 1;
@@ -144,7 +171,11 @@ pub fn logm(a: &[f64], n: usize) -> Result<Vec<f64>, LogmError> {
             }
         }
     }
-    #[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation, reason = "at most MAX_ROOTS = 64")]
+    #[allow(
+        clippy::cast_possible_wrap,
+        clippy::cast_possible_truncation,
+        reason = "at most MAX_ROOTS = 64"
+    )]
     let scale = 2f64.powi(roots as i32);
     Ok(log.into_iter().map(|v| v * scale).collect())
 }

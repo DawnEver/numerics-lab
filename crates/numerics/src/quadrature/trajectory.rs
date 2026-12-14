@@ -2,7 +2,7 @@
 //!
 //! Supports selectable integration rules ([`StepQuadratureRule`]) for total integral, cumulative
 //! antiderivative, and root-mean-square reductions over arbitrary strictly increasing time grids.
-//! Uses [`crate::neumaier_add`] compensated summation so long trajectories with small increments
+//! Uses `neumaier_add` compensated summation so long trajectories with small increments
 //! keep accuracy.
 
 use std::fmt;
@@ -185,7 +185,11 @@ pub fn integrate_trajectory(
         StepQuadratureRule::Trapezoidal => {
             for k in 0..n - 1 {
                 let dt = times[k + 1] - times[k];
-                neumaier_add(&mut sum, &mut comp, 0.5 * (values[k] + values[k + 1]) * dt);
+                neumaier_add(
+                    &mut sum,
+                    &mut comp,
+                    f64::midpoint(values[k], values[k + 1]) * dt,
+                );
             }
         }
         StepQuadratureRule::Simpson => {
@@ -258,7 +262,11 @@ pub fn cumulative_trajectory(
         StepQuadratureRule::Trapezoidal => {
             for k in 0..n - 1 {
                 let dt = times[k + 1] - times[k];
-                neumaier_add(&mut sum, &mut comp, 0.5 * (values[k] + values[k + 1]) * dt);
+                neumaier_add(
+                    &mut sum,
+                    &mut comp,
+                    f64::midpoint(values[k], values[k + 1]) * dt,
+                );
                 out.push(sum + comp);
             }
         }

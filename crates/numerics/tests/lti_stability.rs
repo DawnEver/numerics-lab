@@ -1,5 +1,6 @@
-use numerics::lti::stability::{is_hurwitz, is_kharitonov_hurwitz, is_schur, routh_hurwitz, RouthHurwitzError};
-
+use numerics::lti::stability::{
+    is_hurwitz, is_kharitonov_hurwitz, is_schur, routh_hurwitz, RouthHurwitzError,
+};
 
 #[test]
 fn stable_cubic_has_hurwitz_first_column() {
@@ -18,7 +19,11 @@ fn unstable_quartic_names_the_violation() {
     assert_eq!(r.violated_index, Some(2));
     // Delta_3 = Delta_2 * 2 - 1 * (1 * 1 - 1 * 0) = -3: the margin is the scaled column minimum.
     assert_eq!(r.first_column, vec![1.0, 1.0, -1.0, -3.0, 1.0]);
-    let min = r.scaled_first_column.iter().copied().fold(f64::INFINITY, f64::min);
+    let min = r
+        .scaled_first_column
+        .iter()
+        .copied()
+        .fold(f64::INFINITY, f64::min);
     assert_eq!(r.margin, min);
     assert!(r.margin < 0.0);
 }
@@ -92,7 +97,11 @@ fn the_margin_sign_agrees_with_the_verdict_when_the_raw_table_overflows() {
     let r = routh_hurwitz(&[1e200, 1e200, 1e200, 1e200]).unwrap();
     assert!(r.first_column[2].is_nan());
     assert!(!r.stable());
-    assert!(r.margin <= 0.0, "margin {} disagrees with the verdict", r.margin);
+    assert!(
+        r.margin <= 0.0,
+        "margin {} disagrees with the verdict",
+        r.margin
+    );
     // 1e200 (s + 1)^3: stable; raw row 2 overflows to +inf, the margin stays positive and finite.
     let s = routh_hurwitz(&[1e200, 3e200, 3e200, 1e200]).unwrap();
     assert!(s.stable());
@@ -142,10 +151,19 @@ fn degenerate_inputs_are_refused() {
 #[test]
 fn interval_cubic_holds_while_every_vertex_meets_the_cubic_condition() {
     // s^3 + a2 s^2 + a1 s + a0 is Hurwitz iff a2 a1 > a0 (all positive). Worst vertex: low a2, a1, high a0.
-    assert!(is_kharitonov_hurwitz(&[1.0, 2.0, 2.0, 1.0], &[1.0, 3.0, 3.0, 3.9]));
+    assert!(is_kharitonov_hurwitz(
+        &[1.0, 2.0, 2.0, 1.0],
+        &[1.0, 3.0, 3.0, 3.9]
+    ));
     // Planted: a0 reaching 4 = 2 * 2 makes the worst vertex marginal; above, unstable.
-    assert!(!is_kharitonov_hurwitz(&[1.0, 2.0, 2.0, 1.0], &[1.0, 3.0, 3.0, 4.0]));
-    assert!(!is_kharitonov_hurwitz(&[1.0, 2.0, 2.0, 1.0], &[1.0, 3.0, 3.0, 5.0]));
+    assert!(!is_kharitonov_hurwitz(
+        &[1.0, 2.0, 2.0, 1.0],
+        &[1.0, 3.0, 3.0, 4.0]
+    ));
+    assert!(!is_kharitonov_hurwitz(
+        &[1.0, 2.0, 2.0, 1.0],
+        &[1.0, 3.0, 3.0, 5.0]
+    ));
 }
 
 #[test]
@@ -179,9 +197,18 @@ fn malformed_boxes_are_refused() {
 
 #[test]
 fn routh_reads_strict_stability() {
-    assert!(is_hurwitz(&[1.0, 1.0, 4.0, 3.0]), "planted control: a stable cubic");
-    assert!(!is_hurwitz(&[1.0, 1.0, 4.0, 4.0]), "(s + 1)(s^2 + 4): an imaginary pair");
-    assert!(!is_hurwitz(&[1.0, 1.0, 4.0, 5.0]), "a right-half-plane pair");
+    assert!(
+        is_hurwitz(&[1.0, 1.0, 4.0, 3.0]),
+        "planted control: a stable cubic"
+    );
+    assert!(
+        !is_hurwitz(&[1.0, 1.0, 4.0, 4.0]),
+        "(s + 1)(s^2 + 4): an imaginary pair"
+    );
+    assert!(
+        !is_hurwitz(&[1.0, 1.0, 4.0, 5.0]),
+        "a right-half-plane pair"
+    );
     assert!(!is_hurwitz(&[1.0, 1.0, 0.0]), "a pole at the origin");
     // The verdict depends on the roots, not on the sign of the polynomial.
     assert!(is_hurwitz(&[-1.0, -3.0, -2.0]));

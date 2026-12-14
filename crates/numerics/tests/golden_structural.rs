@@ -1,5 +1,5 @@
 //! `numerics::structural` against `scipy.sparse.csgraph` through the committed `goldens/structural.jsonl` that
-//! `tests/unit/test_structural_graph_port_golden.py` freezes from live SciPy.
+//! `tests/unit/test_structural_graph_port_golden.py` freezes from live `SciPy`.
 //!
 //! A maximum matching is not unique, so its SIZE is compared (and the matching checked valid); strong components
 //! are compared as a PARTITION (labels are arbitrary up to renaming). Planted: a wrong rank and a merged

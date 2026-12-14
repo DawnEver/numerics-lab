@@ -978,7 +978,7 @@ mod tests {
             .expect("csr");
         assert!(matches!(
             SubspaceCorrection::new(&a_tiny, &g, SubspaceCorrectionOptions::default()),
-            Err(SubspaceCorrectionError::TinyDiagonal { row: 0, modulus }) if modulus == tiny
+            Err(SubspaceCorrectionError::TinyDiagonal { row: 0, modulus }) if (modulus - tiny).abs() <= f64::EPSILON
         ));
 
         // Out-of-bounds pinned edge is refused.

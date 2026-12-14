@@ -2,6 +2,9 @@
 //! bit what it was, a threaded factor equals it to rounding and meets the same analytic references, and a thread
 //! count of 0 is refused by name.
 
+// Test fixtures: indices and counts are small, so every cast is exact.
+#![allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+
 use numerics::dense::{CholeskyError, CholeskyOptions, DenseCholesky, DenseLu};
 use numerics::linear::direct::{DirectFactorization, FactorKind};
 use numerics::parallel::{Parallelism, ParallelismError};
@@ -181,6 +184,8 @@ fn a_threaded_dense_lu_refuses_a_singular_matrix() {
 }
 
 #[test]
+// Mathematical notation of the Cholesky factor `A = L L^T`.
+#[allow(clippy::many_single_char_names, clippy::similar_names)]
 fn a_threaded_dense_cholesky_reproduces_the_known_factor_and_the_serial_one() {
     let spd = [4.0, 12.0, -16.0, 12.0, 37.0, -43.0, -16.0, -43.0, 98.0];
     let two = Parallelism::threads(2).unwrap();

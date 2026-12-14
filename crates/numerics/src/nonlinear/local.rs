@@ -6,6 +6,9 @@ use super::NonlinearError;
 pub type LocalFields = Vec<Vec<Vec<f64>>>;
 
 /// Worst element-relative change, using the Python numerical policy unchanged.
+///
+/// # Errors
+/// [`NonlinearError::ShapeMismatch`] when `previous` and `current` differ in shape.
 pub fn local_change(
     previous: &[Vec<Vec<f64>>],
     current: &[Vec<Vec<f64>>],
@@ -58,6 +61,9 @@ pub fn local_change(
 }
 
 /// Absolute tolerance fraction relative to the original source, never the new Newton RHS.
+///
+/// # Errors
+/// [`NonlinearError::Equation`] for a non-finite or negative residual ratio.
 pub fn newton_linear_tolerance(residual_ratio: f64) -> Result<f64, NonlinearError> {
     if !residual_ratio.is_finite() || residual_ratio < 0.0 {
         return Err(NonlinearError::Equation(

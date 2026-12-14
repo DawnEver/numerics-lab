@@ -8,6 +8,8 @@ const TOL: f64 = 1e-12;
 /// the residual is `u_dot + lambda*u_arg = 0`, and with `u_dot = alpha1*u + h_dot`,
 /// `u_arg = alpha0*u + h_u` that is `(alpha1 + lambda*alpha0) u = -(h_dot + lambda*h_u)`.
 /// So this exercises the SAME numbers a real driver would hand a linear solver.
+// A step count converts to f64 exactly.
+#[allow(clippy::cast_precision_loss)]
 fn march_decay(integ: &dyn TimeIntegrator, lambda: f64, t_end: f64, n_step: usize) -> f64 {
     let dt = t_end / n_step as f64;
     let mut state = integ
@@ -79,8 +81,8 @@ fn bdf2_refuses_unstable_variable_step_ratios_and_accepts_stable_ones() {
             previous,
             ratio,
             max_ratio,
-        } if dt == 12.0
-            && previous == 4.0
+        } if (dt - 12.0).abs() < 1e-12
+            && (previous - 4.0).abs() < 1e-12
             && (ratio - 3.0).abs() < TOL
             && max_ratio == BDF2_MAX_STEP_RATIO
     ));
@@ -277,11 +279,15 @@ fn a_mismatched_initial_velocity_is_refused_rather_than_broadcast() {
 mod dormand_prince {
     use crate::integrators::dormand_prince::{advance, dense_at, Accepted, Trial, STAGES};
 
+    // The signature the right-hand-side callback requires.
+    #[allow(clippy::unnecessary_wraps)]
     fn decay(t: f64, y: &[f64]) -> Result<Vec<f64>, ()> {
         let _ = t;
         Ok(vec![-y[0]])
     }
 
+    // The signature the right-hand-side callback requires.
+    #[allow(clippy::unnecessary_wraps)]
     fn oscillator(_t: f64, y: &[f64]) -> Result<Vec<f64>, ()> {
         Ok(vec![y[1], -y[0]])
     }
@@ -467,7 +473,7 @@ mod dormand_prince {
         .unwrap();
         assert_eq!(acc.time, 0.5);
         assert_eq!(acc.width, -1.5);
-        assert!((acc.state[0] - 1.015625).abs() < 2e-14);
+        assert!((acc.state[0] - 1.015_625).abs() < 2e-14);
         let ts = [2.0, 1.75, 1.0, 0.5];
         let d = dense_at(2.0, acc.width, &[5.0], &acc.dense_coefficients(), &ts).unwrap();
         for (t, v) in ts.iter().zip(d) {

@@ -19,7 +19,7 @@ sys.path.insert(0, str(_ROOT / 'scripts'))
 from public_root import refusals  # noqa: E402
 
 _GITHUB: Final = 'https://github.com/DawnEver/numerics-lab.git'
-_GITEA: Final = 'https://gitea.mingyangbao.site/Tianjie-Zou-Team/numerics-lab.git'
+_PRIVATE_FORGE: Final = 'https://private-forge.example/team/numerics-lab.git'
 _ZERO: Final = '0' * 40
 _GIT: Final = shutil.which('git') or 'git'
 
@@ -68,9 +68,9 @@ def test_a_commit_reaching_a_second_root_is_refused_on_github(planted: dict[str,
     assert f'reaches a second root ({planted["private"]})' in message
 
 
-def test_a_gitea_push_is_not_judged(planted: dict[str, str]) -> None:
-    assert _push(planted, _GITEA, planted['private']) == []
-    assert _push(planted, _GITEA, planted['merged']) == []
+def test_a_private_forge_push_is_not_judged(planted: dict[str, str]) -> None:
+    assert _push(planted, _PRIVATE_FORGE, planted['private']) == []
+    assert _push(planted, _PRIVATE_FORGE, planted['merged']) == []
 
 
 def test_an_unnamed_destination_is_judged(planted: dict[str, str]) -> None:

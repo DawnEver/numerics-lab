@@ -1,4 +1,4 @@
-//! Generic numerical kernels exposed to Python: dense `expm` / `solve` / `cond`, the
+//! The generic kernels moved from a downstream consumer (2026-11-19): dense `expm` / `solve` / `cond`, the
 //! symbolic fill of a direct factor, block static condensation, PCHIP / piecewise polynomials and NNLS.
 //! Thin glue over [`numerics`].
 
@@ -160,7 +160,10 @@ pub fn py_condense<'py>(
     let sizes: Vec<(usize, usize)> = s
         .rows()
         .into_iter()
-        .map(|r| (r[0] as usize, r[1] as usize))
+        .map(|r| {
+            let size = |v: i64| usize::try_from(v).expect("checked non-negative above");
+            (size(r[0]), size(r[1]))
+        })
         .collect();
     let j = j.as_slice()?; // the largest array of a tangent: borrowed, never copied
     let (inner, schur) = py
@@ -285,6 +288,8 @@ impl PyPiecewisePoly {
 /// non-finite entry, `RuntimeError` at the iteration cap (default `3 n`).
 #[pyfunction]
 #[pyo3(name = "nnls", signature = (a, b, maxiter = None))]
+// Mathematical notation of NNLS `min |A x - b|, x >= 0`.
+#[allow(clippy::many_single_char_names)]
 pub fn py_nnls<'py>(
     py: Python<'py>,
     a: PyReadonlyArray2<'py, f64>,
@@ -359,6 +364,9 @@ fn scan_error(e: GuardScanError) -> PyErr {
 /// A guard's `(amplitude, sign, after_hit, inherited)`.
 type HistoryRow = (f64, i8, bool, i8);
 
+/// `guard_scan`'s `(time, crossings, sides, histories)`.
+type GuardScanOutcome = (f64, Vec<usize>, Vec<i8>, Vec<HistoryRow>);
+
 /// `guard_scan(system, state, guards, start, grid, histories, thresholds, evidence, tie, stride)
 /// -> (time, crossings, sides, histories)`: the first tied arrivals of `G expm(M (t - start)) y0` on `grid`.
 #[pyfunction]
@@ -375,7 +383,7 @@ pub fn py_guard_scan<'py>(
     evidence: Vec<Option<f64>>,
     tie: f64,
     stride: usize,
-) -> PyResult<(f64, Vec<usize>, Vec<i8>, Vec<HistoryRow>)> {
+) -> PyResult<GuardScanOutcome> {
     let system: Vec<f64> = system.as_array().iter().copied().collect();
     let guards: Vec<f64> = guards.as_array().iter().copied().collect();
     let mut read = AffineGuards::new(system, state.as_array().to_vec(), guards, evidence, start)

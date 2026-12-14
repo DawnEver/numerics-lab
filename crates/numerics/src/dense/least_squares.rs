@@ -93,9 +93,9 @@ pub enum LeastSquaresError {
 impl std::fmt::Display for LeastSquaresError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::EmptySystem => {
-                f.write_str("linear least squares requires a non-empty design matrix (rows >= 1, cols >= 1)")
-            }
+            Self::EmptySystem => f.write_str(
+                "linear least squares requires a non-empty design matrix (rows >= 1, cols >= 1)",
+            ),
             Self::ShapeMismatch(msg) => write!(f, "least-squares shape mismatch: {msg}"),
             Self::NonFinite(msg) => write!(f, "least-squares non-finite input: {msg}"),
             Self::NonPositiveWeight { index, weight } => {
@@ -111,7 +111,10 @@ impl std::fmt::Display for LeastSquaresError {
                 )
             }
             Self::InvalidDegree(msg) => {
-                write!(f, "correction fit invalid degree: {msg} -- pass polynomial degree >= 1")
+                write!(
+                    f,
+                    "correction fit invalid degree: {msg} -- pass polynomial degree >= 1"
+                )
             }
             Self::InsufficientSamples { samples, required } => {
                 write!(
@@ -357,7 +360,7 @@ pub fn solve_linear_least_squares(
             design.data.len()
         )));
     }
-    if rhs.is_empty() || rhs.len() % design.rows != 0 {
+    if rhs.is_empty() || !rhs.len().is_multiple_of(design.rows) {
         return Err(LeastSquaresError::ShapeMismatch(format!(
             "right-hand side length {} is not a whole number of columns of the design's {} rows",
             rhs.len(),
@@ -404,8 +407,10 @@ pub fn solve_linear_least_squares(
     let mut ss_res_w = 0.0;
     let mut ss_tot_w = 0.0;
     for rhs_col in 0..k {
-        let y_mean_w =
-            (0..rows).map(|row| sqrt_w[row] * sqrt_w[row] * rhs[row * k + rhs_col]).sum::<f64>() / w_sum;
+        let y_mean_w = (0..rows)
+            .map(|row| sqrt_w[row] * sqrt_w[row] * rhs[row * k + rhs_col])
+            .sum::<f64>()
+            / w_sum;
         for row in 0..rows {
             let mut pred = 0.0;
             for col in 0..cols {
@@ -734,12 +739,10 @@ mod tests {
         let design = Dense::new(3, 2, vec![1.0, 0.0, 0.0, 1e-5, 0.0, 0.0]).expect("valid");
         let rhs = [2.0, 3e-5, 0.0];
         // Cutoff 1e-6 keeps both singular values (QR and SVD agree).
-        let qr_ok =
-            solve_linear_least_squares(&design, &rhs, None, LeastSquaresMethod::Qr, 1e-6)
-                .expect("qr keeps rank 2");
-        let svd_ok =
-            solve_linear_least_squares(&design, &rhs, None, LeastSquaresMethod::Svd, 1e-6)
-                .expect("svd keeps rank 2");
+        let qr_ok = solve_linear_least_squares(&design, &rhs, None, LeastSquaresMethod::Qr, 1e-6)
+            .expect("qr keeps rank 2");
+        let svd_ok = solve_linear_least_squares(&design, &rhs, None, LeastSquaresMethod::Svd, 1e-6)
+            .expect("svd keeps rank 2");
         assert_eq!((qr_ok.rank, svd_ok.rank), (2, 2));
         for (a, b) in qr_ok.coefficients.iter().zip(&svd_ok.coefficients) {
             assert!((a - b).abs() < 1e-9);

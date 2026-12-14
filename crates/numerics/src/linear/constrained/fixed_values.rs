@@ -30,6 +30,15 @@ pub struct DirichletGroup<T = f64> {
 
 /// Exact identity equations may be lifted without changing the free operator.
 /// This undoes row-only pinning's artificial asymmetry, not physical asymmetry.
+///
+/// # Errors
+/// [`SparseError::NotSquare`], [`SparseError::ShapeMismatch`] for an `rhs` of the wrong length, or an
+/// index the rebuilt matrix refuses.
+///
+/// # Panics
+/// If an index exceeds `u32::MAX`, which the source CSR's `u32` indices rule out.
+// An identity row is detected by an exact unit diagonal on purpose.
+#[allow(clippy::float_cmp)]
 pub fn lift_identity_rows(
     matrix: &Csr,
     rhs: &[f64],
@@ -79,7 +88,11 @@ pub fn lift_identity_rows(
             if pinned[col] && row != col {
                 *lifted_value -= value * rhs[col];
             } else {
-                coo.push(row as u32, col as u32, value)?;
+                coo.push(
+                    u32::try_from(row).expect("a CSR index fits u32"),
+                    u32::try_from(col).expect("a CSR index fits u32"),
+                    value,
+                )?;
             }
         }
     }

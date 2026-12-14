@@ -29,11 +29,24 @@ pub enum EigenError {
 impl fmt::Display for EigenError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Shape { len, n } => write!(f, "eigenvalues need {n} x {n} = {} entries, got {len}", n * n),
-            Self::NonFinite { index } => write!(f, "entry {index} is not finite: eigenvalues need a finite matrix"),
+            Self::Shape { len, n } => write!(
+                f,
+                "eigenvalues need {n} x {n} = {} entries, got {len}",
+                n * n
+            ),
+            Self::NonFinite { index } => write!(
+                f,
+                "entry {index} is not finite: eigenvalues need a finite matrix"
+            ),
             Self::Empty => write!(f, "a polynomial needs at least one coefficient"),
-            Self::LeadingZero => write!(f, "the leading coefficient is zero: drop it so the degree is the given one"),
-            Self::NotConverged => write!(f, "the Hessenberg QR iteration did not converge; rescale or balance the matrix"),
+            Self::LeadingZero => write!(
+                f,
+                "the leading coefficient is zero: drop it so the degree is the given one"
+            ),
+            Self::NotConverged => write!(
+                f,
+                "the Hessenberg QR iteration did not converge; rescale or balance the matrix"
+            ),
         }
     }
 }
@@ -41,7 +54,9 @@ impl fmt::Display for EigenError {
 impl std::error::Error for EigenError {}
 
 fn finite(v: &[f64]) -> Result<(), EigenError> {
-    v.iter().position(|x| !x.is_finite()).map_or(Ok(()), |index| Err(EigenError::NonFinite { index }))
+    v.iter()
+        .position(|x| !x.is_finite())
+        .map_or(Ok(()), |index| Err(EigenError::NonFinite { index }))
 }
 
 /// Every eigenvalue of the row-major `n x n` real matrix `a`, complex pairs adjacent, in Schur order.
@@ -56,7 +71,9 @@ pub fn eigenvalues(a: &[f64], n: usize) -> Result<Vec<c64>, EigenError> {
     match n {
         0 => Ok(Vec::new()),
         1 => Ok(vec![c64::new(a[0], 0.0)]),
-        _ => Mat::from_fn(n, n, |i, j| a[i * n + j]).eigenvalues().map_err(|_| EigenError::NotConverged),
+        _ => Mat::from_fn(n, n, |i, j| a[i * n + j])
+            .eigenvalues()
+            .map_err(|_| EigenError::NotConverged),
     }
 }
 

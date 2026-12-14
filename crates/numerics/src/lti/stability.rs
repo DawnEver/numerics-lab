@@ -294,24 +294,37 @@ pub fn is_schur(p: &[f64]) -> bool {
 /// Kharitonov vertex polynomials.
 #[must_use]
 pub fn is_kharitonov_hurwitz(lower: &[f64], upper: &[f64]) -> bool {
-    const PATTERNS: [[bool; 4]; 4] =
-        [[false, false, true, true], [true, true, false, false], [false, true, true, false], [true, false, false, true]];
+    const PATTERNS: [[bool; 4]; 4] = [
+        [false, false, true, true],
+        [true, true, false, false],
+        [false, true, true, false],
+        [true, false, false, true],
+    ];
     let n = lower.len();
     if n == 0 || upper.len() != n {
         return false;
     }
-    if lower.iter().zip(upper).any(|(l, u)| !l.is_finite() || !u.is_finite() || l > u) {
+    if lower
+        .iter()
+        .zip(upper)
+        .any(|(l, u)| !l.is_finite() || !u.is_finite() || l > u)
+    {
         return false;
     }
     let (l, u): (Vec<f64>, Vec<f64>) = if lower[0] > 0.0 {
         (lower.to_vec(), upper.to_vec())
     } else if upper[0] < 0.0 {
-        (upper.iter().map(|c| -c).collect(), lower.iter().map(|c| -c).collect())
+        (
+            upper.iter().map(|c| -c).collect(),
+            lower.iter().map(|c| -c).collect(),
+        )
     } else {
         return false;
     };
     PATTERNS.iter().all(|pattern| {
-        let vertex: Vec<f64> = (0..n).map(|i| if pattern[(n - 1 - i) % 4] { u[i] } else { l[i] }).collect();
+        let vertex: Vec<f64> = (0..n)
+            .map(|i| if pattern[(n - 1 - i) % 4] { u[i] } else { l[i] })
+            .collect();
         is_hurwitz(&vertex)
     })
 }

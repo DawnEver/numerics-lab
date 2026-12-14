@@ -21,6 +21,9 @@
 //! closed-form arithmetic in f64 — it is a floor under the operation-ordering differences a hand
 //! port makes (numpy reaching a length-3 dot through BLAS where the Rust writes the loop out).
 
+// Test fixtures: indices and counts are small, so every cast is exact.
+#![allow(clippy::cast_possible_truncation)]
+
 use numerics::nonlinear::{
     get_strategy, AssembledState, IterationStrategy, NonlinearError, NonlinearSystem, RawState,
     SolveOptions, StateOf, KNOWN_STRATEGIES,

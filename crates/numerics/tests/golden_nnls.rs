@@ -1,10 +1,10 @@
 //! `numerics::linear::nnls` against `scipy.optimize.nnls` through the committed `goldens/nnls.jsonl` that
-//! `tests/unit/test_interp_and_nnls_port_golden.py` freezes from live SciPy.
+//! `tests/unit/test_interp_and_nnls_port_golden.py` freezes from live `SciPy`.
 //!
 //! Both are Lawson-Hanson, but not the same floating-point program, so the bar is round-off, not bits:
 //! `x` within `1e-10` of the problem's own scale (`max |x|`, floored at 1), `rnorm` within `1e-10` relative
 //! (absolute `1e-12` for an exact fit, in `b`'s unit). The degenerate (duplicate-column) problem has a
-//! non-unique `x`; it is still compared entry by entry: SciPy breaks the exact dual tie toward the later column and
+//! non-unique `x`; it is still compared entry by entry: `SciPy` breaks the exact dual tie toward the later column and
 //! so does this port. Planted: a moved golden entry is seen.
 
 use numerics::linear::nnls::nnls;

@@ -1,0 +1,132 @@
+# The lab layer of the retired-name registry (D625; schema and reader: dev_lab.dev.retired; base: the kit's own).
+# One [[retired]] row per name this engine retired; tests/architecture/test_retired_names_stay_retired.py holds the
+# tree to it. scope "family": the bare spelling is refused everywhere it is scanned (python/, crates/, tests/).
+
+[[retired]]
+kind = "public-name"
+old = "projection_fixed_point"
+class = "baggage"
+door = "a directional ray inherits only a tested projected iterate: keep the owner-projected trial provenance, or admit the step as explicitly affine"
+ruling = "2026-11-06: a bit-exact idempotence test was the eligibility predicate; floating reapplication can drift one bit forever, so it was a defect replaced by tested provenance, not a method"
+since = "2026-11-06"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "linear::dirichlet"
+class = "renamed"
+new = ["linear::constrained::fixed_values", "linear::constrained::pin_rows"]
+door = "use linear::constrained::fixed_values (pin_rows: linear::constrained::pin_rows)"
+ruling = "2026-10-18, Track B3: the constrained-solve modules are named for what they hold"
+since = "2026-10-18"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "linear::constraints"
+class = "renamed"
+new = "linear::constrained::master_slave"
+door = "use linear::constrained::master_slave"
+ruling = "2026-10-18, Track B3: the constrained-solve modules are named for what they hold"
+since = "2026-10-18"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "mod dirichlet"
+class = "renamed"
+new = "mod fixed_values"
+door = "declare mod fixed_values"
+ruling = "2026-10-18, Track B3: the constrained-solve modules are named for what they hold"
+since = "2026-10-18"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "mod constraints"
+class = "renamed"
+new = "mod master_slave"
+door = "declare mod master_slave"
+ruling = "2026-10-18, Track B3: the constrained-solve modules are named for what they hold"
+since = "2026-10-18"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "time_integrators._step.directional_line_search"
+class = "renamed"
+new = "numerics_lab.line_search"
+door = "import directional_line_search from numerics_lab.line_search"
+ruling = "2026-10-18: the line search is one public module, not an integrator internal"
+since = "2026-10-18"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "from numerics_lab.time_integrators import directional_line_search"
+class = "renamed"
+new = "numerics_lab.line_search"
+door = "import directional_line_search from numerics_lab.line_search"
+ruling = "2026-10-18: the line search is one public module, not an integrator internal"
+since = "2026-10-18"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "material_change"
+class = "renamed"
+new = ["state_change", "AssembledState"]
+door = "say state_change (AssembledState, _has_converged, _StagnationWatch.observe)"
+ruling = "2026-11-20: the change watched is any assembled state, not only a material"
+since = "2026-11-20"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "numerics_lab.trust_region"
+class = "renamed"
+new = "optimi_lab.operator.trust_region"
+door = "import agreement, update_radius and dogleg from optimi_lab.operator.trust_region"
+ruling = "2026-11-26, engine split: optimization strategies and sampling are optimi-lab's; callers import them there"
+since = "2026-11-26"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "numerics_lab.random_streams"
+class = "renamed"
+new = "optimi_lab.core.random_streams"
+door = "use optimi_lab.core.random_streams.Stream"
+ruling = "2026-11-26, engine split: optimization strategies and sampling are optimi-lab's; callers import them there"
+since = "2026-11-26"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "bfgs_update"
+class = "renamed"
+new = "optimi_lab.operator.quasi_newton"
+door = "use optimi_lab.operator.quasi_newton.bfgs_update"
+ruling = "2026-11-26, engine split: optimization strategies and sampling are optimi-lab's; callers import them there"
+since = "2026-11-26"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "bfgs_inverse_update"
+class = "renamed"
+new = "optimi_lab.operator.quasi_newton"
+door = "use optimi_lab.operator.quasi_newton.bfgs_inverse_update"
+ruling = "2026-11-26, engine split: optimization strategies and sampling are optimi-lab's; callers import them there"
+since = "2026-11-26"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "sr1_update"
+class = "renamed"
+new = "optimi_lab.operator.quasi_newton"
+door = "use optimi_lab.operator.quasi_newton.sr1_update"
+ruling = "2026-11-26, engine split: optimization strategies and sampling are optimi-lab's; callers import them there"
+since = "2026-11-26"
+scope = "family"

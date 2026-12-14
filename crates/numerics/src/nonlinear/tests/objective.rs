@@ -33,6 +33,8 @@ fn finite_unshifted_step_does_not_need_a_representable_shift_cap() {
     assert!(result.point[0].abs() < 1e-160);
 }
 
+// The signature the objective callback requires.
+#[allow(clippy::unnecessary_wraps)]
 fn evaluation(value: f64, gradient: f64, hessian: f64) -> Result<Evaluation, Infallible> {
     Ok(Evaluation {
         value,

@@ -81,6 +81,8 @@ fn to_dense(a: &Csr<c64>) -> Vec<Vec<c64>> {
 }
 
 /// Dense Gaussian elimination with partial pivoting -- the reference.
+// Mathematical notation of Gaussian elimination.
+#[allow(clippy::many_single_char_names, clippy::similar_names)]
 fn dense_solve(a: &Csr<c64>, b: &[c64]) -> Vec<c64> {
     let mut m = to_dense(a);
     let mut x = b.to_vec();
@@ -212,6 +214,8 @@ fn a_held_factorization_refuses_a_changed_pattern_and_a_solve_before_a_factor() 
 }
 
 #[test]
+// Mathematical notation of the linear system `A x = b`.
+#[allow(clippy::many_single_char_names, clippy::similar_names)]
 fn a_dense_border_row_is_eliminated_over_the_complex_field_too() {
     // One row/column coupled to every index takes the Schur-border path.
     let n = 400;
@@ -286,6 +290,8 @@ fn a_numerically_singular_complex_matrix_is_refused_by_the_guard() {
 /// `D0 M D0 x = b` with `D0` spanning `1e-153..1e153` and `M` well-conditioned: every entry of the
 /// operator is finite, but `||b||^2` overflows, so no residual measured in the operator's own units
 /// can be computed. `(x, b)` are built from `y = D0 x` so the exact `x` is known.
+// Mathematical notation of the linear system `A x = b`.
+#[allow(clippy::many_single_char_names, clippy::similar_names)]
 fn badly_scaled(n: usize) -> (Csr<c64>, Vec<c64>, Vec<c64>) {
     let m = complex_symmetric(n);
     let d: Vec<f64> = (0..n)
@@ -351,6 +357,8 @@ fn the_equilibrated_solve_refuses_what_the_guard_refuses() {
 }
 
 #[test]
+// Mathematical notation of the linear system `A x = b`.
+#[allow(clippy::many_single_char_names, clippy::similar_names)]
 fn a_complex_pin_keeps_the_imaginary_part_and_the_pinned_system_solves() {
     let a = general(6);
     let (mut rows, mut cols, mut vals) = (vec![], vec![], vec![]);

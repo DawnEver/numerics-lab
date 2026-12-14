@@ -157,6 +157,8 @@ impl<T: Scalar> Border<T> {
     }
 
     /// One bordered solve of `nrhs` column-major columns of length `n`, in place.
+    // Mathematical notation of the bordered Schur-complement solve.
+    #[allow(clippy::many_single_char_names, clippy::similar_names)]
     pub(super) fn solve(&self, b: &mut [T], nrhs: usize) -> Result<(), DirectFailure> {
         let Some(s_lu) = self.s_lu.as_ref() else {
             return Err(DirectFailure::NotFactored);

@@ -19,9 +19,9 @@ from deny_rules import ADOPTION  # noqa: E402
 
 #: THE FLOOR, BY NAME: the rules numerics-lab ships (adopted with dev-lab c9eaa7f).
 _SHIPPED: Final = frozenset({
-    # Gained 2026-11-07 with dev-lab #311 (consent credentials): an agent never types a consent code.
+    # Gained 2026-11-07 with dev-lab (consent credentials): an agent never types a consent code.
     'COMMIT-HOOKS-RUN',  # 2026-11-13 dev-lab 61560e40
-    'CONSENT-CODE-FROM-THE-USER',  # 2026-11-08 dev-lab #325: replaces CONSENT-CODE-NEVER-TYPED (user ruling)
+    'CONSENT-CODE-FROM-THE-USER',  # 2026-11-08 dev-lab: replaces CONSENT-CODE-NEVER-TYPED (user ruling)
     'ARCHIVE-IS-NO-STORE',  # gained 2026-11-24 with dev-lab cbecf58a (relock-family-1124)
     'BACKGROUND-SHELL-IS-BOUNDED',  # 2026-11-17 dev-lab integrate/main: a background shell starts with its bound
     'BARE-INTERPRETER',
@@ -47,19 +47,21 @@ _SHIPPED: Final = frozenset({
     'LEDGER-WRITES-THROUGH-ITS-DOOR',  # gained 2026-11-26 with the adopt-dev-lab-1126 relock
     'MACHINE-FILE-IS-RENDERED',  # gained 2026-11-20 with dev-lab 2adcab2c
     'NO-BACKUP-COPIES',  # gained 2026-11-26 with the adopt-dev-lab-1126 relock
+    'MAIN-CHECKOUT-STAYS-ON-INTEGRATION',  # gained 2026-12-13 with the dev-lab integrate/main relock
     'MAIN-ONLY-DOOR',  # gained 2026-11-22 with dev-lab 77ef8452
     'OUTPUT-HOLDS-NO-CODE',  # gained 2026-11-22 with dev-lab 77ef8452
     'PUSH-FORCE',
     'PUSH-NO-VERIFY',
-    'REMOTE-WRITE-THROUGH-A-DOOR',  # gained 2026-11-08 with dev-lab #313 (agentpolicy)
+    'REMOTE-WRITE-THROUGH-A-DOOR',  # gained 2026-11-08 with dev-lab (agentpolicy)
     'PUSH-REMOTE-DELETE',
     'RECURSIVE-DELETE',  # gained 2026-10-29 with dev-lab e8b8991
     'RECURSIVE-GREP',
     'RECORDS-NEVER-LAND-IN-SCRATCH',  # rendered by the b7edfd8e relock
     'REPORTS-LIVE-IN-MEMORY',
+    'SESSION-WORKTREE-CAP',  # gained 2026-12-13 with the dev-lab integrate/main relock
     'STATUS-VIA-DOORS',
     'SUBAGENT-NO-PUSH',
-    'TRACKED-CITES-NO-EPHEMERAL',  # 2026-11-17 dev-lab #670: the journal door folded into the deny engine
+    'TRACKED-CITES-NO-EPHEMERAL',  # 2026-11-17 dev-lab: the journal door folded into the deny engine
     'TREE-HAS-A-LIVE-RUN',
     'USER-FROZEN-FILES',  # gained 2026-11-26 with the adopt-dev-lab-1126 relock
     'WORKTREE-BASE-IS-EXPLICIT',

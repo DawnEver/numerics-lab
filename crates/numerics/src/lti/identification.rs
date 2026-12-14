@@ -84,7 +84,10 @@ impl std::error::Error for ArxError {}
 pub fn fit_arx(input: &[f64], output: &[f64], orders: ArxOrders) -> Result<Arx, ArxError> {
     let ArxOrders { na, nb, nk } = orders;
     if input.len() != output.len() {
-        return Err(ArxError::LengthMismatch { input: input.len(), output: output.len() });
+        return Err(ArxError::LengthMismatch {
+            input: input.len(),
+            output: output.len(),
+        });
     }
     if nb == 0 {
         return Err(ArxError::NoNumeratorTap);
@@ -96,7 +99,10 @@ pub fn fit_arx(input: &[f64], output: &[f64], orders: ArxOrders) -> Result<Arx, 
     let first = na.max(nk + nb - 1);
     let rows = input.len().saturating_sub(first);
     if rows < columns {
-        return Err(ArxError::TooShort { rows, coefficients: columns });
+        return Err(ArxError::TooShort {
+            rows,
+            coefficients: columns,
+        });
     }
     let mut gram = vec![0.0; columns * columns];
     let mut rhs = vec![0.0; columns];
@@ -115,12 +121,17 @@ pub fn fit_arx(input: &[f64], output: &[f64], orders: ArxOrders) -> Result<Arx, 
             }
         }
     }
-    let factor = DenseCholesky::factor(&gram, columns, CholeskyOptions::default()).map_err(ArxError::RankDeficient)?;
+    let factor = DenseCholesky::factor(&gram, columns, CholeskyOptions::default())
+        .map_err(ArxError::RankDeficient)?;
     let theta = factor.solve(&rhs);
     let mut denominator = Vec::with_capacity(na + 1);
     denominator.push(1.0);
     denominator.extend_from_slice(&theta[..na]);
-    Ok(Arx { denominator, numerator: theta[na..].to_vec(), delay: nk })
+    Ok(Arx {
+        denominator,
+        numerator: theta[na..].to_vec(),
+        delay: nk,
+    })
 }
 
 /// `||y - y_hat|| / ||y - mean(y)||` -- 0 a perfect fit, 1 no better than the record's mean;
@@ -130,9 +141,19 @@ pub fn nrmse(output: &[f64], simulated: &[f64]) -> Option<f64> {
     if output.is_empty() || output.len() != simulated.len() {
         return None;
     }
-    let mean = output.iter().sum::<f64>() / output.len() as f64;
-    let spread = output.iter().map(|y| (y - mean).powi(2)).sum::<f64>().sqrt();
-    let error = output.iter().zip(simulated).map(|(y, s)| (y - s).powi(2)).sum::<f64>().sqrt();
+    let count = f64::from(u32::try_from(output.len()).unwrap_or(u32::MAX));
+    let mean = output.iter().sum::<f64>() / count;
+    let spread = output
+        .iter()
+        .map(|y| (y - mean).powi(2))
+        .sum::<f64>()
+        .sqrt();
+    let error = output
+        .iter()
+        .zip(simulated)
+        .map(|(y, s)| (y - s).powi(2))
+        .sum::<f64>()
+        .sqrt();
     (spread > 0.0).then(|| error / spread)
 }
 
@@ -198,8 +219,14 @@ pub enum OutputErrorError {
 impl fmt::Display for OutputErrorError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Start(cause) => write!(f, "the output-error fit starts from ARX, which refused: {cause}"),
-            Self::Poles(cause) => write!(f, "the output-error start poles could not be computed: {cause}"),
+            Self::Start(cause) => write!(
+                f,
+                "the output-error fit starts from ARX, which refused: {cause}"
+            ),
+            Self::Poles(cause) => write!(
+                f,
+                "the output-error start poles could not be computed: {cause}"
+            ),
         }
     }
 }
@@ -210,7 +237,11 @@ impl std::error::Error for OutputErrorError {}
 ///
 /// # Errors
 /// [`OutputErrorError`]: the ARX start refused, or its poles not computable.
-pub fn fit_oe(input: &[f64], output: &[f64], orders: ArxOrders) -> Result<OutputError, OutputErrorError> {
+pub fn fit_oe(
+    input: &[f64],
+    output: &[f64],
+    orders: ArxOrders,
+) -> Result<OutputError, OutputErrorError> {
     let start = fit_arx(input, output, orders).map_err(OutputErrorError::Start)?;
     let stable: Vec<c64> = roots(&start.denominator)
         .map_err(OutputErrorError::Poles)?
@@ -229,7 +260,11 @@ pub fn fit_oe(input: &[f64], output: &[f64], orders: ArxOrders) -> Result<Output
     };
     let residual = |theta: &[f64]| {
         let (num, den) = model(theta);
-        simulate(&num, &den, nk, input).iter().zip(output).map(|(s, y)| s - y).collect::<Vec<_>>()
+        simulate(&num, &den, nk, input)
+            .iter()
+            .zip(output)
+            .map(|(s, y)| s - y)
+            .collect::<Vec<_>>()
     };
     let width = theta0.len();
     let fit = bounded_least_squares(
@@ -241,7 +276,12 @@ pub fn fit_oe(input: &[f64], output: &[f64], orders: ArxOrders) -> Result<Output
     );
     let (numerator, denominator) = model(&fit.x);
     let nrmse = nrmse(output, &simulate(&numerator, &denominator, nk, input));
-    Ok(OutputError { denominator, numerator, delay: nk, nrmse })
+    Ok(OutputError {
+        denominator,
+        numerator,
+        delay: nk,
+        nrmse,
+    })
 }
 
 /// Pole and zero counts of a continuous `H(s)` (proper: `zeros <= poles`, `poles >= 1`).
@@ -296,7 +336,14 @@ impl std::error::Error for TfFitError {}
 
 /// The ZOH-sampled response of `num/den` to `input` held between samples, `delay` samples late, from rest; `None`
 /// when `num/den` has no realization or its hold refuses.
-pub fn zoh_response(num: &[f64], den: &[f64], period: f64, delay: usize, input: &[f64]) -> Option<Vec<f64>> {
+#[must_use]
+pub fn zoh_response(
+    num: &[f64],
+    den: &[f64],
+    period: f64,
+    delay: usize,
+    input: &[f64],
+) -> Option<Vec<f64>> {
     let system: StateSpace = transfer_function(num, den).ok()?.zoh(period).ok()?;
     let mut x = vec![0.0; system.states()];
     let mut y = Vec::with_capacity(input.len());
@@ -336,9 +383,18 @@ pub fn fit_tf(
     };
     let mut best: Option<ContinuousFit> = None;
     for d in delays {
-        let oe = fit_oe(input, output, ArxOrders { na: poles, nb: poles + 1 - base, nk: d + base })
-            .map_err(TfFitError::Start)?;
-        let poles_z = roots(&oe.denominator).map_err(|why| TfFitError::Start(OutputErrorError::Poles(why)))?;
+        let oe = fit_oe(
+            input,
+            output,
+            ArxOrders {
+                na: poles,
+                nb: poles + 1 - base,
+                nk: d + base,
+            },
+        )
+        .map_err(TfFitError::Start)?;
+        let poles_z = roots(&oe.denominator)
+            .map_err(|why| TfFitError::Start(OutputErrorError::Poles(why)))?;
         if poles_z.iter().any(|z| z.norm() == 0.0) {
             return Err(TfFitError::PoleAtOrigin);
         }
@@ -364,8 +420,14 @@ pub fn fit_tf(
             &BoundedOptions::default(),
         );
         let (numerator, denominator) = split(&fit.x);
-        let nrmse = zoh_response(&numerator, &denominator, period, d, input).and_then(|y| nrmse(output, &y));
-        let candidate = ContinuousFit { numerator, denominator, delay: d, nrmse };
+        let nrmse = zoh_response(&numerator, &denominator, period, d, input)
+            .and_then(|y| nrmse(output, &y));
+        let candidate = ContinuousFit {
+            numerator,
+            denominator,
+            delay: d,
+            nrmse,
+        };
         let score = |c: &ContinuousFit| c.nrmse.unwrap_or(f64::INFINITY);
         if best.as_ref().is_none_or(|b| score(&candidate) < score(b)) {
             best = Some(candidate);

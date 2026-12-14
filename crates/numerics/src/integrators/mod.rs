@@ -388,6 +388,8 @@ impl TimeIntegrator for Bdf2 {
         Ok(start_first_order(u0, t0))
     }
 
+    // An unchanged step is detected by exact equality on purpose.
+    #[allow(clippy::float_cmp)]
     fn prepare(
         &self,
         state: &IntegratorState,

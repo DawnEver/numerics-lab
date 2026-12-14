@@ -264,7 +264,7 @@ impl BSplineBasis {
         let n = self.count();
         if self.degree == 0 {
             return (0..n)
-                .map(|i| 0.5 * (self.knots[i] + self.knots[i + 1]))
+                .map(|i| f64::midpoint(self.knots[i], self.knots[i + 1]))
                 .collect();
         }
         let inv_p = 1.0 / usize_to_f64(self.degree);

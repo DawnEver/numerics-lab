@@ -1,5 +1,8 @@
 //! The homes the audit of #59 asked for: `brentq` under `nonlinear::roots`, the row-major matrix under `dense`.
 
+// Test fixtures: indices and counts are small, so every cast is exact.
+#![allow(clippy::cast_precision_loss)]
+
 use numerics::dense::matrix::{vecmat, Dense, ShapeError};
 use numerics::nonlinear::roots::{brentq, BrentError};
 use std::convert::Infallible;

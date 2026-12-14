@@ -123,6 +123,8 @@ fn ssor_is_a_symmetric_operator() {
 }
 
 #[test]
+// Mathematical notation of the transpose identity `u^T M v = v^T M^T u`.
+#[allow(clippy::many_single_char_names, clippy::similar_names)]
 fn the_ilu0_transpose_apply_is_the_transpose_of_its_apply() {
     // `apply_transpose` is only exercised by qmr, so it needs its own floor: `<M^T u, v>` must
     // equal `<u, M v>`.
@@ -207,35 +209,36 @@ fn operator_preconditioner_accelerates_krylov_and_qmr_checks_transpose() {
 fn low_rank_correction_preconditioner_reduces_cg_iterations_and_preserves_transpose() {
     use crate::linear::{LinearPreconditioner, LowRankCorrectionPreconditioner};
 
-    let (a, b) = spd_system(24);
-    let n = b.len();
-    let expected = solve_linear_system(&a, &b, Some("direct"), None, None).unwrap();
-    let jacobi = Preconditioner::jacobi(&a).unwrap();
+    let (mat, rhs_vec) = spd_system(24);
+    let size = rhs_vec.len();
+    let expected = solve_linear_system(&mat, &rhs_vec, Some("direct"), None, None).unwrap();
+    let jacobi = Preconditioner::jacobi(&mat).unwrap();
 
     // Smooth low-frequency mode (mimicking a learned coarse correction on a 1D Laplacian).
-    let mut u = vec![0.0; n];
-    for (i, ui) in u.iter_mut().enumerate() {
-        *ui = (std::f64::consts::PI * (i + 1) as f64 / (n + 1) as f64).sin();
+    let mut mode = vec![0.0; size];
+    let denom = f64::from(u32::try_from(size + 1).unwrap());
+    for (idx, entry) in mode.iter_mut().enumerate() {
+        *entry = (std::f64::consts::PI * f64::from(u32::try_from(idx + 1).unwrap()) / denom).sin();
     }
-    let norm_u = u.iter().map(|x| x * x).sum::<f64>().sqrt();
-    for ui in &mut u {
-        *ui /= norm_u;
+    let norm_u = mode.iter().map(|v| v * v).sum::<f64>().sqrt();
+    for entry in &mut mode {
+        *entry /= norm_u;
     }
-    let au = a.matvec(&u).unwrap();
-    let rayleigh: f64 = u.iter().zip(&au).map(|(x, y)| x * y).sum();
+    let mat_mode = mat.matvec(&mode).unwrap();
+    let rayleigh: f64 = mode.iter().zip(&mat_mode).map(|(p, q)| p * q).sum();
     let corr = LowRankCorrectionPreconditioner::symmetric(
-        n,
+        size,
         Some(jacobi.clone()),
-        vec![u],
+        vec![mode],
         &[1.0 / rayleigh],
     )
     .unwrap();
 
     let plain = Method::Cg
-        .solve_with_operator(&a, &b, None, Some(&jacobi))
+        .solve_with_operator(&mat, &rhs_vec, None, Some(&jacobi))
         .unwrap();
     let boosted = Method::Cg
-        .solve_with_operator(&a, &b, None, Some(&corr))
+        .solve_with_operator(&mat, &rhs_vec, None, Some(&corr))
         .unwrap();
     assert!(
         boosted.iterations < plain.iterations,
@@ -247,30 +250,40 @@ fn low_rank_correction_preconditioner_reduces_cg_iterations_and_preserves_transp
         .x
         .iter()
         .zip(&expected)
-        .map(|(x, y)| (x - y).abs())
+        .map(|(p, q)| (p - q).abs())
         .fold(0.0, f64::max);
     assert!(max_err < 1e-8, "CG max error {max_err}");
 
     // General non-symmetric correction transpose identity <M^T x, y> == <x, M y>.
     let (an, _) = super::nonsymmetric_system(12);
-    let m = an.shape().0;
+    let size_ns = an.shape().0;
+    let size_ns_f = f64::from(u32::try_from(size_ns).unwrap());
     let ilu = Preconditioner::ilu0(&an).unwrap();
-    let left: Vec<f64> = (0..m).map(|i| 0.1 * (i as f64 + 1.0)).collect();
-    let right: Vec<f64> = (0..m).map(|i| 0.2 * (m as f64 - i as f64)).collect();
-    let gen = LowRankCorrectionPreconditioner::new(m, Some(ilu), vec![left], vec![right]).unwrap();
-    let x: Vec<f64> = (0..m).map(|i| 1.0 + 0.3 * i as f64).collect();
-    let y: Vec<f64> = (0..m).map(|i| 2.0 - 0.1 * i as f64).collect();
+    let left: Vec<f64> = (0..u32::try_from(size_ns).unwrap())
+        .map(|i| 0.1 * (f64::from(i) + 1.0))
+        .collect();
+    let right: Vec<f64> = (0..u32::try_from(size_ns).unwrap())
+        .map(|i| 0.2 * (size_ns_f - f64::from(i)))
+        .collect();
+    let gen =
+        LowRankCorrectionPreconditioner::new(size_ns, Some(ilu), vec![left], vec![right]).unwrap();
+    let vec_x: Vec<f64> = (0..u32::try_from(size_ns).unwrap())
+        .map(|i| 1.0 + 0.3 * f64::from(i))
+        .collect();
+    let vec_y: Vec<f64> = (0..u32::try_from(size_ns).unwrap())
+        .map(|i| 2.0 - 0.1 * f64::from(i))
+        .collect();
     let lhs: f64 = gen
-        .apply_transpose(&x)
+        .apply_transpose(&vec_x)
         .unwrap()
         .unwrap()
         .iter()
-        .zip(&y)
-        .map(|(a, b)| a * b)
+        .zip(&vec_y)
+        .map(|(p, q)| p * q)
         .sum();
-    let rhs: f64 = x
+    let rhs: f64 = vec_x
         .iter()
-        .zip(gen.apply(&y).unwrap())
+        .zip(gen.apply(&vec_y).unwrap())
         .map(|(a, b)| a * b)
         .sum();
     assert!(

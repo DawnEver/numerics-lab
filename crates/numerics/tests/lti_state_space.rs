@@ -99,7 +99,10 @@ fn a_continuous_system_gives_its_output_and_derivative() {
 fn zoh_of_a_first_order_lag_is_its_exact_discrete_pole_and_gain() {
     // 1 / (1 + tau s): A = -1/tau, B = 1, C = 1/tau. ZOH: Phi = exp(-T/tau), Gamma = tau (1 - exp(-T/tau)).
     let (tau, period) = (2e-3, 5e-4);
-    let sys = transfer_function(&[1.0], &[tau, 1.0]).unwrap().zoh(period).unwrap();
+    let sys = transfer_function(&[1.0], &[tau, 1.0])
+        .unwrap()
+        .zoh(period)
+        .unwrap();
     let pole = (-period / tau).exp();
     close(sys.a(), &[pole]);
     close(sys.b(), &[tau * (1.0 - pole)]);
@@ -123,7 +126,11 @@ fn zoh_keeps_c_and_d_and_planted_control_a_short_period_is_near_euler() {
     close(d.c(), sys.c());
     close(d.d(), sys.d());
     // Phi = I + A T + O(T^2): planted control that the exponential is not an identity.
-    let euler: Vec<f64> = [1.0, 0.0, 0.0, 1.0].iter().zip(sys.a()).map(|(i, a)| i + a * 1e-6).collect();
+    let euler: Vec<f64> = [1.0, 0.0, 0.0, 1.0]
+        .iter()
+        .zip(sys.a())
+        .map(|(i, a)| i + a * 1e-6)
+        .collect();
     for (x, y) in d.a().iter().zip(&euler) {
         assert!((x - y).abs() < 1e-11, "{:?}", d.a());
     }
@@ -134,10 +141,19 @@ fn zoh_keeps_c_and_d_and_planted_control_a_short_period_is_near_euler() {
 fn zoh_refusals_name_their_cause() {
     let sys = transfer_function(&[1.0], &[1.0, 1.0]).unwrap();
     for period in [0.0, -1.0, f64::NAN, f64::INFINITY] {
-        assert!(matches!(sys.zoh(period), Err(StateSpaceError::SampleTime { .. })), "{period}");
+        assert!(
+            matches!(sys.zoh(period), Err(StateSpaceError::SampleTime { .. })),
+            "{period}"
+        );
     }
-    assert!(matches!(zoh_flow(&[0.0; 3], &[1.0], 2, 1, 1.0), Err(StateSpaceError::Width { what: "A", .. })));
-    assert!(matches!(zoh_flow(&[0.0; 4], &[1.0], 2, 1, 1.0), Err(StateSpaceError::Width { what: "B", .. })));
+    assert!(matches!(
+        zoh_flow(&[0.0; 3], &[1.0], 2, 1, 1.0),
+        Err(StateSpaceError::Width { what: "A", .. })
+    ));
+    assert!(matches!(
+        zoh_flow(&[0.0; 4], &[1.0], 2, 1, 1.0),
+        Err(StateSpaceError::Width { what: "B", .. })
+    ));
     assert!(matches!(
         zoh_flow(&[f64::NAN], &[1.0], 1, 1, 1.0),
         Err(StateSpaceError::Discretization { .. })
@@ -154,7 +170,6 @@ fn near(a: c64, b: c64) {
 
 #[test]
 fn series_and_parallel_multiply_and_add_transfer_functions() {
-
     let g1 = transfer_function(&[1.0], &[1.0, 1.0]).unwrap();
     let g2 = transfer_function(&[1.0, 3.0], &[1.0, 2.0]).unwrap(); // biproper: carries D
     let s = c64::new(0.3, 1.7);
@@ -166,13 +181,18 @@ fn series_and_parallel_multiply_and_add_transfer_functions() {
     near(siso_at(&g1.parallel(&g2).unwrap(), s), h1 + h2);
     // planted control: a width mismatch refuses by name
     let two = StateSpace::new(vec![], vec![], vec![], vec![1.0, 0.0, 0.0, 1.0], 0, 2, 2).unwrap();
-    assert!(matches!(g1.series(&two), Err(StateSpaceError::Width { .. })));
-    assert!(matches!(g1.parallel(&two), Err(StateSpaceError::Width { .. })));
+    assert!(matches!(
+        g1.series(&two),
+        Err(StateSpaceError::Width { .. })
+    ));
+    assert!(matches!(
+        g1.parallel(&two),
+        Err(StateSpaceError::Width { .. })
+    ));
 }
 
 #[test]
 fn feedback_closes_the_loop_including_its_algebraic_part() {
-
     // 1/s under unit negative feedback is 1/(s + 1)
     let integrator = transfer_function(&[1.0], &[1.0, 0.0]).unwrap();
     let unit = transfer_function(&[1.0], &[1.0]).unwrap();
@@ -183,24 +203,43 @@ fn feedback_closes_the_loop_including_its_algebraic_part() {
     let h = transfer_function(&[2.0], &[1.0, 1.0]).unwrap();
     let s = c64::new(-0.2, 0.9);
     let (gs, hs) = ((s + 3.0) / (s + 2.0), 2.0 / (s + 1.0));
-    near(siso_at(&g.feedback(&h, -1.0).unwrap(), s), gs / (1.0 + gs * hs));
-    near(siso_at(&g.feedback(&h, 1.0).unwrap(), s), gs / (1.0 - gs * hs));
+    near(
+        siso_at(&g.feedback(&h, -1.0).unwrap(), s),
+        gs / (1.0 + gs * hs),
+    );
+    near(
+        siso_at(&g.feedback(&h, 1.0).unwrap(), s),
+        gs / (1.0 - gs * hs),
+    );
     // a static gain 2 under unit negative feedback is 2/3 (purely algebraic loop)
     let two = transfer_function(&[2.0], &[1.0]).unwrap();
     close(two.feedback(&unit, -1.0).unwrap().d(), &[2.0 / 3.0]);
     // planted control: unit gain under unit positive feedback is an ill-posed loop
-    assert!(matches!(unit.feedback(&unit, 1.0), Err(StateSpaceError::Singular { .. })));
+    assert!(matches!(
+        unit.feedback(&unit, 1.0),
+        Err(StateSpaceError::Singular { .. })
+    ));
 }
 
 #[test]
 fn transfer_at_gives_dc_gain_and_refuses_a_pole() {
-
     let sys = transfer_function(&[2.0, 3.0], &[1.0, 4.0, 5.0]).unwrap();
     near(siso_at(&sys, c64::new(0.0, 0.0)), c64::new(0.6, 0.0));
     let integrator = transfer_function(&[1.0], &[1.0, 0.0]).unwrap();
-    assert!(matches!(integrator.transfer_at(c64::new(0.0, 0.0)), Err(StateSpaceError::Singular { .. })));
+    assert!(matches!(
+        integrator.transfer_at(c64::new(0.0, 0.0)),
+        Err(StateSpaceError::Singular { .. })
+    ));
     // a 2x2 MIMO static map reads back entry by entry
-    let mimo = StateSpace::new(vec![-1.0], vec![1.0, 0.0], vec![1.0, 0.0], vec![0.0, 0.0, 0.0, 5.0], 1, 2, 2);
+    let mimo = StateSpace::new(
+        vec![-1.0],
+        vec![1.0, 0.0],
+        vec![1.0, 0.0],
+        vec![0.0, 0.0, 0.0, 5.0],
+        1,
+        2,
+        2,
+    );
     let g = mimo.unwrap().transfer_at(c64::new(0.0, 0.0)).unwrap();
     near(g[0], c64::new(1.0, 0.0));
     near(g[3], c64::new(5.0, 0.0));
@@ -214,7 +253,9 @@ fn bode_reads_the_first_order_corner_and_unwraps_a_third_order_lag() {
     assert!((corner.phase_deg[0][0] + 45.0).abs() <= 1e-12);
     // 1/(s+1)^3: phase falls through -180 continuously to near -270
     let cubic = transfer_function(&[1.0], &[1.0, 3.0, 3.0, 1.0]).unwrap();
-    let grid: Vec<f64> = (0..=60).map(|k| 10f64.powf(-1.0 + f64::from(k) / 20.0)).collect();
+    let grid: Vec<f64> = (0..=60)
+        .map(|k| 10f64.powf(-1.0 + f64::from(k) / 20.0))
+        .collect();
     let bode = cubic.bode(&grid, None).unwrap();
     let phase = &bode.phase_deg[0];
     assert!(phase.windows(2).all(|w| w[1] < w[0]), "{phase:?}");
@@ -223,7 +264,10 @@ fn bode_reads_the_first_order_corner_and_unwraps_a_third_order_lag() {
     let discrete = StateSpace::new(vec![0.5], vec![1.0], vec![1.0], vec![0.0], 1, 1, 1).unwrap();
     let dc = discrete.bode(&[0.0], Some(1.0)).unwrap();
     assert!((dc.magnitude_db[0][0] - 20.0 * 2f64.log10()).abs() <= 1e-12);
-    assert!(matches!(discrete.bode(&[0.0], Some(0.0)), Err(StateSpaceError::SampleTime { .. })));
+    assert!(matches!(
+        discrete.bode(&[0.0], Some(0.0)),
+        Err(StateSpaceError::SampleTime { .. })
+    ));
 }
 
 #[test]

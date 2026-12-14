@@ -1,7 +1,8 @@
 //! The GUARD scan of one exact segment: the first tied threshold arrivals of affine guard reads along a trajectory,
 //! on any [`GuardRead`] -- [`AffineGuards`] reads `G expm(M (t - t0)) y0` exactly.
 //!
-//! Exact-trajectory affine guard crossing scan for piecewise-constant linear systems.
+//! Moved from a downstream consumer's `laplace_net::control::affine_scan` (a74923ef38) on 2026-11-19, where it transcribes
+//! that repo's Python crossing scan line for line; that repo's Python golden holds the equivalence through the door.
 //!
 //! A guard read at `t` is `G expm(M (t - t0)) y0` ([`AffineGuards`]); a scan walks the segment's crossing-sample grid,
 //! arms each guard on an observed departure past its threshold, and returns the FIRST tied arrivals -- each located
@@ -11,12 +12,13 @@
 //!
 //! # Equivalence
 //!
-//! The exponential is SciPy's bit for bit ([`crate::dense::expm::expm`] transcribes `scipy.linalg.expm` up to
+//! The exponential is `SciPy`'s bit for bit ([`crate::dense::expm::expm`] transcribes `scipy.linalg.expm` up to
 //! [`crate::dense::expm::MAX_N`], to round-off past it); a read still differs in its last bits where numpy's BLAS sums the
 //! propagated state and the guard rows in its own order. A
 //! crossing's identity, side and every history's arming are exact; its instant agrees within `tie` (s) (Brent's
 //! iterates move with the reads, and a root is only ever located to the tie); an amplitude (a guard's own numeric
-//! coordinate) agrees to the reads' round-off.
+//! coordinate) agrees to the reads' round-off. A downstream consumer's `test_an_affine_segment_scan_is_its_golden.py`
+//! holds both bounds.
 //!
 //! # Units
 //!
@@ -85,6 +87,9 @@ pub struct History {
 
 impl History {
     /// The Python's `__post_init__` checks.
+    ///
+    /// # Errors
+    /// [`GuardScanError::Transition`] when the history violates the Python's `__post_init__` checks.
     pub fn checked(
         amplitude: f64,
         sign: i8,
@@ -228,6 +233,9 @@ pub struct AffineGuards {
 impl AffineGuards {
     /// `system` `n x n` and `guards` `count x n`, both row-major; `state` of length `n`; `evidence` one certificate
     /// per guard; `start` in seconds.
+    ///
+    /// # Errors
+    /// [`GuardScanError::Malformed`] when the shapes are inconsistent.
     pub fn new(
         system: Vec<f64>,
         state: Vec<f64>,
@@ -238,7 +246,7 @@ impl AffineGuards {
         let n = state.len();
         if n == 0
             || system.len() != n * n
-            || guards.len() % n != 0
+            || !guards.len().is_multiple_of(n)
             || evidence.len() * n != guards.len()
         {
             return Err(GuardScanError::Malformed(format!(
@@ -313,6 +321,8 @@ impl AffineGuards {
         result
     }
 
+    // Grid indices convert to f64 exactly.
+    #[allow(clippy::cast_precision_loss)]
     fn advance(
         &mut self,
         lat: &mut GridLattice,
@@ -348,12 +358,11 @@ impl AffineGuards {
                 .step
                 .as_ref()
                 .and_then(|(_, e_h)| matvec_checked(e_h, &lat.states[k], self.n));
-            let y = match propagated {
-                Some(y) => y,
-                None => {
-                    lat.step = None;
-                    self.exact_state(next_t)?
-                }
+            let y = if let Some(y) = propagated {
+                y
+            } else {
+                lat.step = None;
+                self.exact_state(next_t)?
             };
             lat.states.push(y);
         }
@@ -361,6 +370,9 @@ impl AffineGuards {
     }
 
     /// The guards' values at `time`.
+    ///
+    /// # Errors
+    /// [`GuardScanError::Infinite`] when a guard value is not finite, or a propagation failure.
     pub fn read(&mut self, time: f64) -> Result<Vec<f64>, GuardScanError> {
         if let Some(values) = self.reads.get(&time.to_bits()) {
             return Ok(values.clone());
@@ -509,7 +521,7 @@ struct Scanner<'a> {
 }
 
 impl Scanner<'_> {
-    /// `_sample`: one read of every guard, `count` of them, none infinite (a NaN is treated as a false relation).
+    /// `_sample`: one read of every guard, `count` of them, none infinite (a NaN is a false relation).
     fn sample(&mut self, time: f64, count: usize) -> Result<Sample, GuardScanError> {
         let (values, certificates) = self.read.sample(time)?;
         if values.len() != count || certificates.len() != count {
@@ -582,6 +594,8 @@ impl Scanner<'_> {
     }
 
     /// `_first_arrivals`: `(root, guard)` of the guards arriving first in `(left, right]`, in guard order.
+    // A guard that has not moved is detected by exact equality on purpose.
+    #[allow(clippy::float_cmp)]
     fn first_arrivals(
         &mut self,
         currencies: &[Currency],
@@ -696,6 +710,12 @@ fn clear(behind: (f64, &[f64]), here: (f64, &[f64]), reach: f64, ahead: &[f64]) 
 
 /// `scan_crossings` with frozen `thresholds`: the first tied arrivals along `scan.grid`, on any [`GuardRead`] -- the
 /// affine rows ([`AffineGuards`]) or the graph (`graph_read::GraphGuards`).
+///
+/// # Errors
+/// [`GuardScanError::Malformed`] for an inconsistent scan, [`GuardScanError::Transition`] for an
+/// inconsistent history, or a failure of `read`.
+// One scan kept whole.
+#[allow(clippy::too_many_lines)]
 pub fn scan_crossings(
     read: &mut dyn GuardRead,
     scan: &Scan<'_>,
@@ -901,7 +921,7 @@ mod tests {
             stride: 1,
         };
         let found = scan_crossings(&mut ramp(), &scan).unwrap();
-        assert!(found.crossings.is_empty());
+        assert_eq!(found.crossings, [] as [usize; 0]);
         assert_eq!(found.time, 0.9);
     }
 

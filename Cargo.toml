@@ -7,8 +7,9 @@ members = ["crates/numerics", "crates/pybind"]
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-# faer 0.24.4 declares rust-version 1.84.
-rust-version = "1.84"
+# faer 0.24.4 declares rust-version 1.84; the crate's own `usize::is_multiple_of` (1.87) and `f64::midpoint`
+# (1.85) raise it to 1.87.
+rust-version = "1.87"
 
 [workspace.dependencies]
 numerics = { path = "crates/numerics" }
@@ -20,6 +21,9 @@ unused_must_use = "deny"
 [workspace.lints.clippy]
 dbg_macro = "deny"
 todo = "deny"
+cast_possible_truncation = "deny"
+cast_precision_loss = "deny"
+cast_sign_loss = "deny"
 
 [workspace.lints.clippy.all]
 level = "deny"

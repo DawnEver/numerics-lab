@@ -5,6 +5,9 @@
 //! and preconditioned CG must converge in iterations bounded as N grows. The planted control is the
 //! #33 mechanism itself, still selectable: pairwise aggregation smoothed on the FULL operator.
 
+// Test fixtures: indices and counts are small, so every cast is exact.
+#![allow(clippy::cast_possible_truncation)]
+
 use numerics::linear::amg::{
     aggregate_labels_of, strong_connections_of, Amg, Coarsening, Smoothing,
 };
@@ -47,6 +50,8 @@ fn conduction(n: usize) -> Csr {
 }
 
 /// Preconditioned CG from zero to `rtol`; the iteration count, or `None` past `max`.
+// Mathematical notation of preconditioned CG.
+#[allow(clippy::many_single_char_names, clippy::similar_names)]
 fn pcg(a: &Csr, m: &Amg, rtol: f64, max: usize) -> Option<usize> {
     let n = a.shape().0;
     let b = vec![1.0; n]; // W

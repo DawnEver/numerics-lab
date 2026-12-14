@@ -2,7 +2,7 @@
 
 A sliver remainder ``r`` after an event becomes the previous step of the next multistep step, whose
 ratio ``dt / r`` is then unbounded: variable-step BDF2 weighs its history by ``dt / (r (dt + r))``,
-so a rounding floor in the state is divided by ``r`` (measured in motronics' distributed chopper:
+so a rounding floor in the state is divided by ``r`` (measured in a downstream distributed chopper:
 1.6 us before a 1 ms grid point, ratio 166, terminal balance 8.8e-9). Variable-step BDF2 is
 zero-stable for step ratios up to ``1 + sqrt(2)`` (Grigorieff), so a remainder shorter than
 ``dt / (1 + sqrt(2))`` -- seconds, the unit of ``dt`` -- re-anchors the nominal grid at the event,

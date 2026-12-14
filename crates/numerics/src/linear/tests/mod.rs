@@ -1,6 +1,13 @@
 //! The linear seam's own tests, mirroring `tests/unit/test_linear_solvers.py`,
 //! `test_dirichlet_triplets.py`, and the claim `ssor.py` makes for itself in its docstring.
 
+// Test fixtures: indices and counts are small, so every cast is exact.
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_possible_wrap
+)]
+
 mod complex;
 mod direct;
 mod fixed_values;

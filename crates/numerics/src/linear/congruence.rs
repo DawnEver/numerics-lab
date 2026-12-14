@@ -319,10 +319,10 @@ mod tests {
     fn csr_to_dense<T: Scalar>(a: &Csr<T>) -> Vec<Vec<T>> {
         let (m, n) = a.shape();
         let mut dense = vec![vec![T::ZERO; n]; m];
-        for row in 0..m {
+        for (row, dense_row) in dense.iter_mut().enumerate().take(m) {
             let (lo, hi) = (a.indptr()[row] as usize, a.indptr()[row + 1] as usize);
             for p in lo..hi {
-                dense[row][a.indices()[p] as usize] = a.values()[p];
+                dense_row[a.indices()[p] as usize] = a.values()[p];
             }
         }
         dense

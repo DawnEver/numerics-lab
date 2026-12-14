@@ -11,7 +11,7 @@
 //! # Where this port DIVERGES from the Python, deliberately and on the record
 //!
 //! 1. **`direct` is not `spsolve`.** The Python calls its `direct` backend bit-for-bit
-//!    `scipy.sparse.linalg.spsolve` (SuperLU), "so every golden is unchanged". No Rust LU can
+//!    `scipy.sparse.linalg.spsolve` (`SuperLU`), "so every golden is unchanged". No Rust LU can
 //!    inherit that — bit-identity is a property of an implementation. This `direct` is `faer`'s
 //!    sparse LU, a DIFFERENT backend, CHARACTERIZED against the Python at a residual-based
 //!    tolerance rather than equated to it. See [`direct`] and `tests/golden_linear.rs`.
@@ -30,7 +30,7 @@
 //! factorization's own refusal; the SUSPENDERS are [`DIRECT_RESIDUAL_RTOL`], and it is the
 //! suspenders that catch the case that actually shipped garbage — a FINITE but meaningless
 //! vector that passes every finiteness check. Both apply to `faer`'s LU exactly as they applied
-//! to SuperLU's.
+//! to `SuperLU`'s.
 
 pub mod amg;
 pub mod condense;
@@ -212,8 +212,7 @@ impl LinearSolver {
     #[must_use]
     pub const fn requires_symmetric(self) -> bool {
         match self {
-            Self::Direct => false,
-            Self::Auto => false,
+            Self::Direct | Self::Auto => false,
             Self::Iccg => true,
             Self::Krylov(m) => m.requires_symmetric(),
         }
@@ -271,6 +270,13 @@ pub fn solve_linear_system(
 }
 
 /// Linear seam with explicit (relative, absolute) Krylov tolerances.
+///
+/// # Errors
+/// An invalid tolerance, an unknown solver or preconditioner, a shape mismatch, or the backend's own
+/// failure, a non-finite solution or a direct residual past its bound, each as its [`LinearSolveError`].
+///
+/// # Panics
+/// Never: a preconditioner is unwrapped only after it was seen present.
 pub fn solve_linear_system_with_tolerances(
     matrix: &Csr,
     rhs: &[f64],

@@ -1,6 +1,6 @@
-//! The sparse matrix, as a type BOTH sides own — the keystone of ruling D3.
+//! The sparse matrix, as a type BOTH sides own — the keystone of the data-ownership ruling.
 //!
-//! D3 (2026-09-03) is that Rust owns the data structures rather than marshaling numpy across
+//! The ruling of 2026-09-03 is that Rust owns the data structures rather than marshaling numpy across
 //! the FFI on every call. For the solve path that decision reduces almost entirely to this
 //! file: an assembly produces a sparse operator, a nonlinear iteration re-produces it every
 //! step, and a linear solve consumes it. If that operator is a numpy object, every one of
@@ -248,7 +248,7 @@ impl<T: Scalar> Coo<T> {
 
     /// Accumulate one contribution. Unchecked on purpose — see [`Coo::push`] for the checked
     /// form. This is the innermost line of an element-assembly loop and a bounds check per
-    /// triplet is the cost the whole D3 ruling exists to remove; the shape is verified once,
+    /// triplet is the cost the whole data-ownership ruling exists to remove; the shape is verified once,
     /// in [`Coo::to_csr`], where an out-of-range index still cannot escape.
     pub fn push_unchecked(&mut self, row: u32, col: u32, value: T) {
         self.rows.push(row);
@@ -303,6 +303,9 @@ impl<T: Scalar> Coo<T> {
     /// # Errors
     /// [`SparseError::IndexOutOfBounds`] for a triplet pushed through
     /// [`Coo::push_unchecked`] that lies outside the declared shape.
+    ///
+    /// # Panics
+    /// If the compressed matrix holds more than `u32::MAX` entries.
     pub fn to_csr(&self) -> Result<Csr<T>, SparseError> {
         for (&r, &c) in self.rows.iter().zip(&self.cols) {
             if r as usize >= self.n_rows || c as usize >= self.n_cols {
@@ -355,7 +358,7 @@ impl<T: Scalar> Coo<T> {
                 out_cols.push(col);
                 out_vals.push(acc);
             }
-            out_indptr.push(out_cols.len() as u32);
+            out_indptr.push(u32::try_from(out_cols.len()).expect("a CSR index fits u32"));
         }
         Ok(Csr {
             n_rows: self.n_rows,
@@ -576,7 +579,10 @@ impl<T: Scalar> Csr<T> {
         for (r, d_r) in d.iter_mut().enumerate() {
             let (lo, hi) = (self.indptr[r] as usize, self.indptr[r + 1] as usize);
             // Columns ascend, so a binary search is honest here.
-            if let Ok(k) = self.indices[lo..hi].binary_search(&(r as u32)) {
+            if let Some(k) = u32::try_from(r)
+                .ok()
+                .and_then(|r| self.indices[lo..hi].binary_search(&r).ok())
+            {
                 *d_r = self.values[lo + k];
             }
         }
@@ -600,8 +606,9 @@ impl<T: Scalar> Csr<T> {
             for i in lo..hi {
                 let c = self.indices[i] as usize;
                 let (clo, chi) = (self.indptr[c] as usize, self.indptr[c + 1] as usize);
-                let mirror = self.indices[clo..chi]
-                    .binary_search(&(r as u32))
+                let mirror = u32::try_from(r)
+                    .ok()
+                    .and_then(|r| self.indices[clo..chi].binary_search(&r).ok())
                     .map_or(T::ZERO, |k| self.values[clo + k]);
                 if (self.values[i] - mirror).modulus() > tol * self.values[i].modulus().max(1.0) {
                     return false;

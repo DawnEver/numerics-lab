@@ -181,6 +181,15 @@ impl Preconditioner {
     }
 
     /// Zero-fill Cholesky with pairwise relative roundoff-only symmetry tolerance.
+    ///
+    /// # Errors
+    /// [`SparseError::NotSquare`], or [`PreconditionerError::InvalidIc0`] at a row that is not symmetric
+    /// to round-off or whose pivot is not positive.
+    ///
+    /// # Panics
+    /// If an index exceeds `u32::MAX`, which the source CSR's `u32` indices rule out.
+    // `f64::midpoint` rounds differently near overflow; the written form keeps the numerics.
+    #[allow(clippy::manual_midpoint)]
     pub fn ic0(matrix: &Csr) -> Result<Self, PreconditionerError> {
         let (n, cols) = matrix.shape();
         if n != cols {
@@ -198,8 +207,9 @@ impl Preconditioner {
                 let value = matrix.values()[p];
                 let lo = matrix.indptr()[j] as usize;
                 let hi = matrix.indptr()[j + 1] as usize;
-                let mirror = matrix.indices()[lo..hi]
-                    .binary_search(&(i as u32))
+                let mirror = u32::try_from(i)
+                    .ok()
+                    .and_then(|i| matrix.indices()[lo..hi].binary_search(&i).ok())
                     .map_or(0.0, |k| matrix.values()[lo + k]);
                 let scale = value.abs().max(mirror.abs());
                 if !value.is_finite()
@@ -238,10 +248,10 @@ impl Preconditioner {
         for (i, row) in rows.iter().enumerate() {
             diag.push(row[&i]);
             for (&j, &value) in row.range(..i) {
-                cols.push(j as u32);
+                cols.push(u32::try_from(j).expect("a CSR index fits u32"));
                 vals.push(value);
             }
-            indptr.push(cols.len() as u32);
+            indptr.push(u32::try_from(cols.len()).expect("a CSR index fits u32"));
         }
         Ok(Self::Ic0 {
             lower: Triangular {
@@ -646,8 +656,9 @@ impl LinearPreconditioner for LowRankCorrectionPreconditioner {
 
 fn diag_of(indptr: &[u32], indices: &[u32], vals: &[f64], r: usize) -> f64 {
     let (lo, hi) = (indptr[r] as usize, indptr[r + 1] as usize);
-    indices[lo..hi]
-        .binary_search(&(r as u32))
+    u32::try_from(r)
+        .ok()
+        .and_then(|r| indices[lo..hi].binary_search(&r).ok())
         .map_or(0.0, |k| vals[lo + k])
 }
 

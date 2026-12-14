@@ -27,15 +27,26 @@ use crate::dense::{expm, DenseLu};
 #[derive(Debug, Clone, PartialEq)]
 pub enum StateSpaceError {
     /// A matrix or vector has the wrong number of entries.
-    Width { what: &'static str, expected: usize, found: usize },
+    Width {
+        what: &'static str,
+        expected: usize,
+        found: usize,
+    },
     /// A dimension that must be positive is zero.
     Empty { what: &'static str },
     /// An entry is NaN or infinite.
-    NonFinite { what: &'static str, element: usize, value: f64 },
+    NonFinite {
+        what: &'static str,
+        element: usize,
+        value: f64,
+    },
     /// A size product overflows `usize`.
     MatrixShape { rows: usize, cols: usize },
     /// `deg num > deg den`: no proper realization.
-    Improper { numerator_degree: usize, denominator_degree: usize },
+    Improper {
+        numerator_degree: usize,
+        denominator_degree: usize,
+    },
     /// A leading coefficient is zero.
     LeadingZero { what: &'static str },
     /// A sample period that is not finite and positive.
@@ -72,17 +83,27 @@ impl std::error::Error for StateSpaceError {}
 
 fn finite(what: &'static str, v: &[f64]) -> Result<(), StateSpaceError> {
     match v.iter().position(|x| !x.is_finite()) {
-        Some(element) => Err(StateSpaceError::NonFinite { what, element, value: v[element] }),
+        Some(element) => Err(StateSpaceError::NonFinite {
+            what,
+            element,
+            value: v[element],
+        }),
         None => Ok(()),
     }
 }
 
 fn sized(what: &'static str, v: &[f64], rows: usize, cols: usize) -> Result<(), StateSpaceError> {
-    let expected = rows.checked_mul(cols).ok_or(StateSpaceError::MatrixShape { rows, cols })?;
+    let expected = rows
+        .checked_mul(cols)
+        .ok_or(StateSpaceError::MatrixShape { rows, cols })?;
     if v.len() == expected {
         Ok(())
     } else {
-        Err(StateSpaceError::Width { what, expected, found: v.len() })
+        Err(StateSpaceError::Width {
+            what,
+            expected,
+            found: v.len(),
+        })
     }
 }
 
@@ -113,8 +134,15 @@ pub fn zoh_flow(
     if n == 0 {
         return Ok((vec![], vec![]));
     }
-    let width = n.checked_add(m).ok_or(StateSpaceError::MatrixShape { rows: n, cols: m })?;
-    let cells = width.checked_mul(width).ok_or(StateSpaceError::MatrixShape { rows: width, cols: width })?;
+    let width = n
+        .checked_add(m)
+        .ok_or(StateSpaceError::MatrixShape { rows: n, cols: m })?;
+    let cells = width
+        .checked_mul(width)
+        .ok_or(StateSpaceError::MatrixShape {
+            rows: width,
+            cols: width,
+        })?;
     let mut big = vec![0.0; cells];
     for r in 0..n {
         for c in 0..n {
@@ -124,9 +152,16 @@ pub fn zoh_flow(
             big[r * width + n + c] = b[r * m + c] * period;
         }
     }
-    let ex = expm(&big, width).map_err(|why| StateSpaceError::Discretization { period, cause: why.to_string() })?;
-    let phi = (0..n).flat_map(|r| ex[r * width..r * width + n].to_vec()).collect();
-    let gamma = (0..n).flat_map(|r| ex[r * width + n..(r + 1) * width].to_vec()).collect();
+    let ex = expm(&big, width).map_err(|why| StateSpaceError::Discretization {
+        period,
+        cause: why.to_string(),
+    })?;
+    let phi = (0..n)
+        .flat_map(|r| ex[r * width..r * width + n].to_vec())
+        .collect();
+    let gamma = (0..n)
+        .flat_map(|r| ex[r * width + n..(r + 1) * width].to_vec())
+        .collect();
     Ok((phi, gamma))
 }
 
@@ -144,17 +179,25 @@ pub struct StateSpace {
 
 /// `M v` for a row-major `rows x v.len()` matrix, summed in column order.
 fn product(mat: &[f64], v: &[f64], rows: usize) -> Vec<f64> {
-    (0..rows).map(|i| mat[i * v.len()..(i + 1) * v.len()].iter().zip(v).map(|(x, y)| x * y).sum()).collect()
+    (0..rows)
+        .map(|i| {
+            mat[i * v.len()..(i + 1) * v.len()]
+                .iter()
+                .zip(v)
+                .map(|(x, y)| x * y)
+                .sum()
+        })
+        .collect()
 }
 
-/// `a (r x k) * b (k x c)`, row-major.
-fn matmul(a: &[f64], b: &[f64], r: usize, k: usize, c: usize) -> Vec<f64> {
-    let mut out = vec![0.0; r * c];
-    for i in 0..r {
-        for l in 0..k {
-            let x = a[i * k + l];
-            for j in 0..c {
-                out[i * c + j] += x * b[l * c + j];
+/// `lhs (rows x inner) * rhs (inner x cols)`, row-major.
+fn matmul(lhs: &[f64], rhs: &[f64], rows: usize, inner: usize, cols: usize) -> Vec<f64> {
+    let mut out = vec![0.0; rows * cols];
+    for row in 0..rows {
+        for mid in 0..inner {
+            let entry = lhs[row * inner + mid];
+            for col in 0..cols {
+                out[row * cols + col] += entry * rhs[mid * cols + col];
             }
         }
     }
@@ -198,7 +241,10 @@ impl StateSpace {
     ///
     /// # Errors
     /// `Empty` (`m` or `p` zero); `Width` (a matrix of the wrong size, named); `MatrixShape`; `NonFinite`.
-    #[allow(clippy::many_single_char_names, reason = "the four matrices A B C D and their sizes n m p")]
+    #[allow(
+        clippy::many_single_char_names,
+        reason = "the four matrices A B C D and their sizes n m p"
+    )]
     pub fn new(
         a: Vec<f64>,
         b: Vec<f64>,
@@ -209,24 +255,45 @@ impl StateSpace {
         p: usize,
     ) -> Result<Self, StateSpaceError> {
         if m == 0 {
-            return Err(StateSpaceError::Empty { what: "state-space inputs" });
+            return Err(StateSpaceError::Empty {
+                what: "state-space inputs",
+            });
         }
         if p == 0 {
-            return Err(StateSpaceError::Empty { what: "state-space outputs" });
+            return Err(StateSpaceError::Empty {
+                what: "state-space outputs",
+            });
         }
         sized("state-space A", &a, n, n)?;
         sized("state-space B", &b, n, m)?;
         sized("state-space C", &c, p, n)?;
         let d = if d.len() == 1 {
-            vec![d[0]; p.checked_mul(m).ok_or(StateSpaceError::MatrixShape { rows: p, cols: m })?]
+            vec![
+                d[0];
+                p.checked_mul(m)
+                    .ok_or(StateSpaceError::MatrixShape { rows: p, cols: m })?
+            ]
         } else {
             d
         };
         sized("state-space D", &d, p, m)?;
-        for (what, v) in [("state-space A", &a), ("state-space B", &b), ("state-space C", &c), ("state-space D", &d)] {
+        for (what, v) in [
+            ("state-space A", &a),
+            ("state-space B", &b),
+            ("state-space C", &c),
+            ("state-space D", &d),
+        ] {
             finite(what, v)?;
         }
-        Ok(Self { a, b, c, d, n, m, p })
+        Ok(Self {
+            a,
+            b,
+            c,
+            d,
+            n,
+            m,
+            p,
+        })
     }
 
     #[must_use]
@@ -271,7 +338,11 @@ impl StateSpace {
     /// As [`zoh_flow`].
     pub fn zoh(&self, period: f64) -> Result<Self, StateSpaceError> {
         let (a, b) = zoh_flow(&self.a, &self.b, self.n, self.m, period)?;
-        Ok(Self { a, b, ..self.clone() })
+        Ok(Self {
+            a,
+            b,
+            ..self.clone()
+        })
     }
 
     fn check(&self, x: &[f64], u: &[f64]) -> Result<(), StateSpaceError> {
@@ -287,7 +358,11 @@ impl StateSpace {
     /// `Width`; `NonFinite`.
     pub fn output(&self, x: &[f64], u: &[f64]) -> Result<Vec<f64>, StateSpaceError> {
         self.check(x, u)?;
-        Ok(product(&self.c, x, self.p).into_iter().zip(product(&self.d, u, self.p)).map(|(a, b)| a + b).collect())
+        Ok(product(&self.c, x, self.p)
+            .into_iter()
+            .zip(product(&self.d, u, self.p))
+            .map(|(a, b)| a + b)
+            .collect())
     }
 
     /// `A x + B u`: the derivative of a continuous system, the next state `x[k+1]` of a discrete one.
@@ -296,17 +371,45 @@ impl StateSpace {
     /// `Width`; `NonFinite`.
     pub fn dynamics(&self, x: &[f64], u: &[f64]) -> Result<Vec<f64>, StateSpaceError> {
         self.check(x, u)?;
-        Ok(product(&self.a, x, self.n).into_iter().zip(product(&self.b, u, self.n)).map(|(a, b)| a + b).collect())
+        Ok(product(&self.a, x, self.n)
+            .into_iter()
+            .zip(product(&self.b, u, self.n))
+            .map(|(a, b)| a + b)
+            .collect())
     }
 
-    fn joined(a: Vec<f64>, b: Vec<f64>, c: Vec<f64>, d: Vec<f64>, n: usize, m: usize, p: usize) -> Self {
-        Self { a, b, c, d, n, m, p }
+    #[allow(
+        clippy::many_single_char_names,
+        reason = "the four matrices A B C D and their sizes n m p"
+    )]
+    fn joined(
+        a: Vec<f64>,
+        b: Vec<f64>,
+        c: Vec<f64>,
+        d: Vec<f64>,
+        n: usize,
+        m: usize,
+        p: usize,
+    ) -> Self {
+        Self {
+            a,
+            b,
+            c,
+            d,
+            n,
+            m,
+            p,
+        }
     }
 
     /// `next` driven by `self`: `u -> self -> next -> y`, state `[x_self; x_next]`.
     ///
     /// # Errors
     /// `Width` (`next` takes not as many inputs as `self` gives outputs).
+    #[allow(
+        clippy::many_single_char_names,
+        reason = "state-space matrices A B C D and dimensions m k p"
+    )]
     pub fn series(&self, next: &Self) -> Result<Self, StateSpaceError> {
         if next.m != self.p {
             return Err(StateSpaceError::Width {
@@ -317,9 +420,17 @@ impl StateSpace {
         }
         let (n1, n2, m, k, p) = (self.n, next.n, self.m, self.p, next.p);
         let b2c1 = matmul(&next.b, &self.c, n2, k, n1);
-        let a = blocks(&[&[Some(&self.a), None], &[Some(&b2c1), Some(&next.a)]], &[n1, n2], &[n1, n2]);
-        let b2d1 = matmul(&next.b, &self.d, n2, k, m);
-        let b = blocks(&[&[Some(&self.b)], &[Some(&b2d1)]], &[n1, n2], &[m]);
+        let a = blocks(
+            &[&[Some(&self.a), None], &[Some(&b2c1), Some(&next.a)]],
+            &[n1, n2],
+            &[n1, n2],
+        );
+        let b_next_d_self = matmul(&next.b, &self.d, n2, k, m);
+        let b = blocks(
+            &[&[Some(&self.b)], &[Some(&b_next_d_self)]],
+            &[n1, n2],
+            &[m],
+        );
         let d2c1 = matmul(&next.d, &self.c, p, k, n1);
         let c = blocks(&[&[Some(&d2c1), Some(&next.c)]], &[p], &[n1, n2]);
         let d = matmul(&next.d, &self.d, p, k, m);
@@ -330,15 +441,31 @@ impl StateSpace {
     ///
     /// # Errors
     /// `Width` (the input or output counts differ).
+    #[allow(
+        clippy::many_single_char_names,
+        reason = "state-space matrices A B C D and dimensions m p"
+    )]
     pub fn parallel(&self, other: &Self) -> Result<Self, StateSpaceError> {
         if other.m != self.m {
-            return Err(StateSpaceError::Width { what: "parallel inputs", expected: self.m, found: other.m });
+            return Err(StateSpaceError::Width {
+                what: "parallel inputs",
+                expected: self.m,
+                found: other.m,
+            });
         }
         if other.p != self.p {
-            return Err(StateSpaceError::Width { what: "parallel outputs", expected: self.p, found: other.p });
+            return Err(StateSpaceError::Width {
+                what: "parallel outputs",
+                expected: self.p,
+                found: other.p,
+            });
         }
         let (n1, n2, m, p) = (self.n, other.n, self.m, self.p);
-        let a = blocks(&[&[Some(&self.a), None], &[None, Some(&other.a)]], &[n1, n2], &[n1, n2]);
+        let a = blocks(
+            &[&[Some(&self.a), None], &[None, Some(&other.a)]],
+            &[n1, n2],
+            &[n1, n2],
+        );
         let b = blocks(&[&[Some(&self.b)], &[Some(&other.b)]], &[n1, n2], &[m]);
         let c = blocks(&[&[Some(&self.c), Some(&other.c)]], &[p], &[n1, n2]);
         let d = self.d.iter().zip(&other.d).map(|(x, y)| x + y).collect();
@@ -352,13 +479,25 @@ impl StateSpace {
     /// # Errors
     /// `Width` (`back` does not map `self`'s outputs onto its inputs); `NonFinite` (`sign`); `Singular` (an
     /// ill-posed algebraic loop).
+    #[allow(
+        clippy::many_single_char_names,
+        reason = "state-space matrices A B C D, dimensions n m p, and loop signals e y"
+    )]
     pub fn feedback(&self, back: &Self, sign: f64) -> Result<Self, StateSpaceError> {
         finite("feedback sign", &[sign])?;
         if back.m != self.p {
-            return Err(StateSpaceError::Width { what: "feedback path inputs", expected: self.p, found: back.m });
+            return Err(StateSpaceError::Width {
+                what: "feedback path inputs",
+                expected: self.p,
+                found: back.m,
+            });
         }
         if back.p != self.m {
-            return Err(StateSpaceError::Width { what: "feedback path outputs", expected: self.m, found: back.p });
+            return Err(StateSpaceError::Width {
+                what: "feedback path outputs",
+                expected: self.m,
+                found: back.p,
+            });
         }
         let (n1, n2, m, p) = (self.n, back.n, self.m, self.p);
         // y = C1 x1 + D1 (u + s (C2 x2 + D2 y))  =>  (I - s D1 D2) y = [C1, s D1 C2, D1] [x1; x2; u]
@@ -366,9 +505,18 @@ impl StateSpace {
         for (k, v) in loop_matrix.iter_mut().enumerate() {
             *v = f64::from(u8::from(k % (p + 1) == 0)) - sign * *v;
         }
-        let d1c2: Vec<f64> = matmul(&self.d, &back.c, p, m, n2).iter().map(|x| sign * x).collect();
-        let rhs = blocks(&[&[Some(&self.c), Some(&d1c2), Some(&self.d)]], &[p], &[n1, n2, m]);
-        let singular = StateSpaceError::Singular { what: "feedback algebraic loop" };
+        let d1c2: Vec<f64> = matmul(&self.d, &back.c, p, m, n2)
+            .iter()
+            .map(|x| sign * x)
+            .collect();
+        let rhs = blocks(
+            &[&[Some(&self.c), Some(&d1c2), Some(&self.d)]],
+            &[p],
+            &[n1, n2, m],
+        );
+        let singular = StateSpaceError::Singular {
+            what: "feedback algebraic loop",
+        };
         let lu = DenseLu::factor(&loop_matrix, p).ok_or_else(|| singular.clone())?;
         let w = n1 + n2 + m;
         let y = lu.solve_many(&rhs, w);
@@ -380,7 +528,11 @@ impl StateSpace {
         let d2y = matmul(&back.d, &y, m, p, w);
         for i in 0..m {
             for j in 0..w {
-                let own = if j >= n1 && j < n1 + n2 { back.c[i * n2 + j - n1] } else { 0.0 };
+                let own = if j >= n1 && j < n1 + n2 {
+                    back.c[i * n2 + j - n1]
+                } else {
+                    0.0
+                };
                 let input = f64::from(u8::from(j == n1 + n2 + i));
                 e[i * w + j] = input + sign * (own + d2y[i * w + j]);
             }
@@ -389,7 +541,11 @@ impl StateSpace {
         let b1e = matmul(&self.b, &e, n1, m, w);
         let b2y = matmul(&back.b, &y, n2, p, w);
         let n = n1 + n2;
-        let mut a = blocks(&[&[Some(&self.a), None], &[None, Some(&back.a)]], &[n1, n2], &[n1, n2]);
+        let mut a = blocks(
+            &[&[Some(&self.a), None], &[None, Some(&back.a)]],
+            &[n1, n2],
+            &[n1, n2],
+        );
         let mut b = vec![0.0; n * m];
         for (r, row) in b1e.chunks(w).chain(b2y.chunks(w)).enumerate() {
             for j in 0..n {
@@ -409,6 +565,10 @@ impl StateSpace {
     ///
     /// # Errors
     /// `NonFinite` (`s`); `Singular` (`s` is a pole: `s I - A` exactly singular).
+    #[allow(
+        clippy::many_single_char_names,
+        reason = "transfer evaluation point s, dimensions n m p, and solve vector x"
+    )]
     pub fn transfer_at(&self, s: c64) -> Result<Vec<c64>, StateSpaceError> {
         finite("transfer evaluation point", &[s.re, s.im])?;
         let (n, m, p) = (self.n, self.m, self.p);
@@ -425,18 +585,24 @@ impl StateSpace {
         }
         let mut rhs = vec![0.0; w * m];
         rhs[..n * m].copy_from_slice(&self.b);
-        let singular = StateSpaceError::Singular { what: "transfer evaluation (s I - A)" };
+        let singular = StateSpaceError::Singular {
+            what: "transfer evaluation (s I - A)",
+        };
         let x = if n == 0 {
             vec![]
         } else {
-            DenseLu::factor(&big, w).ok_or_else(|| singular.clone())?.solve_many(&rhs, m)
+            DenseLu::factor(&big, w)
+                .ok_or_else(|| singular.clone())?
+                .solve_many(&rhs, m)
         };
         if x.iter().any(|v| !v.is_finite()) {
             return Err(singular);
         }
         let re = matmul(&self.c, &x[..n * m], p, n, m);
         let im = matmul(&self.c, &x[n * m..], p, n, m);
-        Ok((0..p * m).map(|k| c64::new(re[k] + self.d[k], im[k])).collect())
+        Ok((0..p * m)
+            .map(|k| c64::new(re[k] + self.d[k], im[k]))
+            .collect())
     }
 
     /// Magnitude (dB) and unwrapped phase (degrees) of every transfer entry on the grid `omegas` (rad/s):
@@ -450,7 +616,10 @@ impl StateSpace {
             period_ok(t)?;
         }
         let entries = self.p * self.m;
-        let mut out = Bode { magnitude_db: vec![vec![]; entries], phase_deg: vec![vec![]; entries] };
+        let mut out = Bode {
+            magnitude_db: vec![vec![]; entries],
+            phase_deg: vec![vec![]; entries],
+        };
         for &omega in omegas {
             let point = period.map_or(c64::new(0.0, omega), |t| c64::from_polar(1.0, omega * t));
             for (k, g) in self.transfer_at(point)?.into_iter().enumerate() {
@@ -474,16 +643,23 @@ pub fn transfer_function(num: &[f64], den: &[f64]) -> Result<StateSpace, StateSp
     finite("transfer function numerator", num)?;
     finite("transfer function denominator", den)?;
     let Some(&lead) = den.first() else {
-        return Err(StateSpaceError::Empty { what: "transfer function denominator" });
+        return Err(StateSpaceError::Empty {
+            what: "transfer function denominator",
+        });
     };
     if lead == 0.0 {
-        return Err(StateSpaceError::LeadingZero { what: "transfer function denominator" });
+        return Err(StateSpaceError::LeadingZero {
+            what: "transfer function denominator",
+        });
     }
     let start = num.iter().position(|&x| x != 0.0).unwrap_or(num.len());
     let num = &num[start..];
     let n = den.len() - 1;
     if num.len() > den.len() {
-        return Err(StateSpaceError::Improper { numerator_degree: num.len() - 1, denominator_degree: n });
+        return Err(StateSpaceError::Improper {
+            numerator_degree: num.len() - 1,
+            denominator_degree: n,
+        });
     }
     let a_coef: Vec<f64> = den.iter().map(|x| x / lead).collect();
     let mut b_coef = vec![0.0; den.len() - num.len()];

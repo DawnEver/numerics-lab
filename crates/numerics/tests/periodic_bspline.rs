@@ -1,4 +1,4 @@
-//! Periodic uniform B-spline basis evaluation verified against analytic values.
+//! The periodic uniform B-spline basis (geometry move) against its analytic values.
 use numerics::interp::periodic_basis;
 
 #[test]

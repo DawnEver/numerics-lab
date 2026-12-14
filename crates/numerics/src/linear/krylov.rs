@@ -147,7 +147,7 @@ pub enum Method {
     Minres,
     /// Restarted GMRES — general.
     Gmres,
-    /// BiCGSTAB — general.
+    /// `BiCGSTAB` — general.
     BicgStab,
     /// QMR — general, and the only one that touches `A^T`.
     Qmr,
@@ -205,6 +205,10 @@ impl Method {
     }
 
     /// Solve with explicit relative and absolute targets, including original-RHS-scaled Newton tolerances.
+    ///
+    /// # Errors
+    /// [`KrylovFailure::InvalidTolerance`] for a non-finite, negative or all-zero tolerance, a shape mismatch, or the
+    /// method's own breakdown or non-convergence.
     pub fn solve_with_tolerances(
         self,
         a: &Csr,
@@ -481,6 +485,8 @@ fn cg(mut st: State, m: Option<&dyn LinearPreconditioner>) -> Result<KrylovOutco
 ///
 /// The Paige-Saunders Lanczos recurrence with Givens rotations. The stop uses the TRUE residual
 /// rather than the `|eta|` estimate the recurrence carries, for the reason in the module docs.
+// Mathematical notation of MINRES.
+#[allow(clippy::many_single_char_names, clippy::similar_names)]
 fn minres(
     mut st: State,
     m: Option<&dyn LinearPreconditioner>,
@@ -714,23 +720,12 @@ fn gmres_cycle<T: Scalar>(
     Ok(k_done)
 }
 
-/// Restarted GMRES(`options.restart`) over any [`Scalar`] (`f64` or `c64`), with selectable
-/// [`PreconditionSide::Right`] (default) or [`PreconditionSide::Left`] preconditioning.
-///
-/// The outer loop always measures the true unpreconditioned residual `||b - A x||_2` before
-/// declaring convergence.
-///
-/// # Errors
-/// [`KrylovFailure`] on invalid tolerances or parameters, shape mismatch (including a wrong-length
-/// `x0`), non-finite RHS, preconditioner failure, Hessenberg breakdown, or non-convergence within
-/// `options.maxiter`.
-pub fn gmres_solve<T: Scalar>(
+fn validate_gmres_inputs<T: Scalar>(
     a: &Csr<T>,
     b: &[T],
     x0: Option<&[T]>,
-    m: Option<&dyn LinearPreconditioner<T>>,
     options: GmresOptions,
-) -> Result<KrylovOutcome<T>, KrylovFailure> {
+) -> Result<Vec<T>, KrylovFailure> {
     if !options.rtol.is_finite()
         || options.rtol < 0.0
         || !options.atol.is_finite()
@@ -755,7 +750,7 @@ pub fn gmres_solve<T: Scalar>(
         }
         .into());
     }
-    let mut solution = match x0 {
+    let solution = match x0 {
         Some(v) if v.len() != n_rows => {
             return Err(SparseError::ShapeMismatch {
                 expected: n_rows,
@@ -771,6 +766,28 @@ pub fn gmres_solve<T: Scalar>(
             return Err(KrylovFailure::NonFiniteInput { index });
         }
     }
+    Ok(solution)
+}
+
+/// Restarted GMRES(`options.restart`) over any [`Scalar`] (`f64` or `c64`), with selectable
+/// [`PreconditionSide::Right`] (default) or [`PreconditionSide::Left`] preconditioning.
+///
+/// The outer loop always measures the true unpreconditioned residual `||b - A x||_2` before
+/// declaring convergence.
+///
+/// # Errors
+/// [`KrylovFailure`] on invalid tolerances or parameters, shape mismatch (including a wrong-length
+/// `x0`), non-finite RHS, preconditioner failure, Hessenberg breakdown, or non-convergence within
+/// `options.maxiter`.
+pub fn gmres_solve<T: Scalar>(
+    a: &Csr<T>,
+    b: &[T],
+    x0: Option<&[T]>,
+    m: Option<&dyn LinearPreconditioner<T>>,
+    options: GmresOptions,
+) -> Result<KrylovOutcome<T>, KrylovFailure> {
+    let mut solution = validate_gmres_inputs(a, b, x0, options)?;
+    let n_rows = b.len();
 
     let b_norm = scalar_norm2(b);
     let tol = (options.rtol * b_norm).max(options.atol);
@@ -850,7 +867,9 @@ pub fn gmres_solve<T: Scalar>(
     }
 }
 
-/// Preconditioned BiCGSTAB — general (non-symmetric) operators.
+/// Preconditioned `BiCGSTAB` — general (non-symmetric) operators.
+// Mathematical notation of BiCGSTAB.
+#[allow(clippy::many_single_char_names, clippy::similar_names)]
 fn bicgstab(
     mut st: State,
     m: Option<&dyn LinearPreconditioner>,
@@ -922,6 +941,12 @@ fn bicgstab(
 /// The Python passes the registry's preconditioner as scipy's `M1` and leaves `M2` the identity,
 /// so this does the same: `M1 = M`, `M2 = I`. It is the only method here that applies `A^T` and
 /// `M^{-T}`, which is why [`Preconditioner::apply_transpose`] exists.
+// Mathematical notation of QMR; one algorithm kept whole.
+#[allow(
+    clippy::many_single_char_names,
+    clippy::similar_names,
+    clippy::too_many_lines
+)]
 fn qmr(
     mut st: State,
     m: Option<&dyn LinearPreconditioner>,

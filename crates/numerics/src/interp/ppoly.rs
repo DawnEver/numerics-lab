@@ -1,4 +1,4 @@
-//! A piecewise polynomial in SciPy `PPoly`'s local power basis -- evaluation, derivatives and the
+//! A piecewise polynomial in `SciPy` `PPoly`'s local power basis -- evaluation, derivatives and the
 //! exact antiderivative.
 //!
 //! Interval `i` holds `p_i(x) = sum_k c[i][k] (x - x_i)^(order-1-k)` (highest power first, scipy's
@@ -69,6 +69,8 @@ impl PiecewisePoly {
 
     /// The `nu`-th derivative at `xq` (Horner in the local coordinate, as scipy evaluates).
     #[must_use]
+    // A polynomial power converts to f64 exactly.
+    #[allow(clippy::cast_precision_loss)]
     pub fn eval(&self, xq: f64, nu: usize) -> f64 {
         let i = self.interval(xq);
         let c = &self.c[i];
@@ -88,7 +90,12 @@ impl PiecewisePoly {
 
     /// The exact antiderivative, zero at `x_0` and continuous across every breakpoint (scipy's
     /// `PPoly.antiderivative`: coefficients over their new powers, constants fixed left to right).
+    ///
+    /// # Panics
+    /// Never: every interval carries a constant term.
     #[must_use]
+    // A polynomial order converts to f64 exactly.
+    #[allow(clippy::cast_precision_loss)]
     pub fn antiderivative(&self) -> Self {
         let mut c: Vec<Vec<f64>> = self
             .c

@@ -99,8 +99,9 @@ fn small_pencils_from_1x1_through_8x8_solve_without_scratch_underflow() {
         let mut a = vec![0.0; n * n];
         let mut e = vec![0.0; n * n];
         for i in 0..n {
-            let mass = (i + 1) as f64;
-            let eig = (i + 2) as f64;
+            let idx = f64::from(u32::try_from(i).unwrap());
+            let mass = idx + 1.0;
+            let eig = idx + 2.0;
             a[i * n + i] = eig * mass;
             e[i * n + i] = mass;
             if i + 1 < n {
@@ -119,7 +120,7 @@ fn small_pencils_from_1x1_through_8x8_solve_without_scratch_underflow() {
             .collect();
         eigs.sort_by(f64::total_cmp);
         for (i, &got) in eigs.iter().enumerate() {
-            let want = (i + 2) as f64;
+            let want = f64::from(u32::try_from(i).unwrap()) + 2.0;
             assert!((got - want).abs() < 1e-10, "n={n}: got {got}, want {want}");
         }
     }

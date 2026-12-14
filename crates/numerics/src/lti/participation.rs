@@ -29,11 +29,20 @@ fn norm(v: &[c64]) -> f64 {
 ///
 /// # Errors
 /// Refuses mismatched sizes and a defective mode (`lᴴ E r` vanishes relative to `|l| |E r|`).
-pub fn participation_factors(left: &[c64], right: &[c64], e: &[f64], n: usize) -> Result<Vec<f64>, String> {
+pub fn participation_factors(
+    left: &[c64],
+    right: &[c64],
+    e: &[f64],
+    n: usize,
+) -> Result<Vec<f64>, String> {
     if left.len() != n || right.len() != n || e.len() != n * n {
-        return Err(format!("participation needs vectors of length {n} and an {n}x{n} mass matrix"));
+        return Err(format!(
+            "participation needs vectors of length {n} and an {n}x{n} mass matrix"
+        ));
     }
-    let er: Vec<c64> = (0..n).map(|i| (0..n).map(|j| right[j] * e[i * n + j]).sum()).collect();
+    let er: Vec<c64> = (0..n)
+        .map(|i| (0..n).map(|j| right[j] * e[i * n + j]).sum())
+        .collect();
     let terms: Vec<c64> = left.iter().zip(&er).map(|(l, x)| l.conj() * x).collect();
     let pairing: c64 = terms.iter().sum();
     if pairing.norm() <= DEFECTIVE * norm(left) * norm(&er) {
@@ -48,7 +57,11 @@ pub fn participation_factors(left: &[c64], right: &[c64], e: &[f64], n: usize) -
 ///
 /// # Errors
 /// Refuses what `generalized_modes` refuses and any defective finite mode.
-pub fn modal_participation(a: &[f64], e: &[f64], n: usize) -> Result<Vec<ModalParticipation>, String> {
+pub fn modal_participation(
+    a: &[f64],
+    e: &[f64],
+    n: usize,
+) -> Result<Vec<ModalParticipation>, String> {
     let c = |v: [f64; 2]| c64::new(v[0], v[1]);
     let mut modes = Vec::new();
     for mode in generalized_modes(a, e, n)? {
@@ -58,7 +71,10 @@ pub fn modal_participation(a: &[f64], e: &[f64], n: usize) -> Result<Vec<ModalPa
         }
         let left: Vec<c64> = mode.left.into_iter().map(c).collect();
         let right: Vec<c64> = mode.right.into_iter().map(c).collect();
-        modes.push(ModalParticipation { eigenvalue: alpha / beta, factors: participation_factors(&left, &right, e, n)? });
+        modes.push(ModalParticipation {
+            eigenvalue: alpha / beta,
+            factors: participation_factors(&left, &right, e, n)?,
+        });
     }
     Ok(modes)
 }

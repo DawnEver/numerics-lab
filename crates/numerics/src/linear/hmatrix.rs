@@ -507,7 +507,7 @@ fn build_cluster_node<const D: usize>(
 
     let slice = &mut perm[start..end];
     let mid = if best_span > 0.0 {
-        let pivot = 0.5 * (bbox_min[split_axis] + bbox_max[split_axis]);
+        let pivot = f64::midpoint(bbox_min[split_axis], bbox_max[split_axis]);
         let mut left = 0usize;
         for i in 0..slice.len() {
             if points[slice[i]][split_axis] <= pivot {
@@ -808,11 +808,11 @@ mod tests {
     #[test]
     fn compresses_2d_logarithmic_inductance_kernel_within_declared_tolerances() {
         // 32 x 32 = 1024 filaments on a 2-D grid with logarithmic mutual inductance kernel.
-        let side = 32usize;
-        let mut points = Vec::with_capacity(side * side);
+        let side = 32u32;
+        let mut points = Vec::with_capacity((side * side) as usize);
         for iy in 0..side {
             for ix in 0..side {
-                points.push([ix as f64 * 0.01, iy as f64 * 0.01]);
+                points.push([f64::from(ix) * 0.01, f64::from(iy) * 0.01]);
             }
         }
         let n = points.len();
@@ -831,11 +831,13 @@ mod tests {
                 exact[i * n + j] = kernel(i, j);
             }
         }
-        let x: Vec<f64> = (0..n).map(|i| ((i as f64) * 0.37).sin()).collect();
+        let x: Vec<f64> = (0..u32::try_from(n).unwrap())
+            .map(|i| (f64::from(i) * 0.37).sin())
+            .collect();
         let y_exact = dense_matvec(n, n, &exact, &x);
-        let yt_exact = dense_matvec_t(n, n, &exact, &x);
+        let transposed_exact = dense_matvec_t(n, n, &exact, &x);
 
-        for tol in [1e-4, 1e-8, 1e-12] {
+        for (check_compression, tol) in [(false, 1e-4), (true, 1e-8), (false, 1e-12)] {
             let options = HMatrixOptions {
                 leaf_size: 16,
                 admissibility: 1.5,
@@ -846,7 +848,7 @@ mod tests {
             let y = hmat.matvec(&x).expect("matvec");
             let yt = hmat.matvec_transpose(&x).expect("matvec_transpose");
             let err = rel_l2(&y, &y_exact);
-            let err_t = rel_l2(&yt, &yt_exact);
+            let err_t = rel_l2(&yt, &transposed_exact);
             assert!(
                 err <= 10.0 * tol,
                 "tol={tol}: matvec relative error {err} exceeded 10*tol"
@@ -855,7 +857,7 @@ mod tests {
                 err_t <= 10.0 * tol,
                 "tol={tol}: transpose relative error {err_t} exceeded 10*tol"
             );
-            if tol == 1e-8 {
+            if check_compression {
                 let stats = hmat.stats();
                 assert!(stats.low_rank_blocks > 0);
                 assert!(
@@ -875,7 +877,11 @@ mod tests {
             for iz in 0..4 {
                 for iy in 0..4 {
                     for ix in 0..4 {
-                        points.push([offset + ix as f64 * 0.1, iy as f64 * 0.1, iz as f64 * 0.1]);
+                        points.push([
+                            offset + f64::from(ix) * 0.1,
+                            f64::from(iy) * 0.1,
+                            f64::from(iz) * 0.1,
+                        ]);
                     }
                 }
             }
@@ -898,7 +904,9 @@ mod tests {
             max_rank: 32,
         };
         let hmat = HMatrix::build(&points, options, kernel).expect("3D H-matrix");
-        let x: Vec<f64> = (0..n).map(|i| ((i as f64) * 0.19).cos()).collect();
+        let x: Vec<f64> = (0..u32::try_from(n).unwrap())
+            .map(|i| (f64::from(i) * 0.19).cos())
+            .collect();
         let y = hmat.matvec(&x).expect("matvec");
         let expanded = hmat.to_dense();
         let y_expanded = dense_matvec(n, n, &expanded, &x);
@@ -918,8 +926,8 @@ mod tests {
 
     #[test]
     fn rectangular_rank_two_kernel_and_zero_admissibility_dense_fallback() {
-        let row_pts: Vec<[f64; 2]> = (0..48).map(|i| [i as f64 * 0.02, 0.0]).collect();
-        let col_pts: Vec<[f64; 2]> = (0..64).map(|j| [j as f64 * 0.02, 5.0]).collect();
+        let row_pts: Vec<[f64; 2]> = (0..48).map(|i| [f64::from(i) * 0.02, 0.0]).collect();
+        let col_pts: Vec<[f64; 2]> = (0..64).map(|j| [f64::from(j) * 0.02, 5.0]).collect();
         let kernel = |i: usize, j: usize| -> f64 {
             let x = row_pts[i][0];
             let y = col_pts[j][0];
@@ -941,7 +949,7 @@ mod tests {
         assert!(hmat.stats().low_rank_blocks > 0);
         assert!(hmat.stats().max_rank <= 2);
 
-        let x: Vec<f64> = (0..64).map(|j| 1.0 + j as f64 * 0.1).collect();
+        let x: Vec<f64> = (0..64).map(|j| 1.0 + f64::from(j) * 0.1).collect();
         let y = hmat.matvec(&x).expect("rect matvec");
         let mut exact = vec![0.0; 48 * 64];
         for i in 0..48 {

@@ -1,15 +1,22 @@
 use faer::c64;
-use numerics::lti::participation::{modal_participation, participation_factors, ModalParticipation};
+use numerics::lti::participation::{
+    modal_participation, participation_factors, ModalParticipation,
+};
 
 const EYE2: [f64; 4] = [1.0, 0.0, 0.0, 1.0];
 
 fn sorted(mut modes: Vec<ModalParticipation>) -> Vec<ModalParticipation> {
-    modes.sort_by(|x, y| (x.eigenvalue.re + x.eigenvalue.im).total_cmp(&(y.eigenvalue.re + y.eigenvalue.im)));
+    modes.sort_by(|x, y| {
+        (x.eigenvalue.re + x.eigenvalue.im).total_cmp(&(y.eigenvalue.re + y.eigenvalue.im))
+    });
     modes
 }
 
 fn close(a: &[f64], b: &[f64]) {
-    assert!(a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-10), "{a:?} != {b:?}");
+    assert!(
+        a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-10),
+        "{a:?} != {b:?}"
+    );
 }
 
 #[test]
@@ -34,9 +41,13 @@ fn factors_are_invariant_to_state_scaling_and_the_mass_matrix() {
     // x' = T x with T = diag(1, 10) gives A' = T A T^-1; E = diag(2, 1) with A scaled by rows keeps the modes.
     let base = sorted(modal_participation(&[-1.0, 3.0, -2.0, -4.0], &EYE2, 2).unwrap());
     let scaled = sorted(modal_participation(&[-1.0, 0.3, -20.0, -4.0], &EYE2, 2).unwrap());
-    let massed = sorted(modal_participation(&[-2.0, 6.0, -2.0, -4.0], &[2.0, 0.0, 0.0, 1.0], 2).unwrap());
+    let massed =
+        sorted(modal_participation(&[-2.0, 6.0, -2.0, -4.0], &[2.0, 0.0, 0.0, 1.0], 2).unwrap());
     for ((b, s), m) in base.iter().zip(&scaled).zip(&massed) {
-        assert!((b.eigenvalue - s.eigenvalue).norm() < 1e-10 && (b.eigenvalue - m.eigenvalue).norm() < 1e-10);
+        assert!(
+            (b.eigenvalue - s.eigenvalue).norm() < 1e-10
+                && (b.eigenvalue - m.eigenvalue).norm() < 1e-10
+        );
         close(&b.factors, &s.factors);
         close(&b.factors, &m.factors);
     }
@@ -68,8 +79,17 @@ fn an_algebraic_tie_is_not_a_mode() {
 #[test]
 fn a_one_state_pencil_is_its_ratio() {
     let modes = modal_participation(&[-6.0], &[2.0], 1).unwrap();
-    assert_eq!(modes, vec![ModalParticipation { eigenvalue: c64::new(-3.0, 0.0), factors: vec![1.0] }]);
-    assert!(modal_participation(&[1.0], &[0.0], 1).unwrap().is_empty());
+    assert_eq!(
+        modes,
+        vec![ModalParticipation {
+            eigenvalue: c64::new(-3.0, 0.0),
+            factors: vec![1.0]
+        }]
+    );
+    assert_eq!(
+        modal_participation(&[1.0], &[0.0], 1).unwrap(),
+        [] as [numerics::lti::ModalParticipation; 0]
+    );
 }
 
 #[test]

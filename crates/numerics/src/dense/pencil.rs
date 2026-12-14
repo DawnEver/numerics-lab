@@ -4,6 +4,7 @@ use faer::diag::Diag;
 use faer::dyn_stack::{MemBuffer, MemStack, StackReq};
 use faer::linalg::gevd::{gevd_cplx, gevd_scratch, ComputeEigenvectors};
 use faer::linalg::temp_mat_scratch;
+use faer::Spec;
 use faer::{c64, Mat, Par};
 
 /// One paired mode, with complex components stored as `[real, imaginary]`.
@@ -51,7 +52,7 @@ pub fn generalized_modes(a: &[f64], e: &[f64], n: usize) -> Result<Vec<PencilMod
         ComputeEigenvectors::Yes,
         ComputeEigenvectors::Yes,
         Par::Seq,
-        Default::default(),
+        Spec::default(),
     );
     // `faer` 0.24.4 `gevd_scratch` omits the eigenvector pass (`qz_to_gevd_cplx`), which allocates two
     // `f64` and two `c64` length-`n` column buffers on `stack`; for small `n` (such as `n = 1`), those
@@ -64,8 +65,8 @@ pub fn generalized_modes(a: &[f64], e: &[f64], n: usize) -> Result<Vec<PencilMod
         temp_mat_scratch::<c64>(n, 1),
         temp_mat_scratch::<c64>(n, 1),
     ]);
-    let mut workspace =
-        MemBuffer::try_new(StackReq::all_of(&[qz_scratch, eigenvector_scratch])).map_err(|_| {
+    let mut workspace = MemBuffer::try_new(StackReq::all_of(&[qz_scratch, eigenvector_scratch]))
+        .map_err(|_| {
             "QZ workspace allocation refused; use a smaller dense pencil or more memory"
         })?;
     let mut a = Mat::from_fn(n, n, |i, j| c64::new(a[i * n + j], 0.0));
@@ -83,7 +84,7 @@ pub fn generalized_modes(a: &[f64], e: &[f64], n: usize) -> Result<Vec<PencilMod
         Some(right.as_mut()),
         Par::Seq,
         MemStack::new(&mut workspace),
-        Default::default(),
+        Spec::default(),
     )
     .map_err(|why| format!("QZ failed: {why:?}; inspect the descriptor pencil"))?;
     (0..n).map(|mode| {

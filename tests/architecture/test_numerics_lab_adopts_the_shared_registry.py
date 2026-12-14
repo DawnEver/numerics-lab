@@ -28,7 +28,7 @@ _HOOKS: Final = TestPath('tests/architecture/test_the_hooks_are_the_family_base.
 _MECHANISMS: Final = {
     'PROJECT-FILES-HAVE-ONE-SOURCE': (TestPath('tests/architecture/test_the_family_config_is_rendered.py'),),
     'RETIRED-NAMES-REGISTERED': (TestPath('tests/architecture/test_retired_names_stay_retired.py'),),
-    # Adopted 2026-11-13 (user ruling D51): the checkpoint reader keeps only the current envelope.
+    # Adopted 2026-11-13 (user ruling): the checkpoint reader keeps only the current envelope.
     'FORMATS-MIGRATE-ONCE': (TestPath('tests/unit/test_an_older_checkpoint_file_is_refused_by_name.py'),),
     'NO-LAZY-IMPORT': (LintRule(code='PLC0415'),),
     'ONE-BRANCH-PER-SESSION': (_BRANCHES,),
@@ -55,15 +55,15 @@ _MECHANISMS: Final = {
     'DOCS-ONLY-CARRIES': (TestPath('pyproject.toml'),),
     # Adopted 2026-11-03 with dev-lab integrate/main: three more PR-flow rows of the forge's own admission over
     # the same declared integrator table (a PR opens as a draft, forge writes go through its doors, no push
-    # lands on a merged PR -- retired 2026-11-08 by dev-lab #320, see LANDED-BRANCH-CONTINUES below).
+    # lands on a merged PR -- retired 2026-11-08 by dev-lab, see LANDED-BRANCH-CONTINUES below).
     'DRAFT-UNTIL-READY': (TestPath('pyproject.toml'),),
     'FORGE-DOORS-ARE-CONSENT': (TestPath('pyproject.toml'),),
-    # Adopted 2026-11-08 with dev-lab #320: a push onto a landed branch is carried by a continuation PR, opened by
-    # the rendered `continue.yml` push job (it replaces NO-PUSH-ONTO-A-LANDED-PR).
+    # Adopted 2026-11-08 with dev-lab: a push onto a landed branch is carried by a continuation PR, opened by
+    # the rendered `continue.yml` push job.
     'LANDED-BRANCH-CONTINUES': (TestPath('.github/workflows/continue.yml'),),
-    # Adopted 2026-11-08 with dev-lab #320: the base pre-push row `closed-push` this pyproject's hooks table runs.
+    # Adopted 2026-11-08 with dev-lab: the base pre-push row `closed-push` this pyproject's hooks table runs.
     'NO-PUSH-ONTO-A-CLOSED-PR': (TestPath('pyproject.toml'),),
-    # Adopted 2026-11-07 with dev-lab #304: the base pre-push row `pr-current` this pyproject's hooks table runs.
+    # Adopted 2026-11-07 with dev-lab: the base pre-push row `pr-current` this pyproject's hooks table runs.
     'PR-HEAD-IS-CURRENT': (TestPath('pyproject.toml'),),
     # Adopted 2026-11-13 (user ruling): the base pre-push row `milestone-base` this pyproject's hooks table runs.
     'BASE-HOLDS-THE-MILESTONE': (TestPath('pyproject.toml'),),
@@ -93,7 +93,7 @@ _MECHANISMS: Final = {
             'WRITES-STAY-IN-THE-TREE',
             # Adopted 2026-11-13 (user ruling): the same live wiring runs `dev_lab.dev.walls` post-tool and stop.
             'WALLS-ARE-RECORDED',
-            # Adopted 2026-11-17 with dev-lab integrate/main (#670): the engine refuses a journal line citing an
+            # Adopted 2026-11-17 with dev-lab integrate/main: the engine refuses a journal line citing an
             # ephemeral path, and a subagent's heavy or full selection, each by its own rule.
             'TRACKED-CITES-NO-EPHEMERAL',
             'HEAVY-IS-THE-MAIN-SESSIONS',
@@ -116,6 +116,10 @@ _MECHANISMS: Final = {
     ),
     # Adopted 2026-11-20 with dev-lab 2adcab2: `[tool.dev_lab.dep] extras` is the one declaration; the rendered
     # workflows sync only it (ciworkflows refuses an `--all-extras` at render) and the render test pins them.
+    # Adopted 2026-12-14 (user ruling D118): the kit's own check (dev_lab.dev.nativewheels, run by the family
+    # plugin on a maturin checkout) reads this pyproject's [tool.dev_lab.native] wheels; the rendered workflow
+    # builds them.
+    'NATIVE-WHEELS-DECLARED': (TestPath('pyproject.toml'), TestPath('.github/workflows/wheels.yml')),
     'ALL-EXTRAS-REFUSED': (
         TestPath('pyproject.toml'),
         TestPath('tests/architecture/test_the_ci_workflow_is_rendered.py'),
@@ -174,12 +178,16 @@ _ABSENT: Final = frozenset({
     # the hooks-live banner); the kit's task, forge and session doors carry them, with no mechanism in this tree.
     'WORK-FROM-THE-QUEUE', 'NEVER-STOP', 'ASSIGN-BY-MODULE', 'CHECK-RULINGS-BEFORE-ASKING',
     'PROPOSED-BEFORE-COMMIT', 'STACKED-ON-DECLARED', 'HOOKS-LIVE-OR-LOUD',
+    # Gained 2026-12-14 with the relock to the current kit (user ruling D118): the user's channel authority, the
+    # access/allocation split of host config, a push waiting on its land and a red tip stopping merges are session,
+    # ledger and forge policy carried by the kit's doors, with no mechanism in this tree.
+    'CHANNEL-IS-THE-USER', 'CONFIG-IS-ACCESS-TASK-IS-ALLOCATION', 'PUSH-WAITS-FOR-ITS-LAND', 'TIP-RED-STOPS-MERGES',
 })  # fmt: skip
 
 #: The size of the absent set at adoption (2026-10-18: 47; 2026-10-23: 50, the three rules the registry gained
 #: with the dev-lab split, none with a mechanism here yet); lowering it is the only legal edit.
 #: Lowered to 45 on 2026-10-26: the agent guard took AGENT-GUARD and the four rules it refuses.
-#: Lowered to 44 on 2026-11-07: NO-CJK-IN-TRACKED-SOURCE is always on (dev_lab.dev.famtests.alwayson).
+#: Lowered to 44 on 2026-11-07: SCRIPT-MATCHES-LANGUAGE is always on (dev_lab.dev.famtests.alwayson).
 #: Raised to 45 on 2026-11-20: dev-lab 2adcab2 added SCHEDULER-ONLY-FOR-SERVING, a host-deploy rule with no
 #: subject in this engine.
 #: Held at 45 on 2026-11-22: dev-lab 77ef8452 added SSH-HOST-KEY-DECLARED (no ssh endpoint is declared here),
@@ -190,7 +198,9 @@ _ABSENT: Final = frozenset({
 #: Raised to 66 on 2026-12-01: the py314 relock added the nine rules named in the set's last block.
 #: Raised to 70 for the four named task-ledger rules gained with 865e22da; not for existing rules.
 #: Raised to 77 for the seven seat-workflow rules gained with the cargo-producer relock; not for existing rules.
-_ABSENT_CEILING: Final = 77
+#: Raised to 81 on 2026-12-14 (user ruling D118) for the four rules gained with the current-kit relock; the fifth,
+#: NATIVE-WHEELS-DECLARED, is adopted above.
+_ABSENT_CEILING: Final = 81
 
 
 def test_every_rule_is_enforced_or_declared_absent() -> None:

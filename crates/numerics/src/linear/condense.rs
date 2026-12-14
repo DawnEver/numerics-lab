@@ -5,7 +5,8 @@
 //! A block is row-major `(k + nb)^2` over `(boundary, interior)`:
 //! `S = J_nn - J_nb J_bb^-1 J_bn`, `y = J_bb^-1 rhs_b`, interior step `y - Z dv` with `Z = J_bb^-1 J_bn`.
 //!
-//! Generic block static condensation kernel for coupled linear/Newton steps.
+//! Moved here from a downstream consumer's `hamilton_sdm` crate (a74923ef38) on 2026-11-19: nothing in it is
+//! a subdomain method's own; it is the generic kernel the SDM Newton step calls.
 
 // The kernels index as the dense formulas read (`j[r * size + c]`), so a reviewer reads one against the other.
 #![allow(clippy::needless_range_loop)]
@@ -15,6 +16,7 @@ use faer::linalg::matmul::matmul;
 use faer::linalg::triangular_solve::{
     solve_unit_lower_triangular_in_place, solve_upper_triangular_in_place,
 };
+use faer::Spec;
 use faer::{Accum, Mat, MatMut, MatRef, Par};
 use rayon::prelude::*;
 
@@ -39,6 +41,7 @@ impl Condensed {
 
     /// Factors one row-major `(k + nb)^2` Jacobian block and returns it with its row-major `(k, k)` Schur
     /// complement `J_nn - J_nb J_bb^-1 J_bn`.
+    #[must_use]
     pub fn new(j: &[f64], k: usize, nb: usize) -> (Self, Vec<f64>) {
         let size = k + nb;
         let at = |r: usize, c: usize| j[r * size + c];
@@ -51,7 +54,7 @@ impl Condensed {
                 nb,
                 nb,
                 Par::Seq,
-                Default::default(),
+                Spec::default(),
             ));
             lu_in_place(
                 lu.as_mut(),
@@ -59,7 +62,7 @@ impl Condensed {
                 &mut bwd,
                 Par::Seq,
                 MemStack::new(&mut buf),
-                Default::default(),
+                Spec::default(),
             );
         }
         let j_nb = Mat::from_fn(k, nb, |r, c| at(r, k + c));
@@ -98,6 +101,12 @@ pub struct CondensedCells {
 impl CondensedCells {
     /// Condenses every row-major block of `j` (`sizes[e] = (k, nb)`, blocks concatenated) in parallel;
     /// returns the cells and the concatenated `(k, k)` Schur complements.
+    ///
+    /// # Errors
+    /// When `j.len()` is not the total of the blocks `(k + nb)^2`.
+    ///
+    /// # Panics
+    /// Never: every `unwrap` reads a non-empty offset table.
     pub fn new(j: &[f64], sizes: &[(usize, usize)]) -> Result<(Self, Vec<f64>), String> {
         let mut off = vec![0usize];
         for (k, nb) in sizes {
@@ -134,6 +143,7 @@ impl CondensedCells {
     }
 
     /// `(y, J_nb y)`: every cell's `y = J_bb^-1 rhs_b` and its nodal correction.
+    #[must_use]
     pub fn eliminate(&self, rhs_b: &[f64]) -> (Vec<f64>, Vec<f64>) {
         let parts: Vec<(Vec<f64>, Vec<f64>)> = self
             .cells
@@ -166,6 +176,7 @@ impl CondensedCells {
     }
 
     /// Every cell's bubble step `y - Z dv` from its nodal step `dv` (`(k,)` per cell).
+    #[must_use]
     pub fn recover(&self, y: &[f64], dv: &[f64]) -> Vec<f64> {
         let parts: Vec<Vec<f64>> = self
             .cells
@@ -190,6 +201,12 @@ impl CondensedCells {
 }
 
 /// `K_e u_e` for every row-major square block of `k` (sizes `m_e`, blocks and vectors concatenated).
+///
+/// # Errors
+/// When `k` or `u` does not match the total of `sizes`.
+///
+/// # Panics
+/// Never: every `unwrap` reads a non-empty offset table.
 pub fn block_matvec(k: &[f64], sizes: &[usize], u: &[f64]) -> Result<Vec<f64>, String> {
     let off_b = offsets_of(sizes.iter().map(|m| m * m));
     let off_v = offsets_of(sizes.iter().copied());
@@ -207,7 +224,7 @@ pub fn block_matvec(k: &[f64], sizes: &[usize], u: &[f64]) -> Result<Vec<f64>, S
         .enumerate()
         .map(|(e, &m)| {
             let mut out = vec![0.0; m];
-            // dense matrix-matrix product without transpose options
+            // the downstream `gemm(.., add = false)` this replaces, without its transpose options
             matmul(
                 MatMut::from_row_major_slice_mut(&mut out, m, 1),
                 Accum::Replace,

@@ -9,7 +9,10 @@ fn value(coefficients: &[f64], x: f64) -> f64 {
         .fold(0.0, |value, c| value * x + c)
 }
 
-#[allow(clippy::float_cmp, clippy::cast_precision_loss)] // bisection stops on exact float exhaustion; degree <= 4
+#[allow(clippy::float_cmp, clippy::cast_precision_loss)]
+// bisection stops on exact float exhaustion; degree <= 4
+// `f64::midpoint` rounds differently near overflow; the written form keeps the numerics.
+#[allow(clippy::manual_midpoint)]
 fn real_roots(coefficients: &[f64]) -> Vec<f64> {
     let Some(degree) = coefficients.iter().rposition(|&x| x != 0.0) else {
         return Vec::new();

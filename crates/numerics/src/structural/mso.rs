@@ -533,7 +533,7 @@ mod tests {
             // Minimality: dropping any single equation leaves no overdetermined part.
             for &eq in mso {
                 let smaller: Vec<usize> = mso.iter().copied().filter(|&r| r != eq).collect();
-                assert!(overdetermined_rows(&graph, &smaller).is_empty());
+                assert_eq!(overdetermined_rows(&graph, &smaller), Vec::<usize>::new());
             }
         }
         // Explicit cap refuses once more than max_sets MSO sets are encountered.
@@ -551,9 +551,15 @@ mod tests {
     #[test]
     fn mso_sets_returns_empty_for_square_and_underdetermined_models() {
         let square = Bipartite::from_incidence(2, 2, &[0, 1], &[0, 1]).expect("valid");
-        assert!(mso_sets(&square, None).expect("valid").is_empty());
+        assert_eq!(
+            mso_sets(&square, None).expect("valid"),
+            Vec::<Vec<usize>>::new()
+        );
         let under = Bipartite::from_incidence(1, 2, &[0, 0], &[0, 1]).expect("valid");
-        assert!(mso_sets(&under, None).expect("valid").is_empty());
+        assert_eq!(
+            mso_sets(&under, None).expect("valid"),
+            Vec::<Vec<usize>>::new()
+        );
     }
 
     #[test]
