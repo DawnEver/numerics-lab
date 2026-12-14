@@ -2,6 +2,7 @@
 //! how do two scattered result grids compare once on one grid?
 //!
 //! * [`finite_sum`]: an order-independent, range-safe sum of finite binary64 terms.
+//! * [`normal_quantile`]: the inverse standard-normal CDF, with direct access to small lower-tail probabilities.
 //! * [`peak_relative_error`] and [`windowed_peak_relative_error`]: reference-peak normalized errors.
 //! * [`settledness`]: per-cycle ripple and midpoint drift, block drift, midpoint shape, the sweep of
 //!   windows and its verdict -- has a periodic signal stopped carrying its startup transient?
@@ -40,6 +41,93 @@ impl fmt::Display for StatisticsError {
 }
 
 impl std::error::Error for StatisticsError {}
+
+/// Inverse cumulative distribution function of a standard normal variate (Acklam rational approximation).
+///
+/// For lower-tail work pass the small probability directly: for the upper tail of size `q`,
+/// negate `normal_quantile(q)` instead of subtracting `q` from one before taking a quantile.
+///
+/// # Errors
+/// [`StatisticsError::Input`] if `p` is not strictly between zero and one.
+pub fn normal_quantile(p: f64) -> Result<f64, StatisticsError> {
+    if !(p > 0.0 && p < 1.0) {
+        return Err(StatisticsError::Input(format!(
+            "normal quantile probability {p} must lie strictly inside (0, 1)"
+        )));
+    }
+    const A: [f64; 6] = [
+        -3.969_683_028_665_376e1,
+        2.209_460_984_245_205e2,
+        -2.759_285_104_469_687e2,
+        1.383_577_518_672_69e2,
+        -3.066_479_806_614_716e1,
+        2.506_628_277_459_239,
+    ];
+    const B: [f64; 5] = [
+        -5.447_609_879_822_406e1,
+        1.615_858_368_580_409e2,
+        -1.556_989_798_598_866e2,
+        6.680_131_188_771_972e1,
+        -1.328_068_155_288_572e1,
+    ];
+    const C: [f64; 6] = [
+        -7.784_894_002_430_293e-3,
+        -3.223_964_580_411_365e-1,
+        -2.400_758_277_161_838,
+        -2.549_732_539_343_734,
+        4.374_664_141_464_968,
+        2.938_163_982_698_783,
+    ];
+    const D: [f64; 4] = [
+        7.784_695_709_041_462e-3,
+        3.224_671_290_700_398e-1,
+        2.445_134_137_142_996,
+        3.754_408_661_907_416,
+    ];
+    const LOW: f64 = 0.024_25;
+    let tail = |q: f64| {
+        let t = (-2.0 * q.ln()).sqrt();
+        (((((C[0] * t + C[1]) * t + C[2]) * t + C[3]) * t + C[4]) * t + C[5])
+            / ((((D[0] * t + D[1]) * t + D[2]) * t + D[3]) * t + 1.0)
+    };
+    let quantile = if p < LOW {
+        tail(p)
+    } else if p > 1.0 - LOW {
+        -tail(1.0 - p)
+    } else {
+        let q = p - 0.5;
+        let r = q * q;
+        (((((A[0] * r + A[1]) * r + A[2]) * r + A[3]) * r + A[4]) * r + A[5]) * q
+            / (((((B[0] * r + B[1]) * r + B[2]) * r + B[3]) * r + B[4]) * r + 1.0)
+    };
+    Ok(quantile)
+}
+
+#[cfg(test)]
+mod normal_quantile_tests {
+    use super::normal_quantile;
+
+    #[test]
+    fn central_and_tail_quantiles_match_reference_values() {
+        for (p, expected) in [
+            (0.5, 0.0),
+            (0.025, -1.959_963_984_540_054),
+            (0.975, 1.959_963_984_540_054),
+            (1.0e-12, -7.034_483_825_301_131),
+        ] {
+            let actual = normal_quantile(p).unwrap();
+            assert!((actual - expected).abs() < 1.0e-8, "{p}: {actual}");
+        }
+        assert!(normal_quantile(f64::from_bits(1)).unwrap().is_finite());
+    }
+
+    #[test]
+    fn endpoints_and_nonprobabilities_are_refused() {
+        for p in [0.0, 1.0, -0.1, 1.1, f64::NAN, f64::INFINITY] {
+            assert!(normal_quantile(p).is_err(), "{p}");
+        }
+    }
+}
 
 pub(crate) fn check_series(
     times: &[f64],
