@@ -23,9 +23,11 @@ pub mod nonlinear;
 #[cfg(feature = "threaded")]
 pub mod parallel;
 pub mod quadrature;
+pub mod real;
 pub mod refinement;
 #[cfg(feature = "threaded")]
 pub mod sparse;
+pub mod special;
 pub mod spectral;
 pub mod statistics;
 pub mod structural;
