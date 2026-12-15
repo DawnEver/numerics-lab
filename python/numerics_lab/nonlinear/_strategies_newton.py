@@ -12,7 +12,7 @@ import numpy as np
 import scipy.sparse as sp
 from scipy.sparse.linalg import LinearOperator, aslinearoperator, gmres, splu
 
-from numerics_lab.line_search import TrialNotEvaluable, backtracking, sufficient_decrease
+from numerics_lab.line_search import TrialNotEvaluable, backtracking, directional_line_search, sufficient_decrease
 from numerics_lab.linear import make_preconditioner, reject_nonfinite_solution
 from numerics_lab.linear.native_direct import native_factor
 from numerics_lab.nonlinear._seam import (
@@ -46,6 +46,7 @@ __all__ = [
     'ContinuationStrategy',
     'HeldFactorNewtonStrategy',
     'ModifiedNewtonStrategy',
+    'NewtonDirectionalStrategy',
     'NewtonKrylovStrategy',
     'NewtonLineSearchStrategy',
     'NewtonStrategy',
@@ -170,7 +171,7 @@ class NewtonStrategy:
             return lambda rhs: system.solve_system(jac, rhs)
         return lambda rhs: reject_nonfinite_solution(lu.solve(np.asarray(rhs, dtype=float)), self.name)
 
-    def _search(self, system: NonlinearSystem, x: np.ndarray, dx: np.ndarray, r_norm: float):
+    def _search(self, system: NonlinearSystem, x: np.ndarray, dx: np.ndarray, r_norm: float, r: np.ndarray):
         """The Armijo backtracking along ``dx`` on the residual norm: ``(lam, accepted, trial, trial_state, trial_norm, full_step)``.
 
         The merit is ``||r(x + lam dx)||``, whose slope along an exact Newton step is ``-||r(x)||``.
@@ -231,18 +232,19 @@ class NewtonStrategy:
             fresh = held is None or self.refactor_every is None or age >= self.refactor_every or stale
             if fresh:
                 held, age, stale = self._held_solver(system, x, state), 0, False
-            rhs = -system.residual(x, state)
+            r = system.residual(x, state)
+            rhs = -r
             assert held is not None  # the first iteration and every stale factor refresh above
             dx = held(rhs)
             x_prev = x
-            lam, accepted, trial, trial_state, trial_norm, full_step = self._search(system, x, dx, r_norm)
+            lam, accepted, trial, trial_state, trial_norm, full_step = self._search(system, x, dx, r_norm, r)
             if not fresh and not (accepted and lam == 1.0):
                 # A HELD FACTOR THAT NEEDS A LINE SEARCH IS NO LONGER A NEWTON MODEL of this iterate:
                 # refresh here and retake the step, rather than march a stale direction (the failure
                 # the legacy energy-stopped modified variant never guarded against).
                 held, age = self._held_solver(system, x, state), 0
                 dx = held(rhs)
-                lam, accepted, trial, trial_state, trial_norm, full_step = self._search(system, x, dx, r_norm)
+                lam, accepted, trial, trial_state, trial_norm, full_step = self._search(system, x, dx, r_norm, r)
             age += 1
             if not accepted:
                 trial, trial_state, trial_norm = full_step
@@ -474,6 +476,43 @@ class NewtonLineSearchStrategy(NewtonStrategy):
     """
 
     name = 'newton-linesearch'
+
+
+class NewtonDirectionalStrategy(NewtonStrategy):
+    """Full Newton whose step length minimizes the ENERGY along the Newton direction -- ``newton-directional``.
+
+    PROPOSED. The same loop, tangent, stop rule and bar as :class:`NewtonStrategy`; only the merit
+    differs. ``newton`` judges a trial by the free-DOF residual NORM (Armijo); this one by the
+    slope of the potential along the step, ``phi'(s) = r(x + s dx) . dx``, through
+    :func:`numerics_lab.line_search.directional_line_search`. For a residual that is the gradient of
+    a convex potential (a magnetostatic step with a monotone B-H law) the norm is not a merit of the
+    problem: measured on a saturating SynRM sector, the Armijo search accepted steps of 0.002-0.031
+    every iteration and 50 iterations took the residual only 16.6 -> 9.22. The energy slope accepts
+    the full step whenever it does not overshoot the line minimum, so a convex problem keeps
+    Newton's step. A residual that is not a gradient has no such potential; choose ``newton`` there.
+    """
+
+    name = 'newton-directional'
+
+    def _search(self, system: NonlinearSystem, x: np.ndarray, dx: np.ndarray, r_norm: float, r: np.ndarray):
+        """The energy-slope search along ``dx``: ``(lam, accepted, trial, trial_state, trial_norm, full_step)``.
+
+        Always accepted: the search returns an evaluated point on the segment, or raises the last
+        :class:`TrialNotEvaluable` when no trial evaluates.
+        """
+
+        def residual_at(point: np.ndarray) -> np.ndarray:
+            return system.residual(point, system.assemble(point))
+
+        trial = directional_line_search(residual_at, x, dx, r)
+        # RE-ASSEMBLED at the returned point: the search's last assembly may be another trial, and an
+        # equation may keep per-element state from its latest assembly.
+        trial_state = system.assemble(trial)
+        trial_norm = _free_residual_norm(system, trial, trial_state)
+        denominator = float(np.dot(dx, dx))
+        lam = float(np.dot(trial - x, dx)) / denominator if denominator > 0.0 else 1.0
+        found = (trial, trial_state, trial_norm)
+        return lam, True, trial, trial_state, trial_norm, found
 
 
 #: How many iterations one held tangent factor serves before it is refreshed regardless. Chosen

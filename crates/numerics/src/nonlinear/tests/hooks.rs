@@ -85,10 +85,11 @@ fn overshooting() -> Synth {
     sys
 }
 
-const LINE_SEARCHED: [&str; 4] = [
+const LINE_SEARCHED: [&str; 5] = [
     "newton",
     "newton-linesearch",
     "newton-held-factor",
+    "newton-directional",
     "modified-newton",
 ];
 
