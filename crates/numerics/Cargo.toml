@@ -35,10 +35,6 @@ name = "amg"
 required-features = ["threaded"]
 
 [[test]]
-name = "bessel_complex"
-required-features = ["threaded"]
-
-[[test]]
 name = "condense"
 required-features = ["threaded"]
 

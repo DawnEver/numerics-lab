@@ -3,7 +3,7 @@
 //! Two fixtures. (1) `r(x) = cbrt(x - c)`, the gradient of the convex potential
 //! `W(x) = 3/4 |x - c|^(4/3)`: its Newton step from any point lands at `x - 3 (x - c)`, three times
 //! past the line minimum, so the residual-norm Armijo search halves every step and the iteration
-//! crawls at a contraction of 1/2 -- the measured shape of a saturating SynRM sector, where the
+//! crawls at a contraction of 1/2 -- the measured shape of a saturating nonlinear system, where the
 //! search accepted 0.002-0.031 of each step. The energy slope finds the line minimum (`s = 1/3`)
 //! and lands on the root. (2) A stiffening reluctivity `r(x) = (1 + k x^2) x - b` (k = 0: linear):
 //! a linear law takes the whole Newton step onto the root.
@@ -25,7 +25,6 @@ impl Stiffening {
             alphas: Vec::new(),
         }
     }
-
 }
 
 impl NonlinearSystem for Stiffening {
@@ -52,16 +51,14 @@ impl NonlinearSystem for Stiffening {
 
     fn solve_linear(&mut self, state: &StateOf<Self>) -> Result<Vec<f64>, NonlinearError> {
         let x = state.payload.as_ref().expect("set by assemble");
-        Ok(x
-            .iter()
+        Ok(x.iter()
             .zip(&self.b)
             .map(|(&v, &b)| b / (1.0 + self.k * v * v))
             .collect())
     }
 
     fn residual(&mut self, x: &[f64], _state: &StateOf<Self>) -> Result<Vec<f64>, NonlinearError> {
-        Ok(x
-            .iter()
+        Ok(x.iter()
             .zip(&self.b)
             .map(|(&v, &b)| (1.0 + self.k * v * v) * v - b)
             .collect())
@@ -72,7 +69,9 @@ impl NonlinearSystem for Stiffening {
         x: &[f64],
         _state: &StateOf<Self>,
     ) -> Result<Option<Self::Matrix>, NonlinearError> {
-        Ok(Some(x.iter().map(|&v| 1.0 + 3.0 * self.k * v * v).collect()))
+        Ok(Some(
+            x.iter().map(|&v| 1.0 + 3.0 * self.k * v * v).collect(),
+        ))
     }
 
     fn solve_system(
@@ -87,7 +86,6 @@ impl NonlinearSystem for Stiffening {
         self.alphas.push(alpha);
     }
 }
-
 
 /// `r_i(x) = cbrt(x_i - c_i)`, tangent `diag(|x_i - c_i|^(-2/3) / 3)`.
 struct Overshooting {
@@ -121,7 +119,10 @@ impl NonlinearSystem for Overshooting {
     }
 
     fn residual(&mut self, x: &[f64], _state: &StateOf<Self>) -> Result<Vec<f64>, NonlinearError> {
-        Ok(x.iter().zip(&self.c).map(|(&v, &c)| (v - c).cbrt()).collect())
+        Ok(x.iter()
+            .zip(&self.c)
+            .map(|(&v, &c)| (v - c).cbrt())
+            .collect())
     }
 
     fn tangent(
@@ -187,7 +188,10 @@ fn on_a_linear_law_the_first_directional_step_is_the_whole_newton_step_onto_the_
     let mut sys = Stiffening::new(0.0, vec![3.0, -2.0]);
     let res = get_strategy::<Stiffening>(Some("newton-directional"))
         .unwrap()
-        .solve(&mut sys, &SolveOptions::for_strategy("newton-directional", 1).unwrap())
+        .solve(
+            &mut sys,
+            &SolveOptions::for_strategy("newton-directional", 1).unwrap(),
+        )
         .unwrap();
     assert_eq!(res.iterations, 1);
     assert_eq!(sys.alphas, vec![1.0]);

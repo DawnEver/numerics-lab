@@ -486,7 +486,7 @@ class NewtonDirectionalStrategy(NewtonStrategy):
     slope of the potential along the step, ``phi'(s) = r(x + s dx) . dx``, through
     :func:`numerics_lab.line_search.directional_line_search`. For a residual that is the gradient of
     a convex potential (a magnetostatic step with a monotone B-H law) the norm is not a merit of the
-    problem: measured on a saturating SynRM sector, the Armijo search accepted steps of 0.002-0.031
+    problem: measured on a saturating nonlinear system, the Armijo search accepted steps of 0.002-0.031
     every iteration and 50 iterations took the residual only 16.6 -> 9.22. The energy slope accepts
     the full step whenever it does not overshoot the line minimum, so a convex problem keeps
     Newton's step. A residual that is not a gradient has no such potential; choose ``newton`` there.

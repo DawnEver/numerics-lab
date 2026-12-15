@@ -3,7 +3,7 @@
 The fixture is ``r(x) = cbrt(x - c)``, the gradient of the convex potential ``W = 3/4 |x - c|^(4/3)``.
 Its Newton step from any point lands at ``x - 3 (x - c)``, three times past the line minimum, so the
 residual-norm Armijo search of ``newton`` halves every step and the iteration crawls at a
-contraction of 1/2 -- the shape measured on a saturating SynRM sector, where the search accepted
+contraction of 1/2 -- the shape measured on a saturating nonlinear system, where the search accepted
 0.002-0.031 of each step. The energy slope ``r(x + s dx) . dx`` finds the line minimum instead. The
 Rust port carries the same two tests (``crates/numerics/src/nonlinear/tests/directional.rs``).
 """

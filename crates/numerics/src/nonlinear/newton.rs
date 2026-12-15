@@ -371,7 +371,8 @@ impl NewtonStrategy {
                     .as_mut()
                     .expect("refreshed above")
                     .solve(system, &rhs)?;
-                (lam, accepted, full_trial, full_norm) = self.search(system, &x, &dx, r_norm, &r)?;
+                (lam, accepted, full_trial, full_norm) =
+                    self.search(system, &x, &dx, r_norm, &r)?;
             }
             age += 1;
             let (next, next_state, next_norm) = if let Some(hit) = accepted {
@@ -653,7 +654,7 @@ impl<S: NonlinearSystem> IterationStrategy<S> for NewtonLineSearchStrategy {
 /// The registry name `newton-directional` (PROPOSED): [`NewtonStrategy`] searching its step by the
 /// ENERGY slope along the Newton direction instead of the residual norm. For a residual that is the
 /// gradient of a convex potential (a magnetostatic step with a monotone B-H law) the norm is not a
-/// merit of the problem: measured on a saturating SynRM sector, the Armijo search accepted steps of
+/// merit of the problem: measured on a saturating nonlinear system, the Armijo search accepted steps of
 /// 0.002-0.031 every iteration. Same loop, tangent, stop rule and bar. Mirrors the Python
 /// `NewtonDirectionalStrategy`.
 #[derive(Debug, Clone, Copy)]

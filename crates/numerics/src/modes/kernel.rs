@@ -25,7 +25,7 @@ pub fn floating_components(
     arity: usize,
     pins: &[usize],
 ) -> Result<(Vec<Option<usize>>, usize), ModesError> {
-    if arity == 0 || cells.len() % arity != 0 {
+    if arity == 0 || !cells.len().is_multiple_of(arity) {
         return Err(ModesError::Invalid(
             "cell incidence needs nonempty rows of a fixed width",
         ));

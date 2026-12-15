@@ -310,7 +310,7 @@ mod tests {
     #![allow(clippy::many_single_char_names)] // the references' own names
 
     use super::{invert, pullback, ChartError, ChartShape, Jets, Orientation, PullbackOptions};
-    use crate::interp::{KnotKind, KnotVector};
+    use crate::interp::{BSplineBasis, KnotKind};
 
     #[test]
     fn the_pivot_keeps_the_signed_volume_and_the_inverse() {
@@ -383,7 +383,7 @@ mod tests {
 
     #[test]
     fn a_bilinear_chart_onto_a_rectangle_has_the_constant_area_determinant() {
-        let k = KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0]).unwrap();
+        let k = BSplineBasis::new(1, vec![0.0, 0.0, 1.0, 1.0]).unwrap();
         let coords = [
             [0.0, 0.0, 0.0],
             [2.0, 0.0, 0.0],
@@ -392,8 +392,8 @@ mod tests {
         ];
         let (mut columns, mut gradients) = (Vec::new(), Vec::new());
         for (u, v) in [(0.25, 0.5), (0.9, 0.1)] {
-            let (_, nu) = k.basis_derivatives(u, 1).unwrap();
-            let (_, nv) = k.basis_derivatives(v, 1).unwrap();
+            let (_, nu) = k.eval_derivatives(u, 1).unwrap();
+            let (_, nv) = k.eval_derivatives(v, 1).unwrap();
             for b in 0..2 {
                 for a in 0..2 {
                     columns.push(a + 2 * b);
@@ -426,16 +426,16 @@ mod tests {
         // x(xi) = sum N_i(xi) x_i on uneven control positions, f(xi) = sum N_i(xi) c_i; the reference is the chain
         // rule on the same jets:
         // df/dx = f'/x', d2f/dx2 = (f'' - df/dx x'') / x'^2.
-        let k = KnotVector::of_kind(KnotKind::OpenUniform, 2, 5, 0.0, 1.0).unwrap();
+        let k = BSplineBasis::of_kind(KnotKind::OpenUniform, 2, 5, 0.0, 1.0).unwrap();
         let x = [0.0, 0.2, 0.7, 1.1, 2.0];
         let c = [1.0, -0.5, 0.3, 2.0, 0.4];
         let coords: Vec<[f64; 3]> = x.iter().map(|&x| [x, 0.0, 0.0]).collect();
         let params = [0.05, 0.4, 0.77];
         let (mut columns, mut grad, mut hess) = (Vec::new(), Vec::new(), Vec::new());
         for &u in &params {
-            let (span, d) = k.basis_derivatives(u, 2).unwrap();
+            let (first, d) = k.eval_derivatives(u, 2).unwrap();
             for j in 0..3 {
-                columns.push(span - 2 + j);
+                columns.push(first + j);
                 grad.push(d[1][j]);
                 hess.push(d[2][j]);
             }

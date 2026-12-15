@@ -366,6 +366,7 @@ fn rotate(work: &mut [f64], vectors: &mut [f64], n: usize, p: usize, q: usize) {
 }
 
 /// [`SymmetricEigenMethod::Tridiagonal`]: faer's self-adjoint eigensolve on the max-scaled lower triangle.
+#[cfg(feature = "threaded")]
 fn tridiagonal(matrix: &[f64], n: usize) -> Result<(Vec<f64>, Vec<f64>), String> {
     let largest = matrix.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
     let scale = if largest == 0.0 { 1.0 } else { largest };
@@ -390,6 +391,11 @@ fn tridiagonal(matrix: &[f64], n: usize) -> Result<(Vec<f64>, Vec<f64>), String>
         .flat_map(|i| order.iter().map(move |&k| u[(i, k)]))
         .collect();
     Ok((values, vectors))
+}
+
+#[cfg(not(feature = "threaded"))]
+fn tridiagonal(_matrix: &[f64], _n: usize) -> Result<(Vec<f64>, Vec<f64>), String> {
+    Err("UNSUPPORTED: SymmetricEigenMethod::Tridiagonal requires the `threaded` feature; select SymmetricEigenMethod::Jacobi for a thread-free build".into())
 }
 
 fn ordered(

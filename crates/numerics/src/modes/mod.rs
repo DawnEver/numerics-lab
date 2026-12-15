@@ -1286,8 +1286,10 @@ fn extract<R>(
         let mut projected = vec![0.0; width * width];
         for i in 0..width {
             for j in 0..=i {
-                projected[i * width + j] =
-                    0.5 * (dot(&basis[i].mx, &applied[j]) + dot(&basis[j].mx, &applied[i]));
+                projected[i * width + j] = f64::midpoint(
+                    dot(&basis[i].mx, &applied[j]),
+                    dot(&basis[j].mx, &applied[i]),
+                );
             }
         }
         let (values, coefficients) = lower_eigen(projected, width, opts)?;
