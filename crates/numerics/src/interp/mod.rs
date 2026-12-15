@@ -3,6 +3,7 @@
 //! * [`pchip_slopes`]: scipy `PchipInterpolator`'s knot slopes (Fritsch-Carlson interior, Moler's edge rule).
 //! * [`BSplineBasis`]: non-uniform B-spline and rational NURBS basis, arbitrary derivatives, Greville abscissae, and
 //!   Boehm knot insertion.
+//! * [`NurbsSurface`], [`chart`]: planar NURBS surface patches, geometric Jacobians, knot-span quadrature, and chart pullback.
 //! * [`periodic_basis`]: the periodic uniform B-spline basis and its slope on the integer knots.
 //! * [`RegularGrid`], [`BreakpointTable`]: N-D multilinear and 1-D jump-admitting table lookups.
 //! * [`PiecewisePoly`]: scipy `PPoly` in the local power basis -- evaluation, derivatives, exact antiderivative.
@@ -11,14 +12,16 @@
 
 pub mod bspline;
 pub mod lookup;
+pub mod nurbs;
 pub mod pchip;
 pub mod ppoly;
 pub mod uniform_bspline;
 
-pub use bspline::{BSplineBasis, BSplineError, KnotInsertion};
+pub use bspline::{BSplineBasis, BSplineError, KnotInsertion, KnotKind};
 pub use lookup::{
     Between, BreakpointTable, LookupError, OutOfRange, RegularGrid, Side, TableOrder,
 };
+pub use nurbs::{chart, NurbsError, NurbsSurface, PatchPoint, PatchQuadraturePoint};
 pub use pchip::pchip_slopes;
 pub use ppoly::PiecewisePoly;
 pub use uniform_bspline::periodic_basis;
