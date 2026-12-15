@@ -27,6 +27,7 @@ use std::fmt;
 mod budget;
 pub mod circle_root;
 mod convergence;
+mod gmin;
 pub mod illinois;
 #[cfg(feature = "dense_least_squares")]
 pub mod least_squares;
@@ -43,6 +44,7 @@ pub use convergence::{
     energy_error_pct, has_converged, has_converged_residual, increment_ratio, norm, state_settled,
     ConvergenceMeasure, IncrementTrend, StagnationWatch, INCREMENT_RISE_STEPS,
 };
+pub use gmin::{GminAnchor, GminScale, GminSteppingStrategy, ShuntedUnknowns};
 pub use local::{local_change, newton_linear_tolerance, LocalFields};
 pub use newton::{
     ContinuationStrategy, HeldFactorNewtonStrategy, ModifiedNewtonStrategy,
@@ -155,10 +157,11 @@ pub const STAGNATION_MAX_MIN_RATIO: f64 = 2.0;
 pub const DEFAULT_SOLVE_BUDGET_S: f64 = 500.0;
 
 /// The registry's spellings, in one place so the resolver and its error cannot drift.
-pub const KNOWN_STRATEGIES: [&str; 14] = [
+pub const KNOWN_STRATEGIES: [&str; 15] = [
     "anderson",
     "bfgs",
     "continuation",
+    "gmin-stepping",
     "l-bfgs",
     "modified-newton",
     "newton",
@@ -198,6 +201,22 @@ pub enum NonlinearError {
     UnknownStrategy { name: String },
     /// The equation cannot rescale its source (the `continuation` degradation path).
     SourceNotScalable,
+    /// A continuation (`gmin-stepping`) converged down to `reached` but its step to `attempted`
+    /// failed after `halvings` step halvings; `reached` is `None` when not even the first
+    /// (largest) parameter converged, and `cause` is the failed sub-solve's own refusal.
+    ContinuationStalled {
+        strategy: &'static str,
+        reached: Option<f64>,
+        attempted: f64,
+        halvings: usize,
+        cause: String,
+    },
+    /// A strategy option outside its domain.
+    InvalidOption {
+        strategy: &'static str,
+        option: &'static str,
+        detail: String,
+    },
     /// Vectors of disagreeing length crossed the seam.
     ShapeMismatch { expected: usize, got: usize },
     /// The equation refused for a reason only it can name.
@@ -240,6 +259,29 @@ impl fmt::Display for NonlinearError {
                 "this equation cannot rescale its source; 'continuation' degrades to a single \
                  full-source inner solve"
             ),
+            Self::ContinuationStalled {
+                strategy,
+                reached,
+                attempted,
+                halvings,
+                cause,
+            } => {
+                match reached {
+                    Some(g) => write!(f, "'{strategy}' converged down to {g:e}")?,
+                    None => write!(f, "'{strategy}' converged at no parameter")?,
+                }
+                write!(
+                    f,
+                    "; the step to {attempted:e} failed after {halvings} step halving(s): {cause}. \
+                     Start from a larger value, reduce by a smaller factor, allow more halvings, \
+                     or seed the solve nearer the solution (SolveOptions::seed)"
+                )
+            }
+            Self::InvalidOption {
+                strategy,
+                option,
+                detail,
+            } => write!(f, "'{strategy}' option {option}: {detail}"),
             Self::ShapeMismatch { expected, got } => {
                 write!(f, "expected a vector of length {expected}; got {got}")
             }
@@ -505,6 +547,40 @@ pub trait NonlinearSystem: Sized {
         Err(NonlinearError::SourceNotScalable)
     }
 
+    /// `matrix + g * sum_{i in unknowns} e_i e_i^T`: the tangent half of the diagonal shunt
+    /// [`GminSteppingStrategy`] adds (the residual half it adds itself). `matrix` is whatever
+    /// [`Self::tangent`] returned; a `crate::sparse::Csr` tangent answers with
+    /// `Csr::with_diagonal_added`.
+    ///
+    /// # Errors
+    /// [`NonlinearError::UnsupportedSystem`] (the default) when the equation cannot shift its
+    /// opaque tangent's diagonal.
+    fn shift_tangent_diagonal(
+        &mut self,
+        _matrix: Self::Matrix,
+        _unknowns: &[usize],
+        _g: f64,
+    ) -> Result<Self::Matrix, NonlinearError> {
+        Err(NonlinearError::UnsupportedSystem {
+            strategy: "gmin-stepping",
+            need: "NonlinearSystem::shift_tangent_diagonal (add g to the tangent's diagonal on \
+                   the shunted unknowns; a Csr tangent answers with Csr::with_diagonal_added)"
+                .to_owned(),
+        })
+    }
+
+    /// The tangent's main diagonal, `None` (the default) when the equation does not report it.
+    /// [`GminScale::TangentDiagonal`] reads it once, at the seed, to scale its conductances.
+    ///
+    /// # Errors
+    /// As [`Self::assemble`].
+    fn tangent_diagonal(
+        &mut self,
+        _matrix: &Self::Matrix,
+    ) -> Result<Option<Vec<f64>>, NonlinearError> {
+        Ok(None)
+    }
+
     /// Whether this system exposes the raw pre-fold pair `coefficient-damped` needs.
     ///
     /// Asked as DATA rather than discovered as a failure: the Python's iteration-method matrix
@@ -733,6 +809,7 @@ pub fn get_strategy<S: NonlinearSystem + 'static>(
         "newton-held-factor" => Box::new(HeldFactorNewtonStrategy::default()),
         "newton-krylov" => Box::new(NewtonKrylovStrategy::default()),
         "continuation" => Box::new(ContinuationStrategy::<S>::default()),
+        "gmin-stepping" => Box::new(GminSteppingStrategy::default()),
         _ => {
             return Err(NonlinearError::UnknownStrategy {
                 name: name.to_owned(),

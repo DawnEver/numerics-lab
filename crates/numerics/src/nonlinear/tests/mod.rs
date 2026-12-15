@@ -180,6 +180,25 @@ impl NonlinearSystem for Synth {
         Ok(self.tangent_diag.clone())
     }
 
+    fn shift_tangent_diagonal(
+        &mut self,
+        mut matrix: Self::Matrix,
+        unknowns: &[usize],
+        g: f64,
+    ) -> Result<Self::Matrix, NonlinearError> {
+        for &i in unknowns {
+            matrix[i] += g;
+        }
+        Ok(matrix)
+    }
+
+    fn tangent_diagonal(
+        &mut self,
+        matrix: &Self::Matrix,
+    ) -> Result<Option<Vec<f64>>, NonlinearError> {
+        Ok(Some(matrix.clone()))
+    }
+
     fn factorize(&mut self, matrix: &Self::Matrix) -> Result<Option<Factor>, NonlinearError> {
         if !self.holds_factor {
             return Ok(None);
@@ -336,6 +355,7 @@ fn the_newton_family_declares_the_residual_stop_and_every_other_strategy_the_ene
     assert_eq!(
         residual,
         [
+            "gmin-stepping",
             "newton",
             "newton-directional",
             "newton-held-factor",
@@ -374,6 +394,7 @@ fn the_default_bar_is_newton_rtol_for_a_residual_stop_and_the_fixed_point_one_ot
 }
 
 mod directional;
+mod gmin;
 mod hooks;
 mod local;
 mod regressions;

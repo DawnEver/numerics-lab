@@ -28,11 +28,27 @@ fn a_state_change_above_the_bar_blocks_every_strategy_from_converging() {
     for name in strategies() {
         let mut sys = affine();
         sys.state_change = Box::new(|_| 1.0);
-        let res = run(name, &mut sys, 60).unwrap();
-        assert!(
-            !res.converged,
-            "{name} converged while its state still moved"
-        );
+        // A continuation REFUSES a sub-solve that does not converge, naming where it stalled.
+        match run(name, &mut sys, 60) {
+            Ok(res) => assert!(
+                !res.converged,
+                "{name} converged while its state still moved"
+            ),
+            Err(err) => assert!(
+                matches!(err, NonlinearError::ContinuationStalled { .. }),
+                "{name}: {err:?}"
+            ),
+        }
+    }
+}
+
+/// The refusal of a search with no evaluable trial: the bare one, or a continuation's stall whose
+/// cause is it.
+fn refuses_unevaluable(err: &NonlinearError) -> bool {
+    match err {
+        NonlinearError::TrialNotEvaluable(_) => true,
+        NonlinearError::ContinuationStalled { cause, .. } => cause.contains("cannot be evaluated"),
+        _ => false,
     }
 }
 
@@ -85,6 +101,11 @@ fn overshooting() -> Synth {
     sys
 }
 
+/// Gmin stepping runs a line-searched Newton, but the shrink test's fixture is not its case: its
+/// tangent is 2x off, so the shunt `g` tips the Armijo test into accepting the overshoot and the
+/// sub-solve oscillates. It still refuses a search with no evaluable trial, wrapped in its stall.
+const GMIN: &str = "gmin-stepping";
+
 const LINE_SEARCHED: [&str; 5] = [
     "newton",
     "newton-linesearch",
@@ -116,14 +137,11 @@ fn an_unevaluable_trial_is_actually_hit() {
 
 #[test]
 fn a_line_search_with_no_evaluable_trial_refuses() {
-    for name in LINE_SEARCHED {
+    for name in LINE_SEARCHED.into_iter().chain([GMIN]) {
         let mut sys = overshooting();
         sys.unevaluable = Box::new(|x| x[0] > 1e-300);
         let err = run(name, &mut sys, 50).unwrap_err();
-        assert!(
-            matches!(err, NonlinearError::TrialNotEvaluable(_)),
-            "{name}: {err:?}"
-        );
+        assert!(refuses_unevaluable(&err), "{name}: {err:?}");
     }
 }
 
@@ -131,7 +149,7 @@ fn a_line_search_with_no_evaluable_trial_refuses() {
 fn a_strategy_without_a_line_search_aborts_on_an_unevaluable_trial() {
     for name in strategies()
         .into_iter()
-        .filter(|n| !LINE_SEARCHED.contains(n))
+        .filter(|n| !LINE_SEARCHED.contains(n) && *n != GMIN)
     {
         let mut sys = overshooting();
         sys.unevaluable = Box::new(|x| x[0] > 0.5);
