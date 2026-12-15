@@ -20,7 +20,7 @@ _PINS = {
     GOLDENS / 'linear_complex.jsonl': 'e97b6197a88e43820de4081e62fece71993c58aa632a32ccecd7cc5f432f070c',
     GOLDENS / 'linear.jsonl': 'a6b1ae6dabeb5a97073687c9ff267c39581fec2869e15962348d3d2cb55108d6',
     GOLDENS / 'nnls.jsonl': '689b375758e6b60490d72185a36657119778ce222d39f1a14387fb75b6d239a1',
-    GOLDENS / 'nonlinear.jsonl': '694648ad615c7635f26e2064b3e7678adbfb15b90a83bdcd002684870ce95726',
+    GOLDENS / 'nonlinear.jsonl': '495c578ec6586447f2764040b9eee8e7d7ea7c06599842cedb96ed208743d7c0',
     _FIXTURE: '0869ba6fba4233f3f74c57d3d918868915e173a5ce494f4e76b54b7adb6ed928',
 }
 
