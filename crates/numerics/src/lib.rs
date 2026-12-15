@@ -19,6 +19,7 @@ pub mod linear;
 pub mod lti;
 #[cfg(feature = "threaded")]
 pub mod marching;
+pub mod modes;
 pub mod nonlinear;
 #[cfg(feature = "threaded")]
 pub mod parallel;

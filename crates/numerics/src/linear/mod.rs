@@ -37,10 +37,12 @@ pub mod condense;
 pub mod congruence;
 pub mod constrained;
 pub mod direct;
+pub mod harmonic;
 pub mod hmatrix;
 pub mod krylov;
 pub mod nnls;
 pub mod precond;
+pub mod refine;
 pub mod subspace_correction;
 
 #[cfg(test)]

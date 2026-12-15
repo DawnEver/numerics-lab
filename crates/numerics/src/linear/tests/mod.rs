@@ -11,11 +11,13 @@
 mod complex;
 mod direct;
 mod fixed_values;
+mod harmonic;
 mod iccg;
 mod krylov;
 mod master_slave;
 mod pin_rows;
 mod precond;
+mod refine;
 mod seam;
 
 use crate::sparse::{Coo, Csr};
