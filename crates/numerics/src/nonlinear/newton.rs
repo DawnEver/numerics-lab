@@ -1,10 +1,10 @@
 //! Newton-family, quasi-Newton and continuation iteration strategies.
 
 use super::{
-    energy_error_pct, has_converged, has_converged_residual, increment_ratio, local_change,
-    newton_linear_tolerance, norm, state_settled, DampedPicardStrategy, Factor, IterationResult,
-    IterationStrategy, NonlinearError, NonlinearSystem, ResultOf, SolveOptions, StagnationWatch,
-    StateOf, StopReference, StopRule,
+    energy_error_pct, has_converged, increment_ratio, local_change, newton_linear_tolerance, norm,
+    state_settled, DampedPicardStrategy, Factor, IterationResult, IterationStrategy,
+    NonlinearError, NonlinearSystem, ResultOf, SolveOptions, StagnationWatch, StateOf,
+    StopReference, StopRule,
 };
 
 /// `a + s * b`, elementwise.
@@ -86,8 +86,9 @@ fn step_residual_reference<S: NonlinearSystem>(
 /// ||r(x)||` on the free-DOF residual norm. No accepted `lam` takes the FULL step (plain Newton's
 /// move, so the search can only ever help). Convergence is the relative residual
 /// `||r(x_k)|| / max(||r(x_0)||, ||rhs||)` AND the increment, both below `rtol_energy_pct / 100`
-/// ([`has_converged_residual`]); the stagnation watch stays as the floor escape. A system with no
-/// tangent is REFUSED ([`NonlinearError::UnsupportedSystem`]) -- the Picard step this used to take
+/// ([`super::has_converged_residual`]), unless [`SolveOptions::convergence`] selects the
+/// increment or the residual alone ([`super::ConvergenceMeasure`]); the stagnation watch stays as
+/// the floor escape. A system with no tangent is REFUSED ([`NonlinearError::UnsupportedSystem`]) -- the Picard step this used to take
 /// ran a different algorithm under Newton's name. Port of the Python `NewtonStrategy` of
 /// 2026-09-25; the golden trajectories are regenerated from it.
 #[derive(Debug, Clone, Copy)]
@@ -407,7 +408,9 @@ impl NewtonStrategy {
                 watch.clear();
             }
             converged = settled
-                && (has_converged_residual(&x_prev, &x, rtol, r_norm / reference)
+                && (opts
+                    .convergence
+                    .judges(&x_prev, &x, rtol, r_norm / reference)
                     || watch.observe(err, increment));
             if system.is_linear() {
                 converged = true;

@@ -41,7 +41,7 @@ pub mod roots;
 pub use budget::{with_time_budget, TimeBudgetedSystem, BUDGETED_CALLS};
 pub use convergence::{
     energy_error_pct, has_converged, has_converged_residual, increment_ratio, norm, state_settled,
-    IncrementTrend, StagnationWatch, INCREMENT_RISE_STEPS,
+    ConvergenceMeasure, IncrementTrend, StagnationWatch, INCREMENT_RISE_STEPS,
 };
 pub use local::{local_change, newton_linear_tolerance, LocalFields};
 pub use newton::{
@@ -546,6 +546,8 @@ pub struct SolveOptions {
     ///
     /// Defaults to [`StopReference::RightHandSide`] so existing callers keep their exact bar.
     pub stop_reference: StopReference,
+    /// The measure [`NewtonStrategy`]'s relative bar judges; the energy-rule strategies keep their own rule.
+    pub convergence: ConvergenceMeasure,
 }
 
 impl Default for SolveOptions {
@@ -555,6 +557,7 @@ impl Default for SolveOptions {
             rtol_energy_pct: RTOL_ENERGY_PCT,
             seed: None,
             stop_reference: StopReference::RightHandSide,
+            convergence: ConvergenceMeasure::ResidualAndSolutionChange,
         }
     }
 }
