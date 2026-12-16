@@ -11,10 +11,11 @@
 //!   it owns rolling it back; the caller's own state (a device's on/off flag) is the caller's
 //!   to snapshot through its own seam. Neither half knows anything about the other's.
 //! * **a root-find on an opaque scalar event function** `g(u, t) -> f64`, whose zero is "an
-//!   instant worth stopping at". The locator brackets a sign change across a step, then
-//!   bisects by RE-STEPPING from the checkpoint with a candidate step size — the probe states
-//!   are marched, never interpolated, so the located state is one the integrator could
-//!   actually have produced.
+//!   instant worth stopping at". The locator brackets a sign change across a step, bisects it
+//!   to the tolerance and then polishes it (Illinois) to the first representable instant at
+//!   which the function has flipped, every probe by RE-STEPPING from the checkpoint with a
+//!   candidate step size — the probe states are marched, never interpolated, so the located
+//!   state is one the integrator could actually have produced.
 //!
 //! # The nonuniform-history trap, and why this module carries its own BDF2 step form
 //!
@@ -152,7 +153,7 @@ impl Checkpoint {
     }
 }
 
-/// The bisection's sign bit: `g >= 0`. A landing exactly on zero reads as the FAR side, so a
+/// The locator's sign bit: `g >= 0`. A landing exactly on zero reads as the FAR side, so a
 /// probe that lands precisely on the crossing is accepted rather than bisected forever.
 #[must_use]
 pub fn event_sign(value: f64) -> bool {
@@ -174,10 +175,13 @@ pub struct Event {
 /// a different hat.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Bisection {
-    /// Bracket width at which the crossing is considered located, in units of TIME.
+    /// Bracket width the bisection must reach, in units of TIME: the located instant is within
+    /// it of the crossing even before the polish (see [`locate_event`]) narrows it to the first
+    /// representable flipped instant.
     pub tol: f64,
     /// Probes allowed before the crossing is declared unlocatable. Bisection halves the bracket
-    /// each probe, so this is `log2(dt_full / tol)` rounded up, plus headroom.
+    /// each probe, so it needs `log2(dt_full / tol)` rounded up; the polish spends what is left,
+    /// a handful for a smooth `g`.
     pub max_probes: usize,
 }
 
@@ -196,17 +200,34 @@ impl Default for Bisection {
 /// returns the resulting state; `g(u, t, i)` evaluates event function `i`. The caller owns both,
 /// and this function learns nothing about either.
 ///
-/// Bisection here is on the STEP SIZE, not on an interpolant. That is the whole point: the
-/// located state is one the integrator could actually have produced, so the caller's `on_event`
-/// sees a state consistent with the scheme rather than a linear blend of two that straddle it.
+/// Every probe is a step SIZE, never a point on an interpolant: the located state is one the
+/// integrator could actually have produced, so the caller's `on_event` sees a state consistent
+/// with the scheme rather than a linear blend of two that straddle it. Each crossing is found in
+/// two phases over the same probes:
+///
+/// 1. **bisection** narrows the sign-change bracket to `tol` wide — the GUARANTEE, robust to any
+///    `g`, refused as [`MarchError::BisectionExhausted`] when `max_probes` cannot reach it;
+/// 2. **polish**: Illinois regula falsi on the final bracket, with Brent's guard (two probes that
+///    do not together halve the bracket earn a bisection), narrows it until no representable
+///    instant lies strictly between its ends, spending the probes bisection left over. A smooth
+///    `g` takes a handful of probes; a ragged one is bounded by the guard.
+///
+/// # The returned instant
+///
+/// [`Event::time`] is the FIRST representable instant at which the indicator has flipped:
+/// [`event_sign`] of `g` there differs from its sign at the step's start, and at the instant just
+/// before it does not. So a caller recording limits at that instant gets both sides right — the
+/// LEFT limit is the old segment, the RIGHT limit the new one — and a sample taken exactly at the
+/// true crossing reads the side [`event_sign`] gives it (a zero reads as `g >= 0`). The right end
+/// of a `tol`-wide bracket alone lands up to `tol` past the crossing, where a sample exactly at the
+/// crossing reads the old segment. Should the polish run out of probes, the instant is still a
+/// flipped one within `tol` of the crossing.
 ///
 /// Returns `None` when no function changes sign across the full step.
 ///
 /// # Errors
 /// [`MarchError::BisectionExhausted`] when the bracket does not narrow to `tol` within
-/// `max_bisections`.
-// `f64::midpoint` rounds differently near overflow; the written form keeps the numerics.
-#[allow(clippy::manual_midpoint)]
+/// `max_probes`; whatever `step_to` refuses.
 pub fn locate_event<S, G>(
     t0: f64,
     dt_full: f64,
@@ -222,10 +243,11 @@ where
 {
     let u_end = step_to(dt_full)?;
     let t_end = t0 + dt_full;
+    let g_end: Vec<f64> = (0..n_functions).map(|i| g(&u_end, t_end, i)).collect();
     // The earliest crossing wins: two functions can both flip across one step and only the
     // first is a step the march may take.
     let crossed: Vec<usize> = (0..n_functions)
-        .filter(|&i| event_sign(g_at_start[i]) != event_sign(g(&u_end, t_end, i)))
+        .filter(|&i| event_sign(g_at_start[i]) != event_sign(g_end[i]))
         .collect();
     if crossed.is_empty() {
         return Ok(None);
@@ -233,38 +255,134 @@ where
 
     let mut best: Option<Event> = None;
     for i in crossed {
-        let (mut lo, mut hi) = (0.0_f64, dt_full);
-        let sign_lo = event_sign(g_at_start[i]);
-        let mut narrowed = false;
-        for _ in 0..bisection.max_probes {
-            if hi - lo <= bisection.tol {
-                narrowed = true;
-                break;
-            }
-            let mid = 0.5 * (lo + hi);
-            let u_mid = step_to(mid)?;
-            if event_sign(g(&u_mid, t0 + mid, i)) == sign_lo {
-                lo = mid;
-            } else {
-                hi = mid;
-            }
-        }
-        if !narrowed && hi - lo > bisection.tol {
-            return Err(MarchError::BisectionExhausted {
-                function: i,
-                iterations: bisection.max_probes,
-            });
-        }
+        let mut bracket = Bracket {
+            t0,
+            lo: 0.0,
+            g_lo: g_at_start[i],
+            hi: dt_full,
+            g_hi: g_end[i],
+            sign_lo: event_sign(g_at_start[i]),
+        };
+        let mut probe = |dt: f64| -> Result<f64, MarchError> {
+            let u = step_to(dt)?;
+            Ok(g(&u, t0 + dt, i))
+        };
+        let spent = bracket.bisect(bisection, i, &mut probe)?;
+        bracket.polish(bisection.max_probes - spent, &mut probe)?;
         // `hi` is the first step size at which the sign has FLIPPED, so it is the crossing.
         let candidate = Event {
             function: i,
-            time: t0 + hi,
+            time: t0 + bracket.hi,
         };
         if best.is_none_or(|b| candidate.time < b.time) {
             best = Some(candidate);
         }
     }
     Ok(best)
+}
+
+/// One function's sign-change bracket, in step sizes from `t0`: `lo` reads the start's side, `hi`
+/// the flipped one, and `g_lo`/`g_hi` the indicator there (Illinois scales them; the secant reads
+/// only their ratio).
+struct Bracket {
+    t0: f64,
+    lo: f64,
+    g_lo: f64,
+    hi: f64,
+    g_hi: f64,
+    sign_lo: bool,
+}
+
+impl Bracket {
+    /// Probe step size `dt` and keep the half that still changes sign. Returns whether `lo` moved.
+    fn take<P>(&mut self, dt: f64, probe: &mut P) -> Result<bool, MarchError>
+    where
+        P: FnMut(f64) -> Result<f64, MarchError>,
+    {
+        let value = probe(dt)?;
+        let moved_lo = event_sign(value) == self.sign_lo;
+        if moved_lo {
+            (self.lo, self.g_lo) = (dt, value);
+        } else {
+            (self.hi, self.g_hi) = (dt, value);
+        }
+        Ok(moved_lo)
+    }
+
+    /// Phase 1: halve the bracket to `tol` wide. Returns the probes spent.
+    // `f64::midpoint` rounds differently near overflow; the written form keeps the numerics.
+    #[allow(clippy::manual_midpoint)]
+    fn bisect<P>(
+        &mut self,
+        bisection: Bisection,
+        function: usize,
+        probe: &mut P,
+    ) -> Result<usize, MarchError>
+    where
+        P: FnMut(f64) -> Result<f64, MarchError>,
+    {
+        let mut spent = 0;
+        while self.hi - self.lo > bisection.tol {
+            if spent == bisection.max_probes {
+                return Err(MarchError::BisectionExhausted {
+                    function,
+                    iterations: bisection.max_probes,
+                });
+            }
+            self.take(0.5 * (self.lo + self.hi), probe)?;
+            spent += 1;
+        }
+        Ok(spent)
+    }
+
+    /// No representable instant (nor step size) lies strictly between the ends, so `t0 + hi` is
+    /// the first flipped instant.
+    fn resolved(&self) -> bool {
+        self.lo.next_up() >= self.hi || (self.t0 + self.lo).next_up() >= self.t0 + self.hi
+    }
+
+    /// Phase 2: Illinois regula falsi with Brent's guard, down to [`Self::resolved`], within
+    /// `budget` probes.
+    #[allow(clippy::manual_midpoint)]
+    fn polish<P>(&mut self, budget: usize, probe: &mut P) -> Result<(), MarchError>
+    where
+        P: FnMut(f64) -> Result<f64, MarchError>,
+    {
+        // Which end moved last: when the same end moves twice, Illinois halves the OTHER end's
+        // value so the secant stops creeping in from one side.
+        let mut last_moved_lo: Option<bool> = None;
+        // Widths since the guard last fired: two probes that did not together halve the bracket
+        // earn a bisection, so a ragged `g` still narrows.
+        let mut widths = vec![self.hi - self.lo];
+        for _ in 0..budget {
+            if self.resolved() {
+                break;
+            }
+            let width = self.hi - self.lo;
+            let stalled = widths.len() >= 3 && width > 0.5 * widths[widths.len() - 3];
+            let secant = self.hi - self.g_hi * width / (self.g_hi - self.g_lo);
+            let aim = if stalled || !secant.is_finite() {
+                widths.clear();
+                0.5 * (self.lo + self.hi)
+            } else {
+                secant
+            };
+            // Strictly inside, so every probe narrows: a converged secant sitting on an end is
+            // pulled one ulp in, which is exactly the probe that proves that end the crossing.
+            let dt = aim.clamp(self.lo.next_up(), self.hi.next_down());
+            let moved_lo = self.take(dt, probe)?;
+            if last_moved_lo == Some(moved_lo) {
+                if moved_lo {
+                    self.g_hi *= 0.5;
+                } else {
+                    self.g_lo *= 0.5;
+                }
+            }
+            last_moved_lo = Some(moved_lo);
+            widths.push(self.hi - self.lo);
+        }
+        Ok(())
+    }
 }
 
 /// Counts crossings inside one nominal cell and refuses a function that re-triggers on its own
