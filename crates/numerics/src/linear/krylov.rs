@@ -84,6 +84,8 @@ pub enum KrylovFailure {
         /// The iteration it happened on.
         iteration: usize,
     },
+    /// The supplied operator refused during matrix-vector application.
+    Operator(String),
     /// The supplied preconditioner refused during application.
     Preconditioner(String),
     /// The operator or the vectors do not agree on a shape.
@@ -630,7 +632,7 @@ fn apply_givens_step<T: Scalar>(
 /// Execute one restarted Arnoldi cycle of GMRES (right- or left-preconditioned) over any [`Scalar`].
 #[allow(clippy::too_many_arguments)]
 fn gmres_cycle<T: Scalar>(
-    matrix: &Csr<T>,
+    apply_a: &mut impl FnMut(&[T]) -> Result<Vec<T>, KrylovFailure>,
     precond: Option<&dyn LinearPreconditioner<T>>,
     side: PreconditionSide,
     initial_residual: &[T],
@@ -666,12 +668,12 @@ fn gmres_cycle<T: Scalar>(
                         .map_err(KrylovFailure::Preconditioner)?,
                     None => basis[step].clone(),
                 };
-                let w = matrix.matvec(&precond_vec)?;
+                let w = apply_a(&precond_vec)?;
                 precond_basis.push(precond_vec);
                 w
             }
             PreconditionSide::Left => {
-                let av = matrix.matvec(&basis[step])?;
+                let av = apply_a(&basis[step])?;
                 match precond {
                     Some(p) => p.apply(&av).map_err(KrylovFailure::Preconditioner)?,
                     None => av,
@@ -720,8 +722,8 @@ fn gmres_cycle<T: Scalar>(
     Ok(k_done)
 }
 
-fn validate_gmres_inputs<T: Scalar>(
-    a: &Csr<T>,
+fn validate_gmres_operator_inputs<T: Scalar>(
+    n_rows: usize,
     b: &[T],
     x0: Option<&[T]>,
     options: GmresOptions,
@@ -738,10 +740,6 @@ fn validate_gmres_inputs<T: Scalar>(
         return Err(KrylovFailure::InvalidParameter(
             "restart and maxiter must be positive",
         ));
-    }
-    let (n_rows, n_cols) = a.shape();
-    if n_rows != n_cols {
-        return Err(SparseError::NotSquare { n_rows, n_cols }.into());
     }
     if b.len() != n_rows {
         return Err(SparseError::ShapeMismatch {
@@ -769,25 +767,26 @@ fn validate_gmres_inputs<T: Scalar>(
     Ok(solution)
 }
 
-/// Restarted GMRES(`options.restart`) over any [`Scalar`] (`f64` or `c64`), with selectable
-/// [`PreconditionSide::Right`] (default) or [`PreconditionSide::Left`] preconditioning.
-///
-/// The outer loop always measures the true unpreconditioned residual `||b - A x||_2` before
-/// declaring convergence.
-///
-/// # Errors
-/// [`KrylovFailure`] on invalid tolerances or parameters, shape mismatch (including a wrong-length
-/// `x0`), non-finite RHS, preconditioner failure, Hessenberg breakdown, or non-convergence within
-/// `options.maxiter`.
-pub fn gmres_solve<T: Scalar>(
-    a: &Csr<T>,
+fn gmres_solve_checked<T: Scalar>(
+    n_rows: usize,
+    mut apply_a: impl FnMut(&[T]) -> Result<Vec<T>, KrylovFailure>,
     b: &[T],
     x0: Option<&[T]>,
     m: Option<&dyn LinearPreconditioner<T>>,
     options: GmresOptions,
 ) -> Result<KrylovOutcome<T>, KrylovFailure> {
-    let mut solution = validate_gmres_inputs(a, b, x0, options)?;
-    let n_rows = b.len();
+    let mut solution = validate_gmres_operator_inputs(n_rows, b, x0, options)?;
+    let mut checked_apply = |v: &[T]| -> Result<Vec<T>, KrylovFailure> {
+        let out = apply_a(v)?;
+        if out.len() != n_rows {
+            return Err(SparseError::ShapeMismatch {
+                expected: n_rows,
+                got: out.len(),
+            }
+            .into());
+        }
+        Ok(out)
+    };
 
     let b_norm = scalar_norm2(b);
     let tol = (options.rtol * b_norm).max(options.atol);
@@ -803,7 +802,7 @@ pub fn gmres_solve<T: Scalar>(
     let mut total_iters = 0usize;
 
     while total_iters < options.maxiter {
-        let ax = a.matvec(&solution)?;
+        let ax = checked_apply(&solution)?;
         let res0: Vec<T> = b.iter().zip(&ax).map(|(&bi, &axi)| bi - axi).collect();
         let true_beta = scalar_norm2(&res0);
         if true_beta <= tol {
@@ -837,7 +836,7 @@ pub fn gmres_solve<T: Scalar>(
         };
         let steps_limit = m_cap.min(options.maxiter - total_iters);
         let done = gmres_cycle(
-            a,
+            &mut checked_apply,
             m,
             options.side,
             &cycle_res,
@@ -850,7 +849,7 @@ pub fn gmres_solve<T: Scalar>(
         total_iters += done;
     }
 
-    let ax = a.matvec(&solution)?;
+    let ax = checked_apply(&solution)?;
     let res: Vec<T> = b.iter().zip(&ax).map(|(&bi, &axi)| bi - axi).collect();
     let abs_res = scalar_norm2(&res);
     if abs_res <= tol {
@@ -865,6 +864,72 @@ pub fn gmres_solve<T: Scalar>(
             maxiter: options.maxiter,
         })
     }
+}
+
+/// Restarted GMRES(`options.restart`) for a matrix-free linear operator `apply_a` over any
+/// [`Scalar`] (`f64` or `c64`), with selectable [`PreconditionSide::Right`] (default) or
+/// [`PreconditionSide::Left`] preconditioning.
+///
+/// Enables solving systems backed by compressed or implicit operators (such as
+/// [`super::hmatrix::HMatrix::matvec`]) without assembling a sparse matrix. The outer loop always
+/// measures the true unpreconditioned residual `||b - A x||_2` before declaring convergence.
+///
+/// # Errors
+/// [`KrylovFailure`] on invalid tolerances or parameters, shape mismatch (including a wrong-length
+/// `x0` or operator output), non-finite RHS, operator failure ([`KrylovFailure::Operator`]),
+/// preconditioner failure, Hessenberg breakdown, or non-convergence within `options.maxiter`.
+pub fn gmres_solve_operator<T, E, F>(
+    n: usize,
+    mut apply_a: F,
+    b: &[T],
+    x0: Option<&[T]>,
+    m: Option<&dyn LinearPreconditioner<T>>,
+    options: GmresOptions,
+) -> Result<KrylovOutcome<T>, KrylovFailure>
+where
+    T: Scalar,
+    E: std::fmt::Display,
+    F: FnMut(&[T]) -> Result<Vec<T>, E>,
+{
+    gmres_solve_checked(
+        n,
+        |v| apply_a(v).map_err(|e| KrylovFailure::Operator(e.to_string())),
+        b,
+        x0,
+        m,
+        options,
+    )
+}
+
+/// Restarted GMRES(`options.restart`) over any [`Scalar`] (`f64` or `c64`), with selectable
+/// [`PreconditionSide::Right`] (default) or [`PreconditionSide::Left`] preconditioning.
+///
+/// The outer loop always measures the true unpreconditioned residual `||b - A x||_2` before
+/// declaring convergence.
+///
+/// # Errors
+/// [`KrylovFailure`] on invalid tolerances or parameters, shape mismatch (including a wrong-length
+/// `x0`), non-finite RHS, preconditioner failure, Hessenberg breakdown, or non-convergence within
+/// `options.maxiter`.
+pub fn gmres_solve<T: Scalar>(
+    a: &Csr<T>,
+    b: &[T],
+    x0: Option<&[T]>,
+    m: Option<&dyn LinearPreconditioner<T>>,
+    options: GmresOptions,
+) -> Result<KrylovOutcome<T>, KrylovFailure> {
+    let (n_rows, n_cols) = a.shape();
+    if n_rows != n_cols {
+        return Err(SparseError::NotSquare { n_rows, n_cols }.into());
+    }
+    gmres_solve_checked(
+        n_rows,
+        |v| a.matvec(v).map_err(KrylovFailure::from),
+        b,
+        x0,
+        m,
+        options,
+    )
 }
 
 /// Preconditioned `BiCGSTAB` — general (non-symmetric) operators.
