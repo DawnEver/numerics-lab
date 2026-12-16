@@ -177,3 +177,177 @@ fn gmres_supports_both_left_and_right_preconditioning_and_refuses_bad_x0() {
         })
     ));
 }
+
+#[test]
+fn gmres_solve_operator_matches_csr_gmres_and_solves_hmatrix_complex_kernel() {
+    use crate::dense::DenseLu;
+    use crate::linear::hmatrix::{HMatrix, HMatrixOptions};
+    use crate::linear::{
+        gmres_solve, gmres_solve_operator, GmresOptions, KrylovFailure, LinearPreconditioner,
+        PreconditionSide, Preconditioner,
+    };
+    use crate::sparse::{c64, Scalar, SparseError};
+
+    // 1. Exact parity with CSR gmres_solve across Right and Left preconditioning.
+    let (a, b) = nonsymmetric_system(32);
+    let ilu = Preconditioner::ilu0(&a).expect("ilu0");
+    for side in [PreconditionSide::Right, PreconditionSide::Left] {
+        let opts = GmresOptions {
+            rtol: KRYLOV_RTOL,
+            atol: 0.0,
+            restart: 16,
+            maxiter: 4 * 32,
+            side,
+        };
+        let csr_out = gmres_solve(&a, &b, None, Some(&ilu), opts).expect("csr gmres");
+        let op_out = gmres_solve_operator(32, |v| a.matvec(v), &b, None, Some(&ilu), opts)
+            .expect("operator gmres");
+        assert_eq!(op_out.iterations, csr_out.iterations);
+        assert_eq!(op_out.residual.to_bits(), csr_out.residual.to_bits());
+        assert_eq!(op_out.x, csr_out.x);
+    }
+
+    // 2. Matrix-free complex solve (R + j * omega * L) x = b backed by an ACA HMatrix on a
+    //    2-D logarithmic kernel (e.g. 2-D partial inductance) with diagonal preconditioning.
+    let n = 64usize;
+    let mut coords = Vec::with_capacity(n);
+    for i in 0..n {
+        #[allow(clippy::cast_precision_loss)]
+        let x = i as f64 * 0.002;
+        coords.push([x, 0.0]);
+    }
+    let self_ind = 1.5e-6;
+    let kernel = |i: usize, j: usize| -> f64 {
+        if i == j {
+            self_ind
+        } else {
+            let dx = coords[i][0] - coords[j][0];
+            let dy = coords[i][1] - coords[j][1];
+            let r = dx.hypot(dy);
+            -2.0e-7 * r.ln()
+        }
+    };
+    let hmat = HMatrix::build(
+        &coords,
+        HMatrixOptions {
+            leaf_size: 8,
+            admissibility: 0.8,
+            tolerance: 1e-8,
+            max_rank: 16,
+        },
+        kernel,
+    )
+    .expect("hmatrix build");
+    let stats = hmat.stats();
+    assert!(
+        stats.low_rank_blocks > 0 && stats.compression_ratio < 1.0,
+        "expected HMatrix compression, got {stats:?}"
+    );
+
+    let r_diag = 5.0;
+    let omega = 2.0 * std::f64::consts::PI * 50_000.0;
+    struct ComplexDiagPrecond(c64);
+    impl LinearPreconditioner<c64> for ComplexDiagPrecond {
+        fn apply(&self, r: &[c64]) -> Result<Vec<c64>, String> {
+            Ok(r.iter().map(|&v| v * self.0).collect())
+        }
+    }
+    let diag_inv = c64::new(1.0, 0.0) / c64::new(r_diag, omega * self_ind);
+    let precond = ComplexDiagPrecond(diag_inv);
+    let rhs: Vec<c64> = (0..n)
+        .map(|i| {
+            #[allow(clippy::cast_precision_loss)]
+            let phase = 0.1 * i as f64;
+            c64::new(phase.cos(), phase.sin())
+        })
+        .collect();
+
+    let hmat_out = gmres_solve_operator(
+        n,
+        |v: &[c64]| -> Result<Vec<c64>, crate::linear::hmatrix::HMatrixError> {
+            let v_re: Vec<f64> = v.iter().map(|z| z.re).collect();
+            let v_im: Vec<f64> = v.iter().map(|z| z.im).collect();
+            let l_re = hmat.matvec(&v_re)?;
+            let l_im = hmat.matvec(&v_im)?;
+            Ok((0..n)
+                .map(|i| {
+                    c64::new(
+                        r_diag * v_re[i] - omega * l_im[i],
+                        r_diag * v_im[i] + omega * l_re[i],
+                    )
+                })
+                .collect())
+        },
+        &rhs,
+        None,
+        Some(&precond),
+        GmresOptions {
+            rtol: 1e-10,
+            atol: 0.0,
+            restart: 30,
+            maxiter: 120,
+            side: PreconditionSide::Right,
+        },
+    )
+    .expect("hmatrix complex gmres");
+
+    // Reference dense real augmented solve of the exact uncompressed kernel.
+    let dim = 2 * n;
+    let mut dense = vec![0.0; dim * dim];
+    let mut dense_rhs = vec![0.0; dim];
+    for i in 0..n {
+        dense[i * dim + i] = r_diag;
+        dense[(n + i) * dim + (n + i)] = r_diag;
+        dense_rhs[i] = rhs[i].re;
+        dense_rhs[n + i] = rhs[i].im;
+        for j in 0..n {
+            let wl = omega * kernel(i, j);
+            dense[i * dim + (n + j)] = -wl;
+            dense[(n + i) * dim + j] = wl;
+        }
+    }
+    let exact = DenseLu::factor(&dense, dim)
+        .expect("dense LU")
+        .solve(&dense_rhs);
+    let max_err = (0..n)
+        .map(|i| (hmat_out.x[i] - c64::new(exact[i], exact[n + i])).modulus())
+        .fold(0.0_f64, f64::max);
+    let exact_norm = exact.iter().map(|v| v * v).sum::<f64>().sqrt();
+    assert!(
+        max_err / exact_norm < 1e-6,
+        "HMatrix GMRES relative error {} exceeds 1e-6",
+        max_err / exact_norm
+    );
+
+    // 3. Operator error and wrong output length are refused explicitly.
+    let op_err = gmres_solve_operator(
+        4,
+        |_v: &[f64]| -> Result<Vec<f64>, &str> { Err("operator failed") },
+        &[1.0; 4],
+        None,
+        None,
+        GmresOptions::default(),
+    )
+    .expect_err("operator error must refuse");
+    assert_eq!(
+        op_err,
+        KrylovFailure::Operator("operator failed".to_owned())
+    );
+
+    let len_err = gmres_solve_operator(
+        4,
+        |_v: &[f64]| -> Result<Vec<f64>, &str> { Ok(vec![0.0; 2]) },
+        &[1.0; 4],
+        None,
+        None,
+        GmresOptions::default(),
+    )
+    .expect_err("wrong output length must refuse");
+    assert!(matches!(
+        len_err,
+        KrylovFailure::Shape(SparseError::ShapeMismatch {
+            expected: 4,
+            got: 2,
+        })
+    ));
+}
