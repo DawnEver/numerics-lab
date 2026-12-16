@@ -15,7 +15,7 @@ from numerics_lab.nonlinear import ITERATION_REGISTRY, AssembledState, get_strat
 
 #: Every strategy the fixture can run (`coefficient-damped` needs the raw pre-fold pair).
 STRATEGIES = sorted(n for n in ITERATION_REGISTRY if n != 'coefficient-damped')
-LINE_SEARCHED = ('newton', 'newton-linesearch', 'newton-held-factor', 'modified-newton')
+LINE_SEARCHED = ('newton', 'newton-linesearch', 'newton-held-factor', 'newton-directional', 'modified-newton')
 HELD = ('newton-held-factor', 'modified-newton')
 
 

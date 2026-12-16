@@ -191,6 +191,22 @@ impl<S: NonlinearSystem, C: Fn() -> f64> NonlinearSystem for TimeBudgetedSystem<
         self.inner.scale_source(lam)
     }
 
+    fn shift_tangent_diagonal(
+        &mut self,
+        matrix: Self::Matrix,
+        unknowns: &[usize],
+        g: f64,
+    ) -> Result<Self::Matrix, NonlinearError> {
+        self.inner.shift_tangent_diagonal(matrix, unknowns, g)
+    }
+
+    fn tangent_diagonal(
+        &mut self,
+        matrix: &Self::Matrix,
+    ) -> Result<Option<Vec<f64>>, NonlinearError> {
+        self.inner.tangent_diagonal(matrix)
+    }
+
     fn supports_raw_mixing(&self) -> bool {
         self.inner.supports_raw_mixing()
     }

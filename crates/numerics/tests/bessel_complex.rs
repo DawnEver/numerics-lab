@@ -16,11 +16,11 @@
 
 use std::f64::consts::{FRAC_1_SQRT_2, PI};
 
-use faer::c64;
 use numerics::special::{
     bessel_j0_over_j1, bessel_j_complex, bessel_j_complex_orders, bessel_j_complex_scaled_orders,
     kelvin, kelvin_scaled, BesselError,
 };
+use numerics::Complex64 as c64;
 use serde_json::Value;
 
 const TOL: f64 = 1e-14;

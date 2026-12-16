@@ -589,6 +589,50 @@ impl<T: Scalar> Csr<T> {
         Ok(d)
     }
 
+    /// `A + shift * sum_{i in unknowns} e_i e_i^T`: `shift` added to the diagonal entry of every
+    /// listed row, a structurally absent diagonal entry inserted (a repeated index adds twice).
+    ///
+    /// The tangent half of a diagonal regularization such as gmin stepping
+    /// ([`crate::nonlinear::GminSteppingStrategy`]): an MNA row with no diagonal entry (a
+    /// voltage-source branch current) is exactly the row the shunt must reach, so the pattern may
+    /// grow rather than the row be skipped.
+    ///
+    /// # Errors
+    /// [`SparseError::NotSquare`]; [`SparseError::IndexOutOfBounds`] for an index past the shape.
+    ///
+    /// # Panics
+    /// If the result holds more than `u32::MAX` entries.
+    pub fn with_diagonal_added(&self, unknowns: &[usize], shift: T) -> Result<Self, SparseError> {
+        if self.n_rows != self.n_cols {
+            return Err(SparseError::NotSquare {
+                n_rows: self.n_rows,
+                n_cols: self.n_cols,
+            });
+        }
+        let mut coo = Coo::with_capacity(self.n_rows, self.n_cols, self.nnz() + unknowns.len());
+        for r in 0..self.n_rows {
+            let span = self.indptr[r] as usize..self.indptr[r + 1] as usize;
+            // Rows fit u32: the CSR invariant bounds n_rows by the u32 indptr.
+            #[allow(clippy::cast_possible_truncation)]
+            let row = r as u32;
+            for (&col, &value) in self.indices[span.clone()].iter().zip(&self.values[span]) {
+                coo.push_unchecked(row, col, value);
+            }
+        }
+        for &i in unknowns {
+            let index = u32::try_from(i).ok().filter(|_| i < self.n_rows).ok_or(
+                SparseError::IndexOutOfBounds {
+                    row: i,
+                    col: i,
+                    n_rows: self.n_rows,
+                    n_cols: self.n_cols,
+                },
+            )?;
+            coo.push_unchecked(index, index, shift);
+        }
+        coo.to_csr()
+    }
+
     /// Is the matrix structurally AND numerically symmetric (`A = A^T`, never the adjoint) to `tol`?
     ///
     /// The linear registry tags `cg`/`minres` as assuming a symmetric operator, and the Python
@@ -681,6 +725,33 @@ mod tests {
         let csr = tri().to_csr().unwrap();
         let d = csr.diagonal().unwrap();
         assert_eq!(d, vec![2.0, 2.0, 2.0], "the two 1.0 contributions must ADD");
+    }
+
+    #[test]
+    fn a_diagonal_shift_reaches_listed_rows_only_and_inserts_an_absent_entry() {
+        // Row 1 of this 3x3 carries no diagonal entry: the shift must insert it, not skip it.
+        let a = Coo::from_triplets(
+            3,
+            3,
+            vec![0, 1, 2, 2],
+            vec![0, 2, 1, 2],
+            vec![4.0, 1.0, 1.0, 5.0],
+        )
+        .unwrap()
+        .to_csr()
+        .unwrap();
+        let shifted = a.with_diagonal_added(&[0, 1], 0.5).unwrap();
+        assert!(shifted.check_invariants());
+        assert_eq!(shifted.diagonal().unwrap(), vec![4.5, 0.5, 5.0]);
+        assert_eq!(shifted.nnz(), a.nnz() + 1);
+        assert_eq!(
+            shifted.matvec(&[1.0, 1.0, 1.0]).unwrap(),
+            vec![4.5, 1.5, 6.0]
+        );
+        assert!(matches!(
+            a.with_diagonal_added(&[3], 1.0),
+            Err(SparseError::IndexOutOfBounds { row: 3, .. })
+        ));
     }
 
     #[test]

@@ -268,6 +268,106 @@ fn a_bracket_that_cannot_narrow_in_the_allowed_probes_is_an_error_rather_than_a_
     }
 }
 
+// --- the polish: the returned instant is the first flipped one ----------------------------
+
+/// Locate over a clock-like state `u = t0 + dt` (every probe marched, its size recorded).
+fn locate_on_clock(
+    t0: f64,
+    dt_full: f64,
+    indicator: impl Fn(f64) -> f64,
+    bisection: Bisection,
+) -> (Option<Event>, Vec<f64>) {
+    let mut asked = Vec::new();
+    let found = locate_event(
+        t0,
+        dt_full,
+        &[indicator(t0)],
+        |dt| {
+            asked.push(dt);
+            Ok(vec![t0 + dt])
+        },
+        |u, _t, _i| indicator(u[0]),
+        1,
+        bisection,
+    )
+    .unwrap();
+    (found, asked)
+}
+
+/// The circuits case: a ramp crossing a lookup's repeated knot. A sample taken EXACTLY at the
+/// crossing must read the new segment, so the instant may not sit even one ulp past it -- the
+/// right end of the `tol` bracket alone sat up to `tol` past.
+#[test]
+fn a_linear_crossing_is_located_on_its_exact_instant() {
+    let (found, _) = locate_on_clock(0.5, 0.25, |u| u - 0.6, Bisection::default());
+    assert_eq!(found.expect("the ramp crosses").time, 0.6);
+    let (found, _) = locate_on_clock(
+        0.0,
+        1.0,
+        |u| u - 0.3,
+        Bisection {
+            tol: 1e-9,
+            max_probes: 200,
+        },
+    );
+    assert_eq!(found.unwrap().time, 0.3);
+}
+
+/// The side convention: the instant is where `event_sign` FIRST differs from the start. A zero
+/// reads as `g >= 0`, so a falling indicator has not flipped at its zero and flips one ulp on.
+#[test]
+fn a_falling_crossing_flips_at_the_first_instant_below_zero() {
+    let (found, _) = locate_on_clock(0.5, 0.25, |u| 0.6 - u, Bisection::default());
+    assert_eq!(found.unwrap().time, 0.6_f64.next_up());
+}
+
+/// A nonlinear indicator: `exp(t) - 2` crosses at ln 2. The located instant is flipped and the
+/// one before it is not, and the polish costs a handful of probes past the bisection.
+#[test]
+fn a_nonlinear_crossing_lands_on_the_first_flipped_instant() {
+    let bisection = Bisection::default();
+    let indicator = |u: f64| u.exp() - 2.0;
+    let (found, asked) = locate_on_clock(0.0, 1.0, indicator, bisection);
+    let time = found.unwrap().time;
+    assert!(event_sign(indicator(time)), "not flipped at {time}");
+    assert!(
+        !event_sign(indicator(time.next_down())),
+        "flipped before {time}"
+    );
+    assert!((time - std::f64::consts::LN_2).abs() <= 4.0 * f64::EPSILON);
+    // 1 full step + 40 bisections to 1e-12, then the polish.
+    let polish = asked.len() - 41;
+    assert!(polish <= 6, "the polish spent {polish} probes");
+}
+
+/// A crossing on the step's END lands on it exactly; one on its START already reads flipped,
+/// so it was the previous step's event, not this one's.
+#[test]
+fn a_crossing_exactly_on_a_step_boundary() {
+    let (found, _) = locate_on_clock(0.5, 0.1, |u| u - 0.6, Bisection::default());
+    assert_eq!(found.unwrap().time, 0.5 + 0.1);
+    assert_eq!(0.5 + 0.1, 0.6);
+    let (found, _) = locate_on_clock(0.6, 0.1, |u| u - 0.6, Bisection::default());
+    assert!(found.is_none());
+}
+
+/// A budget the bisection exhausts leaves no polish, and the instant is still a flipped one
+/// within `tol` of the crossing -- the guarantee the polish only sharpens.
+#[test]
+fn without_polish_probes_the_instant_is_flipped_and_within_tolerance() {
+    let bisection = Bisection {
+        tol: 1e-6,
+        max_probes: 20,
+    };
+    let (found, asked) = locate_on_clock(0.0, 1.0, |u| u - 0.3, bisection);
+    let time = found.unwrap().time;
+    assert_eq!(asked.len(), 21);
+    assert!(
+        time >= 0.3 && time - 0.3 <= bisection.tol,
+        "located at {time}"
+    );
+}
+
 // --- the chatter guard ---------------------------------------------------------------------
 
 #[test]

@@ -180,6 +180,25 @@ impl NonlinearSystem for Synth {
         Ok(self.tangent_diag.clone())
     }
 
+    fn shift_tangent_diagonal(
+        &mut self,
+        mut matrix: Self::Matrix,
+        unknowns: &[usize],
+        g: f64,
+    ) -> Result<Self::Matrix, NonlinearError> {
+        for &i in unknowns {
+            matrix[i] += g;
+        }
+        Ok(matrix)
+    }
+
+    fn tangent_diagonal(
+        &mut self,
+        matrix: &Self::Matrix,
+    ) -> Result<Option<Vec<f64>>, NonlinearError> {
+        Ok(Some(matrix.clone()))
+    }
+
     fn factorize(&mut self, matrix: &Self::Matrix) -> Result<Option<Factor>, NonlinearError> {
         if !self.holds_factor {
             return Ok(None);
@@ -335,7 +354,13 @@ fn the_newton_family_declares_the_residual_stop_and_every_other_strategy_the_ene
         .collect();
     assert_eq!(
         residual,
-        ["newton", "newton-held-factor", "newton-linesearch"]
+        [
+            "gmin-stepping",
+            "newton",
+            "newton-directional",
+            "newton-held-factor",
+            "newton-linesearch"
+        ]
     );
 }
 
@@ -368,7 +393,41 @@ fn the_default_bar_is_newton_rtol_for_a_residual_stop_and_the_fixed_point_one_ot
     }
 }
 
+mod directional;
+mod gmin;
 mod hooks;
 mod local;
 mod regressions;
 mod stop_reference;
+
+// -- the convergence measure Newton's bar judges ----------------------------
+
+#[test]
+fn each_convergence_measure_judges_its_own_quantity_against_the_relative_bar() {
+    // rtol_energy_pct = 1 is the fraction 0.01. A step whose increment settled (1e-3) while the
+    // residual did not (0.5), and the converse (increment 0.5, residual 1e-4).
+    let (x, settled) = ([1.0], [1.001]);
+    let moving = [1.5];
+    assert!(ConvergenceMeasure::SolutionChange.judges(&x, &settled, 1.0, 0.5));
+    assert!(!ConvergenceMeasure::Residual.judges(&x, &settled, 1.0, 0.5));
+    assert!(!ConvergenceMeasure::ResidualAndSolutionChange.judges(&x, &settled, 1.0, 0.5));
+    assert!(ConvergenceMeasure::Residual.judges(&x, &moving, 1.0, 1e-4));
+    assert!(!ConvergenceMeasure::SolutionChange.judges(&x, &moving, 1.0, 1e-4));
+    assert!(!ConvergenceMeasure::ResidualAndSolutionChange.judges(&x, &moving, 1.0, 1e-4));
+    assert!(ConvergenceMeasure::ResidualAndSolutionChange.judges(&x, &settled, 1.0, 1e-4));
+}
+
+#[test]
+fn the_combined_measure_is_the_default_and_every_word_names_its_measure() {
+    assert_eq!(
+        SolveOptions::default().convergence,
+        ConvergenceMeasure::ResidualAndSolutionChange
+    );
+    for word in ConvergenceMeasure::WORDS {
+        assert_eq!(
+            ConvergenceMeasure::from_word(word).map(ConvergenceMeasure::word),
+            Some(word)
+        );
+    }
+    assert_eq!(ConvergenceMeasure::from_word("flux_density_change"), None);
+}

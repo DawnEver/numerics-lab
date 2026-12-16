@@ -46,7 +46,7 @@
 
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_2_PI};
 
-use faer::c64;
+use crate::complex::Complex64;
 
 use super::bessel::{miller_start, BesselError};
 
@@ -79,7 +79,10 @@ pub struct Kelvin {
 ///
 /// # Errors
 /// [`BesselError::NonFiniteComplex`] for a NaN or infinite part of `z`.
-pub fn bessel_j_complex_scaled_orders(order_max: usize, z: c64) -> Result<Vec<c64>, BesselError> {
+pub fn bessel_j_complex_scaled_orders(
+    order_max: usize,
+    z: Complex64,
+) -> Result<Vec<Complex64>, BesselError> {
     admit(z)?;
     Ok(scaled_table(order_max, z))
 }
@@ -88,7 +91,10 @@ pub fn bessel_j_complex_scaled_orders(order_max: usize, z: c64) -> Result<Vec<c6
 ///
 /// # Errors
 /// As [`bessel_j_complex_scaled_orders`].
-pub fn bessel_j_complex_orders(order_max: usize, z: c64) -> Result<Vec<c64>, BesselError> {
+pub fn bessel_j_complex_orders(
+    order_max: usize,
+    z: Complex64,
+) -> Result<Vec<Complex64>, BesselError> {
     let growth = z.im.abs().exp();
     Ok(bessel_j_complex_scaled_orders(order_max, z)?
         .into_iter()
@@ -100,7 +106,7 @@ pub fn bessel_j_complex_orders(order_max: usize, z: c64) -> Result<Vec<c64>, Bes
 ///
 /// # Errors
 /// As [`bessel_j_complex_scaled_orders`].
-pub fn bessel_j_complex(n: i32, z: c64) -> Result<c64, BesselError> {
+pub fn bessel_j_complex(n: i32, z: Complex64) -> Result<Complex64, BesselError> {
     let order = n.unsigned_abs() as usize;
     Ok(bessel_j_complex_orders(order, z)?[order] * reflect(n))
 }
@@ -110,9 +116,9 @@ pub fn bessel_j_complex(n: i32, z: c64) -> Result<c64, BesselError> {
 ///
 /// # Errors
 /// [`BesselError::Singular`] at `z = 0` (where `J_1` vanishes); otherwise as [`bessel_j_complex_scaled_orders`].
-pub fn bessel_j0_over_j1(z: c64) -> Result<c64, BesselError> {
+pub fn bessel_j0_over_j1(z: Complex64) -> Result<Complex64, BesselError> {
     admit(z)?;
-    if z == c64::new(0.0, 0.0) {
+    if z == Complex64::new(0.0, 0.0) {
         return Err(BesselError::Singular {
             function: "J_0/J_1",
         });
@@ -155,7 +161,7 @@ pub fn kelvin_scaled(n: i32, x: f64) -> Result<Kelvin, BesselError> {
     // would cost 1e3 ulps.
     let radius = x * FRAC_1_SQRT_2;
     let r_lo = x.mul_add(FRAC_1_SQRT_2, -radius) + x * FRAC_1_SQRT_2_LO;
-    let values = quadrant_table(order + 1, c64::new(radius, -radius), r_lo);
+    let values = quadrant_table(order + 1, Complex64::new(radius, -radius), r_lo);
     let parity = if order.is_multiple_of(2) { 1.0 } else { -1.0 };
     let value = values[order] * parity;
     let below = if order == 0 {
@@ -164,7 +170,7 @@ pub fn kelvin_scaled(n: i32, x: f64) -> Result<Kelvin, BesselError> {
         values[order - 1]
     };
     let j_prime = (below - values[order + 1]) * 0.5;
-    let rot = c64::new(-FRAC_1_SQRT_2, FRAC_1_SQRT_2);
+    let rot = Complex64::new(-FRAC_1_SQRT_2, FRAC_1_SQRT_2);
     let slope = rot * j_prime * (-parity);
     let sign = reflect(n);
     Ok(Kelvin {
@@ -175,7 +181,7 @@ pub fn kelvin_scaled(n: i32, x: f64) -> Result<Kelvin, BesselError> {
     })
 }
 
-fn admit(z: c64) -> Result<(), BesselError> {
+fn admit(z: Complex64) -> Result<(), BesselError> {
     if z.re.is_finite() && z.im.is_finite() {
         Ok(())
     } else {
@@ -193,13 +199,13 @@ fn reflect(n: i32) -> f64 {
 }
 
 /// `v * growth` part by part, a zero part staying zero when `growth` is `inf`.
-fn unscale(v: c64, growth: f64) -> c64 {
+fn unscale(v: Complex64, growth: f64) -> Complex64 {
     let up = |p: f64| if p == 0.0 { 0.0 } else { p * growth };
-    c64::new(up(v.re), up(v.im))
+    Complex64::new(up(v.re), up(v.im))
 }
 
 /// `e^{-|Im z|} J_n(z)`, `n = 0..=top`, any finite `z`, by reduction to `Re z >= 0, Im z <= 0`.
-fn scaled_table(top: usize, z: c64) -> Vec<c64> {
+fn scaled_table(top: usize, z: Complex64) -> Vec<Complex64> {
     let flip = z.re < 0.0;
     let w = if flip { -z } else { z };
     let mirror = w.im > 0.0;
@@ -219,18 +225,18 @@ fn scaled_table(top: usize, z: c64) -> Vec<c64> {
 /// `e^{Im w} J_n(w)`, `n = 0..=top`, for `Re w >= 0`, `Im w <= 0`; `re_lo` is a correction below the last bit of
 /// `Re w`, carried into the phase `sin, cos (Re w)` (the only place where it shows above the `f64` resolution).
 #[allow(clippy::cast_precision_loss)]
-fn quadrant_table(top: usize, w: c64, re_lo: f64) -> Vec<c64> {
-    let zero = c64::new(0.0, 0.0);
+fn quadrant_table(top: usize, w: Complex64, re_lo: f64) -> Vec<Complex64> {
+    let zero = Complex64::new(0.0, 0.0);
     let r = w.norm();
     if r == 0.0 {
         let mut j = vec![zero; top + 1];
-        j[0] = c64::new(1.0, 0.0);
+        j[0] = Complex64::new(1.0, 0.0);
         return j;
     }
     if r <= SERIES_UP_TO {
         let decay = w.im.exp();
         let half = w * 0.5;
-        let mut prefactor = c64::new(decay, 0.0);
+        let mut prefactor = Complex64::new(decay, 0.0);
         return (0..=top)
             .map(|n| {
                 if n > 0 {
@@ -258,17 +264,17 @@ fn quadrant_table(top: usize, w: c64, re_lo: f64) -> Vec<c64> {
     let (b, sum) = miller(top.max(1), w);
     // e^{i w} e^{Im w} = e^{i Re w}.
     let (sin, cos) = sin_cos_split(w.re, re_lo);
-    let scale = c64::new(cos, sin) / sum;
-    let mut j: Vec<c64> = b.into_iter().map(|v| v * scale).collect();
+    let scale = Complex64::new(cos, sin) / sum;
+    let mut j: Vec<Complex64> = b.into_iter().map(|v| v * scale).collect();
     j.truncate(top + 1);
     j
 }
 
 /// `sum_k (-w^2/4)^k n! / (k! (n+k)!)`, the power series of `J_n` without its prefactor (DLMF 10.2.2).
 #[allow(clippy::cast_precision_loss)]
-fn series_sum(n: usize, w: c64) -> c64 {
+fn series_sum(n: usize, w: Complex64) -> Complex64 {
     let q = w * w * -0.25;
-    let mut term = c64::new(1.0, 0.0);
+    let mut term = Complex64::new(1.0, 0.0);
     let mut sum = term;
     for k in 1.. {
         term = term * q / (k as f64 * (n + k) as f64);
@@ -284,25 +290,25 @@ fn series_sum(n: usize, w: c64) -> c64 {
 /// with it the generating-function sum `b_0 + 2 sum_{k >= 1} i^k b_k` over every order it passed (DLMF 10.12.2),
 /// both on the same arbitrary scale; the running values are rescaled before they overflow.
 #[allow(clippy::cast_precision_loss)]
-fn miller(top: usize, w: c64) -> (Vec<c64>, c64) {
-    let zero = c64::new(0.0, 0.0);
+fn miller(top: usize, w: Complex64) -> (Vec<Complex64>, Complex64) {
+    let zero = Complex64::new(0.0, 0.0);
     let start = miller_start(top, w.norm());
-    let inverse = c64::new(1.0, 0.0) / w;
+    let inverse = Complex64::new(1.0, 0.0) / w;
     let mut b = vec![zero; top + 1];
-    let (mut above, mut here) = (zero, c64::new(1.0, 0.0));
+    let (mut above, mut here) = (zero, Complex64::new(1.0, 0.0));
     // i^k for k = start, then stepped down by multiplying with -i.
     let mut phase = match start % 4 {
-        0 => c64::new(1.0, 0.0),
-        1 => c64::new(0.0, 1.0),
-        2 => c64::new(-1.0, 0.0),
-        _ => c64::new(0.0, -1.0),
+        0 => Complex64::new(1.0, 0.0),
+        1 => Complex64::new(0.0, 1.0),
+        2 => Complex64::new(-1.0, 0.0),
+        _ => Complex64::new(0.0, -1.0),
     };
     let mut sum = phase * here * 2.0;
     for n in (0..start).rev() {
         let next = inverse * here * (2.0 * (n + 1) as f64) - above;
         above = here;
         here = next;
-        phase *= c64::new(0.0, -1.0);
+        phase *= Complex64::new(0.0, -1.0);
         if n <= top {
             b[n] = here;
         }
@@ -321,11 +327,11 @@ fn miller(top: usize, w: c64) -> (Vec<c64>, c64) {
 
 /// `e^{Im w} J_nu(w)` for `nu` in `{0, 1}`, `Re w >= 0`, `Im w <= 0`, by Hankel's expansion (DLMF 10.17.3 with the
 /// coefficients `a_k(nu)` of DLMF 10.17.1).
-fn hankel_scaled(nu: u8, w: c64, re_lo: f64) -> c64 {
+fn hankel_scaled(nu: u8, w: Complex64, re_lo: f64) -> Complex64 {
     let mu = 4.0 * f64::from(nu) * f64::from(nu);
-    let (mut p, mut q) = (c64::new(1.0, 0.0), c64::new(0.0, 0.0));
-    let mut term = c64::new(1.0, 0.0);
-    let inverse = c64::new(1.0, 0.0) / (w * 8.0);
+    let (mut p, mut q) = (Complex64::new(1.0, 0.0), Complex64::new(0.0, 0.0));
+    let mut term = Complex64::new(1.0, 0.0);
+    let inverse = Complex64::new(1.0, 0.0) / (w * 8.0);
     let mut k = 1_u32;
     loop {
         let odd = f64::from(2 * k - 1);
@@ -366,9 +372,9 @@ fn hankel_scaled(nu: u8, w: c64, re_lo: f64) -> c64 {
     // e^{b} cosh b = (1 + e^{2b}) / 2, e^{b} sinh b = (e^{2b} - 1) / 2.
     let e2 = (2.0 * w.im).exp();
     let (ch, sh) = (f64::midpoint(1.0, e2), 0.5 * (e2 - 1.0));
-    let cos_w = c64::new(cos_a * ch, -sin_a * sh);
-    let sin_w = c64::new(sin_a * ch, cos_a * sh);
-    let amplitude = (c64::new(FRAC_2_PI, 0.0) / w).sqrt();
+    let cos_w = Complex64::new(cos_a * ch, -sin_a * sh);
+    let sin_w = Complex64::new(sin_a * ch, cos_a * sh);
+    let amplitude = (Complex64::new(FRAC_2_PI, 0.0) / w).sqrt();
     amplitude * (p * cos_w - q * sin_w)
 }
 

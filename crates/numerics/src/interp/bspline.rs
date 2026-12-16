@@ -32,6 +32,15 @@ impl fmt::Display for BSplineError {
 
 impl std::error::Error for BSplineError {}
 
+/// How [`BSplineBasis::of_kind`] places the knots of `count` basis functions on `[start, end]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KnotKind {
+    /// Open (clamped): `start` and `end` repeated `degree + 1` times, interior knots equally spaced.
+    OpenUniform,
+    /// Uniform (floating): every knot equally spaced, `degree` of them below `start` and `degree` above `end`.
+    Uniform,
+}
+
 /// A validated univariate non-uniform B-spline basis of polynomial degree `p`.
 ///
 /// The basis spans `[knots[p], knots[count]]` with `count = knots.len() - p - 1` basis functions.
@@ -182,6 +191,49 @@ impl BSplineBasis {
             knots.extend(std::iter::repeat_n(brk, interior_mult));
         }
         knots.extend(std::iter::repeat_n(breaks[breaks.len() - 1], end_mult));
+        Self::new(degree, knots)
+    }
+
+    /// Build a B-spline basis of `degree` with `count` basis functions on `[start, end]` placed
+    /// according to `kind` ([`KnotKind::OpenUniform`] or floating [`KnotKind::Uniform`]).
+    ///
+    /// # Errors
+    /// [`BSplineError::Invalid`] if `count <= degree`, `start` or `end` is non-finite, or
+    /// `end <= start`.
+    pub fn of_kind(
+        kind: KnotKind,
+        degree: usize,
+        count: usize,
+        start: f64,
+        end: f64,
+    ) -> Result<Self, BSplineError> {
+        if count <= degree || !start.is_finite() || !end.is_finite() || end <= start {
+            return Err(BSplineError::Invalid(
+                "give count > degree and a finite non-empty domain [start, end]".into(),
+            ));
+        }
+        let spans = count - degree;
+        let span_width = (end - start) / usize_to_f64(spans);
+        let knots = match kind {
+            KnotKind::OpenUniform => {
+                let mut knots = Vec::with_capacity(count + degree + 1);
+                knots.extend(std::iter::repeat_n(start, degree + 1));
+                for i in 1..spans {
+                    knots.push(start + usize_to_f64(i) * span_width);
+                }
+                knots.extend(std::iter::repeat_n(end, degree + 1));
+                knots
+            }
+            KnotKind::Uniform => {
+                let total = count + degree + 1;
+                (0..total)
+                    .map(|i| {
+                        let offset = usize_to_f64(i) - usize_to_f64(degree);
+                        start + offset * span_width
+                    })
+                    .collect()
+            }
+        };
         Self::new(degree, knots)
     }
 

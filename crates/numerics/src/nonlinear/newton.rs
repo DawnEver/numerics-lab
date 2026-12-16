@@ -1,10 +1,10 @@
 //! Newton-family, quasi-Newton and continuation iteration strategies.
 
 use super::{
-    energy_error_pct, has_converged, has_converged_residual, increment_ratio, local_change,
-    newton_linear_tolerance, norm, state_settled, DampedPicardStrategy, Factor, IterationResult,
-    IterationStrategy, NonlinearError, NonlinearSystem, ResultOf, SolveOptions, StagnationWatch,
-    StateOf, StopReference, StopRule,
+    energy_error_pct, has_converged, increment_ratio, local_change, newton_linear_tolerance, norm,
+    state_settled, DampedPicardStrategy, Factor, IterationResult, IterationStrategy,
+    NonlinearError, NonlinearSystem, ResultOf, SolveOptions, StagnationWatch, StateOf,
+    StopReference, StopRule,
 };
 
 /// `a + s * b`, elementwise.
@@ -86,8 +86,9 @@ fn step_residual_reference<S: NonlinearSystem>(
 /// ||r(x)||` on the free-DOF residual norm. No accepted `lam` takes the FULL step (plain Newton's
 /// move, so the search can only ever help). Convergence is the relative residual
 /// `||r(x_k)|| / max(||r(x_0)||, ||rhs||)` AND the increment, both below `rtol_energy_pct / 100`
-/// ([`has_converged_residual`]); the stagnation watch stays as the floor escape. A system with no
-/// tangent is REFUSED ([`NonlinearError::UnsupportedSystem`]) -- the Picard step this used to take
+/// ([`super::has_converged_residual`]), unless [`SolveOptions::convergence`] selects the
+/// increment or the residual alone ([`super::ConvergenceMeasure`]); the stagnation watch stays as
+/// the floor escape. A system with no tangent is REFUSED ([`NonlinearError::UnsupportedSystem`]) -- the Picard step this used to take
 /// ran a different algorithm under Newton's name. Port of the Python `NewtonStrategy` of
 /// 2026-09-25; the golden trajectories are regenerated from it.
 #[derive(Debug, Clone, Copy)]
@@ -101,6 +102,10 @@ pub struct NewtonStrategy {
     /// A held tangent is refreshed for the next iteration when a step contracts the residual by
     /// less than this.
     pub stall_ratio: f64,
+    /// `false` searches the step by the Armijo decrease of the residual NORM; `true` by the energy
+    /// slope along the step (`newton-directional`, [`super::illinois::directional_step`]). Mirrors
+    /// the Python `NewtonDirectionalStrategy._search`.
+    pub directional: bool,
 }
 
 impl Default for NewtonStrategy {
@@ -111,6 +116,7 @@ impl Default for NewtonStrategy {
             armijo: 1e-4,
             refactor_every: None,
             stall_ratio: 0.5,
+            directional: false,
         }
     }
 }
@@ -194,7 +200,11 @@ impl NewtonStrategy {
         x: &[f64],
         dx: &[f64],
         r_norm: f64,
+        r: &[f64],
     ) -> Result<Search<S>, NonlinearError> {
+        if self.directional {
+            return Self::search_directional(system, x, dx, r);
+        }
         let mut lam = 1.0_f64;
         let mut full_norm = f64::NAN;
         let mut full_trial: Option<Vec<f64>> = None;
@@ -230,6 +240,51 @@ impl NewtonStrategy {
             return Err(refused.expect("no trial was evaluable, so one was refused"));
         }
         Ok((lam, None, full_trial, full_norm))
+    }
+
+    /// The energy-slope search: always accepted at the point
+    /// [`super::illinois::directional_step`] returns, re-assembled there; a search none of whose
+    /// trials evaluates refuses with the last [`NonlinearError::TrialNotEvaluable`].
+    fn search_directional<S: NonlinearSystem>(
+        system: &mut S,
+        x: &[f64],
+        dx: &[f64],
+        r: &[f64],
+    ) -> Result<Search<S>, NonlinearError> {
+        let mut refused = None;
+        let point = super::illinois::directional_step(
+            |p: &[f64]| -> Result<Option<Vec<f64>>, NonlinearError> {
+                let Some(state) = evaluable(system.assemble(p), &mut refused)? else {
+                    return Ok(None);
+                };
+                evaluable(system.residual(p, &state), &mut refused)
+            },
+            x,
+            dx,
+            r,
+        )?;
+        let Some(trial) = point else {
+            return Err(refused.unwrap_or_else(|| {
+                NonlinearError::TrialNotEvaluable(
+                    "no directional trial along the Newton step evaluated".to_owned(),
+                )
+            }));
+        };
+        // RE-ASSEMBLED at the returned point: the search's last assembly may be another trial.
+        let trial_state = system.assemble(&trial)?;
+        let trial_norm = system.residual_norm(&trial, &trial_state)?;
+        let denominator = dot(dx, dx);
+        let lam = if denominator > 0.0 {
+            dot(&sub(&trial, x), dx) / denominator
+        } else {
+            1.0
+        };
+        Ok((
+            lam,
+            Some((trial.clone(), trial_state, trial_norm)),
+            Some(trial),
+            trial_norm,
+        ))
     }
 
     // A full step is detected by exact equality on purpose; one Newton loop kept whole.
@@ -305,7 +360,7 @@ impl NewtonStrategy {
                 .solve(system, &rhs)?;
             let x_prev = x.clone();
             let (mut lam, mut accepted, mut full_trial, mut full_norm) =
-                self.search(system, &x, &dx, r_norm)?;
+                self.search(system, &x, &dx, r_norm, &r)?;
             if !(fresh || accepted.is_some() && lam == 1.0) {
                 // A held tangent that needs a line search is no longer a Newton model here:
                 // refresh and retake the step.
@@ -316,7 +371,8 @@ impl NewtonStrategy {
                     .as_mut()
                     .expect("refreshed above")
                     .solve(system, &rhs)?;
-                (lam, accepted, full_trial, full_norm) = self.search(system, &x, &dx, r_norm)?;
+                (lam, accepted, full_trial, full_norm) =
+                    self.search(system, &x, &dx, r_norm, &r)?;
             }
             age += 1;
             let (next, next_state, next_norm) = if let Some(hit) = accepted {
@@ -353,7 +409,9 @@ impl NewtonStrategy {
                 watch.clear();
             }
             converged = settled
-                && (has_converged_residual(&x_prev, &x, rtol, r_norm / reference)
+                && (opts
+                    .convergence
+                    .judges(&x_prev, &x, rtol, r_norm / reference)
                     || watch.observe(err, increment));
             if system.is_linear() {
                 converged = true;
@@ -590,6 +648,42 @@ impl<S: NonlinearSystem> IterationStrategy<S> for NewtonLineSearchStrategy {
 
     fn solve(&self, system: &mut S, opts: &SolveOptions) -> Result<ResultOf<S>, NonlinearError> {
         self.newton.drive("newton-linesearch", system, opts)
+    }
+}
+
+/// The registry name `newton-directional` (PROPOSED): [`NewtonStrategy`] searching its step by the
+/// ENERGY slope along the Newton direction instead of the residual norm. For a residual that is the
+/// gradient of a convex potential (a magnetostatic step with a monotone B-H law) the norm is not a
+/// merit of the problem: measured on a saturating nonlinear system, the Armijo search accepted steps of
+/// 0.002-0.031 every iteration. Same loop, tangent, stop rule and bar. Mirrors the Python
+/// `NewtonDirectionalStrategy`.
+#[derive(Debug, Clone, Copy)]
+pub struct NewtonDirectionalStrategy {
+    pub newton: NewtonStrategy,
+}
+
+impl Default for NewtonDirectionalStrategy {
+    fn default() -> Self {
+        Self {
+            newton: NewtonStrategy {
+                directional: true,
+                ..NewtonStrategy::default()
+            },
+        }
+    }
+}
+
+impl<S: NonlinearSystem> IterationStrategy<S> for NewtonDirectionalStrategy {
+    fn name(&self) -> &'static str {
+        "newton-directional"
+    }
+
+    fn stop_rule(&self) -> StopRule {
+        StopRule::Residual
+    }
+
+    fn solve(&self, system: &mut S, opts: &SolveOptions) -> Result<ResultOf<S>, NonlinearError> {
+        self.newton.drive("newton-directional", system, opts)
     }
 }
 

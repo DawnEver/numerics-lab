@@ -10,6 +10,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod complex;
 pub mod dense;
 #[cfg(feature = "threaded")]
 pub mod integrators;
@@ -19,6 +20,8 @@ pub mod linear;
 pub mod lti;
 #[cfg(feature = "threaded")]
 pub mod marching;
+#[cfg(feature = "threaded")]
+pub mod modes;
 pub mod nonlinear;
 #[cfg(feature = "threaded")]
 pub mod parallel;
@@ -33,6 +36,8 @@ pub mod statistics;
 pub mod structural;
 #[cfg(feature = "threaded")]
 pub mod weights;
+
+pub use complex::Complex64;
 
 /// Single Neumaier compensated-summation step retaining small terms after large cancellations.
 ///

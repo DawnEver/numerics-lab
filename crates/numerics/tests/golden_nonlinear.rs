@@ -583,8 +583,11 @@ fn the_golden_covers_every_strategy_the_port_registers() {
     let generic = g["fixtures"]["contraction"]["strategies"]
         .as_object()
         .expect("the contraction fixture drives the generic strategies");
+    // `gmin-stepping` is native from its first line (no Python twin to golden against); its
+    // acceptance is analytic, in `nonlinear::tests::gmin`.
     for name in KNOWN_STRATEGIES {
-        let covered = generic.contains_key(name) || name == "coefficient-damped";
+        let covered =
+            generic.contains_key(name) || name == "coefficient-damped" || name == "gmin-stepping";
         assert!(
             covered,
             "the port registers {name} but the golden does not cover it -- regenerate on the \
