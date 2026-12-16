@@ -152,7 +152,10 @@ fn inflate_upward(value: f64, roundings: usize) -> Result<f64, ArithmeticError> 
         return Ok(0.0);
     }
     let m = roundings.saturating_add(2);
-    #[allow(clippy::cast_precision_loss)]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "small rounding count m is exact in f64 far beyond the margin < 0.5 guard"
+    )]
     let margin = (m as f64) * (0.5 * f64::EPSILON);
     if margin >= 0.5 {
         return Err(ArithmeticError::UnrepresentableOperands);
@@ -216,19 +219,34 @@ fn row_arithmetic(
 
         let magnitude = offset[row].abs() + mag_sum;
         let ops = count.saturating_mul(2).saturating_sub(1) + 1;
-        #[allow(clippy::cast_precision_loss)]
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "row operation count is exact in f64 below the raw_gamma < 0.5 guard"
+        )]
         let raw_gamma = (ops as f64) * half_eps;
-        if !magnitude.is_finite() || raw_gamma >= 0.5 {
+        if raw_gamma >= 0.5 {
             return Err(ArithmeticError::UnrepresentableOperands);
+        }
+        if !magnitude.is_finite() {
+            known[row] = false;
+            values[row] = 0.0;
+            gammas[row] = 0.0;
+            continue;
         }
         let gamma = raw_gamma / (1.0 - raw_gamma);
         let raw_bound = gamma * magnitude / (1.0 - gamma);
-        let bound_val = inflate_upward(raw_bound, count.saturating_mul(2).saturating_add(8))?;
-        if magnitude != 0.0 && raw_bound < f64::MIN_POSITIVE {
+        let roundings = count.saturating_mul(2).saturating_add(8);
+        if let Ok(bound_val) = inflate_upward(raw_bound, roundings) {
+            if magnitude != 0.0 && raw_bound < f64::MIN_POSITIVE {
+                known[row] = false;
+            }
+            values[row] = bound_val;
+            gammas[row] = gamma;
+        } else {
             known[row] = false;
+            values[row] = 0.0;
+            gammas[row] = 0.0;
         }
-        values[row] = bound_val;
-        gammas[row] = gamma;
     }
 
     Ok(RowArithmetic {
@@ -287,9 +305,15 @@ pub fn affine_residual_bound(
     } = row_arithmetic(matrix, vector, residual)?;
     for i in 0..n_rows {
         known[i] &= bound.known[i];
-        let combined = values[i] + bound.values[i] / (1.0 - gammas[i]);
-        values[i] = inflate_upward(combined, 4)?;
         if !known[i] {
+            values[i] = 0.0;
+            continue;
+        }
+        let combined = values[i] + bound.values[i] / (1.0 - gammas[i]);
+        if let Ok(v) = inflate_upward(combined, 4) {
+            values[i] = v;
+        } else {
+            known[i] = false;
             values[i] = 0.0;
         }
     }
@@ -353,11 +377,18 @@ pub fn transport_residual_bound(
         if propagated != 0.0 && propagated < f64::MIN_POSITIVE {
             known[row] = false;
         }
-        let raw_total = (values[row] + propagated) / (1.0 - gammas[row]);
-        let row_ops = (end - start).saturating_mul(2).saturating_add(4);
-        values[row] = inflate_upward(raw_total, row_ops)?;
-        if !known[row] {
+        if !known[row] || !propagated.is_finite() {
+            known[row] = false;
             values[row] = 0.0;
+        } else {
+            let raw_total = (values[row] + propagated) / (1.0 - gammas[row]);
+            let row_ops = (end - start).saturating_mul(2).saturating_add(4);
+            if let Ok(v) = inflate_upward(raw_total, row_ops) {
+                values[row] = v;
+            } else {
+                known[row] = false;
+                values[row] = 0.0;
+            }
         }
         transported_law[row] = law_sum;
     }
@@ -424,7 +455,10 @@ pub fn sparse_product_bound(
         #[allow(clippy::cast_possible_truncation)]
         let row_u32 = row as u32;
         for (&col, &(val, abs_sum, count)) in &row_acc {
-            #[allow(clippy::cast_precision_loss)]
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "dot length is exact in f64 below the k_eps < 1.0 guard"
+            )]
             let k_eps = (count as f64) * f64::EPSILON;
             if k_eps >= 1.0 {
                 return Err(ArithmeticError::UnrepresentableOperands);
@@ -494,14 +528,14 @@ pub fn certified_sparse_product(
     Ok(certified.to_csr()?)
 }
 
-/// Evaluate `rhs - matrix * value` where each row is the correctly rounded exact defect (up to
-/// underflow of individual products).
+/// Evaluate `rhs - matrix * value` where each row is the correctly rounded exact defect.
 ///
 /// Standard working-precision residuals lose the last ulp of a near-exact solution (for example
 /// `3 - ((1 - 2^-53) + 2) == 0.0` in binary64, whereas the exact defect is `2^-53`). Each product
 /// is split exactly via `f64::mul_add` (`p = a * x`, `e = fma(a, x, -p)`) and summed once through
 /// [`finite_sum::sum`] so iterative refinement observes the exact last-ulp residual. Any row with
-/// a non-finite operand or an overflowed product returns `f64::NAN`.
+/// a non-finite operand, an overflowed product, or an underflowed/subnormal nonzero product (where
+/// the FMA error term is no longer exact) returns `f64::NAN`.
 ///
 /// # Errors
 /// Refuses misaligned `value` or `rhs` lengths.
@@ -539,7 +573,13 @@ pub fn rounded_defect(
             let x = value[indices[idx] as usize];
             let product = a * x;
             let error = a.mul_add(x, -product);
-            if !product.is_finite() || !error.is_finite() {
+            let underflowed_nonzero = a != 0.0 && x != 0.0 && product == 0.0;
+            let subnormal_nonzero = product != 0.0 && product.abs() < f64::MIN_POSITIVE;
+            if !product.is_finite()
+                || !error.is_finite()
+                || underflowed_nonzero
+                || subnormal_nonzero
+            {
                 all_finite = false;
                 break;
             }
@@ -663,7 +703,10 @@ mod tests {
             state = state
                 .wrapping_mul(6_364_136_223_846_793_005)
                 .wrapping_add(1_442_695_040_888_963_407);
-            #[allow(clippy::cast_precision_loss)]
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "53-bit mantissa LCG numerator is exact in f64"
+            )]
             let u = (state >> 11) as f64 / (1_u64 << 53) as f64;
             2.0 * u - 1.0
         };
@@ -712,5 +755,24 @@ mod tests {
                 bound.values[row]
             );
         }
+    }
+
+    #[test]
+    fn overflowing_row_is_marked_unknown_without_costing_good_rows_their_bound() {
+        let matrix = csr_from_dense(2, 2, &[(0, 0, 1e308), (1, 1, 2.0)]);
+        let result = matrix_vector_roundoff(&matrix, &[1e308, 3.0], &[0.0, 1.0]).unwrap();
+        assert_eq!(result.known, vec![false, true]);
+        assert_eq!(result.values[0], 0.0);
+        assert!(result.values[1] > 0.0);
+    }
+
+    #[test]
+    fn rounded_defect_returns_nan_on_underflowed_or_subnormal_product_while_keeping_good_rows() {
+        let matrix = csr_from_dense(3, 3, &[(0, 0, 1e-308), (1, 1, 1e-200), (2, 2, 0.1)]);
+        let defect =
+            rounded_defect(&matrix, &[1e-308, 1e-115, 3.0], &[0.0, 0.0, 0.1 * 3.0]).unwrap();
+        assert!(defect[0].is_nan(), "underflowed product must yield NaN");
+        assert!(defect[1].is_nan(), "subnormal product must yield NaN");
+        assert_eq!(defect[2], -0.1_f64.mul_add(3.0, -(0.1 * 3.0)));
     }
 }
