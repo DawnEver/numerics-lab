@@ -179,14 +179,12 @@ fn gmres_supports_both_left_and_right_preconditioning_and_refuses_bad_x0() {
 }
 
 #[test]
-fn gmres_solve_operator_matches_csr_gmres_and_solves_hmatrix_complex_kernel() {
-    use crate::dense::DenseLu;
-    use crate::linear::hmatrix::{HMatrix, HMatrixOptions};
+fn gmres_solve_operator_matches_csr_gmres_and_refuses_errors() {
     use crate::linear::{
-        gmres_solve, gmres_solve_operator, GmresOptions, KrylovFailure, LinearPreconditioner,
-        PreconditionSide, Preconditioner,
+        gmres_solve, gmres_solve_operator, GmresOptions, KrylovFailure, PreconditionSide,
+        Preconditioner,
     };
-    use crate::sparse::{c64, Scalar, SparseError};
+    use crate::sparse::SparseError;
 
     // 1. Exact parity with CSR gmres_solve across Right and Left preconditioning.
     let (a, b) = nonsymmetric_system(32);
@@ -207,8 +205,83 @@ fn gmres_solve_operator_matches_csr_gmres_and_solves_hmatrix_complex_kernel() {
         assert_eq!(op_out.x, csr_out.x);
     }
 
-    // 2. Matrix-free complex solve (R + j * omega * L) x = b backed by an ACA HMatrix on a
-    //    2-D logarithmic kernel (e.g. 2-D partial inductance) with diagonal preconditioning.
+    // 2. Operator error and wrong output length are refused explicitly.
+    let op_err = gmres_solve_operator(
+        4,
+        |_v: &[f64]| -> Result<Vec<f64>, &str> { Err("operator failed") },
+        &[1.0; 4],
+        None,
+        None,
+        GmresOptions::default(),
+    )
+    .expect_err("operator error must refuse");
+    assert_eq!(
+        op_err,
+        KrylovFailure::Operator("operator failed".to_owned())
+    );
+
+    let len_err = gmres_solve_operator(
+        4,
+        |_v: &[f64]| -> Result<Vec<f64>, &str> { Ok(vec![0.0; 2]) },
+        &[1.0; 4],
+        None,
+        None,
+        GmresOptions::default(),
+    )
+    .expect_err("wrong output length must refuse");
+    assert!(matches!(
+        len_err,
+        KrylovFailure::Shape(SparseError::ShapeMismatch {
+            expected: 4,
+            got: 2,
+        })
+    ));
+}
+
+fn solve_dense_complex_reference(
+    n: usize,
+    r_diag: f64,
+    omega: f64,
+    rhs: &[crate::sparse::c64],
+    kernel: impl Fn(usize, usize) -> f64,
+) -> Vec<f64> {
+    use crate::dense::DenseLu;
+    let dim = 2 * n;
+    let mut dense = vec![0.0; dim * dim];
+    let mut dense_rhs = vec![0.0; dim];
+    for i in 0..n {
+        dense[i * dim + i] = r_diag;
+        dense[(n + i) * dim + (n + i)] = r_diag;
+        dense_rhs[i] = rhs[i].re;
+        dense_rhs[n + i] = rhs[i].im;
+        for j in 0..n {
+            let wl = omega * kernel(i, j);
+            dense[i * dim + (n + j)] = -wl;
+            dense[(n + i) * dim + j] = wl;
+        }
+    }
+    DenseLu::factor(&dense, dim)
+        .expect("dense LU")
+        .solve(&dense_rhs)
+}
+
+#[test]
+fn gmres_solve_operator_solves_complex_hmatrix_2d_log_kernel() {
+    use crate::linear::hmatrix::{HMatrix, HMatrixOptions};
+    use crate::linear::{
+        gmres_solve_operator, GmresOptions, LinearPreconditioner, PreconditionSide,
+    };
+    use crate::sparse::{c64, Scalar};
+
+    struct ComplexDiagPrecond(c64);
+    impl LinearPreconditioner<c64> for ComplexDiagPrecond {
+        fn apply(&self, r: &[c64]) -> Result<Vec<c64>, String> {
+            Ok(r.iter().map(|&v| v * self.0).collect())
+        }
+    }
+
+    // Matrix-free complex solve (R + j * omega * L) x = b backed by an ACA HMatrix on a
+    // 2-D logarithmic kernel with diagonal preconditioning.
     let n = 64usize;
     let mut coords = Vec::with_capacity(n);
     for i in 0..n {
@@ -223,8 +296,7 @@ fn gmres_solve_operator_matches_csr_gmres_and_solves_hmatrix_complex_kernel() {
         } else {
             let dx = coords[i][0] - coords[j][0];
             let dy = coords[i][1] - coords[j][1];
-            let r = dx.hypot(dy);
-            -2.0e-7 * r.ln()
+            -2.0e-7 * dx.hypot(dy).ln()
         }
     };
     let hmat = HMatrix::build(
@@ -246,14 +318,7 @@ fn gmres_solve_operator_matches_csr_gmres_and_solves_hmatrix_complex_kernel() {
 
     let r_diag = 5.0;
     let omega = 2.0 * std::f64::consts::PI * 50_000.0;
-    struct ComplexDiagPrecond(c64);
-    impl LinearPreconditioner<c64> for ComplexDiagPrecond {
-        fn apply(&self, r: &[c64]) -> Result<Vec<c64>, String> {
-            Ok(r.iter().map(|&v| v * self.0).collect())
-        }
-    }
-    let diag_inv = c64::new(1.0, 0.0) / c64::new(r_diag, omega * self_ind);
-    let precond = ComplexDiagPrecond(diag_inv);
+    let precond = ComplexDiagPrecond(c64::new(1.0, 0.0) / c64::new(r_diag, omega * self_ind));
     let rhs: Vec<c64> = (0..n)
         .map(|i| {
             #[allow(clippy::cast_precision_loss)]
@@ -291,24 +356,7 @@ fn gmres_solve_operator_matches_csr_gmres_and_solves_hmatrix_complex_kernel() {
     )
     .expect("hmatrix complex gmres");
 
-    // Reference dense real augmented solve of the exact uncompressed kernel.
-    let dim = 2 * n;
-    let mut dense = vec![0.0; dim * dim];
-    let mut dense_rhs = vec![0.0; dim];
-    for i in 0..n {
-        dense[i * dim + i] = r_diag;
-        dense[(n + i) * dim + (n + i)] = r_diag;
-        dense_rhs[i] = rhs[i].re;
-        dense_rhs[n + i] = rhs[i].im;
-        for j in 0..n {
-            let wl = omega * kernel(i, j);
-            dense[i * dim + (n + j)] = -wl;
-            dense[(n + i) * dim + j] = wl;
-        }
-    }
-    let exact = DenseLu::factor(&dense, dim)
-        .expect("dense LU")
-        .solve(&dense_rhs);
+    let exact = solve_dense_complex_reference(n, r_diag, omega, &rhs, kernel);
     let max_err = (0..n)
         .map(|i| (hmat_out.x[i] - c64::new(exact[i], exact[n + i])).modulus())
         .fold(0.0_f64, f64::max);
@@ -318,36 +366,4 @@ fn gmres_solve_operator_matches_csr_gmres_and_solves_hmatrix_complex_kernel() {
         "HMatrix GMRES relative error {} exceeds 1e-6",
         max_err / exact_norm
     );
-
-    // 3. Operator error and wrong output length are refused explicitly.
-    let op_err = gmres_solve_operator(
-        4,
-        |_v: &[f64]| -> Result<Vec<f64>, &str> { Err("operator failed") },
-        &[1.0; 4],
-        None,
-        None,
-        GmresOptions::default(),
-    )
-    .expect_err("operator error must refuse");
-    assert_eq!(
-        op_err,
-        KrylovFailure::Operator("operator failed".to_owned())
-    );
-
-    let len_err = gmres_solve_operator(
-        4,
-        |_v: &[f64]| -> Result<Vec<f64>, &str> { Ok(vec![0.0; 2]) },
-        &[1.0; 4],
-        None,
-        None,
-        GmresOptions::default(),
-    )
-    .expect_err("wrong output length must refuse");
-    assert!(matches!(
-        len_err,
-        KrylovFailure::Shape(SparseError::ShapeMismatch {
-            expected: 4,
-            got: 2,
-        })
-    ));
 }

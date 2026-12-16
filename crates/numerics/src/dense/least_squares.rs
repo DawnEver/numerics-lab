@@ -447,17 +447,49 @@ pub fn solve_linear_least_squares(
     })
 }
 
-/// Fit a scalar correction model mapping low-fidelity `source` samples onto high-fidelity `target` samples.
+/// Fit a scalar correction model mapping low-fidelity `source` samples onto high-fidelity `target` samples
+/// using [`default_rcond`].
+///
+/// Equivalent to [`fit_correction_with_rcond`] with `rcond = default_rcond(rows, cols)`.
 ///
 /// # Errors
 /// Returns [`LeastSquaresError`] for mismatched lengths, insufficient samples for the selected model,
-/// non-finite inputs, invalid polynomial degree, or a rank-deficient design matrix.
+/// non-finite inputs, invalid polynomial degree, or a rank-deficient design matrix under `Qr`.
 pub fn fit_correction(
     source: &[f64],
     target: &[f64],
     weights: Option<&[f64]>,
     model: CorrectionModel,
     method: LeastSquaresMethod,
+) -> Result<CorrectionFit, LeastSquaresError> {
+    let cols = match model {
+        CorrectionModel::Ratio => 1,
+        CorrectionModel::Affine => 2,
+        CorrectionModel::Polynomial { degree } => degree.saturating_add(1),
+    };
+    fit_correction_with_rcond(
+        source,
+        target,
+        weights,
+        model,
+        method,
+        default_rcond(source.len(), cols),
+    )
+}
+
+/// Fit a scalar correction model mapping low-fidelity `source` samples onto high-fidelity `target` samples
+/// using an explicit relative rank cutoff `rcond` in `[0, 1)`.
+///
+/// # Errors
+/// Returns [`LeastSquaresError`] for mismatched lengths, insufficient samples for the selected model,
+/// non-finite inputs, invalid polynomial degree, invalid `rcond`, or a rank-deficient design matrix under `Qr`.
+pub fn fit_correction_with_rcond(
+    source: &[f64],
+    target: &[f64],
+    weights: Option<&[f64]>,
+    model: CorrectionModel,
+    method: LeastSquaresMethod,
+    rcond: f64,
 ) -> Result<CorrectionFit, LeastSquaresError> {
     if source.len() != target.len() {
         return Err(LeastSquaresError::ShapeMismatch(format!(
@@ -514,8 +546,7 @@ pub fn fit_correction(
         }
     }
     let design = Dense { rows, cols, data };
-    let solved =
-        solve_linear_least_squares(&design, target, weights, method, default_rcond(rows, cols))?;
+    let solved = solve_linear_least_squares(&design, target, weights, method, rcond)?;
     let max_abs_error = solved
         .residuals
         .iter()
@@ -761,5 +792,64 @@ mod tests {
         assert_eq!(svd_trunc.rank, 1);
         assert!((svd_trunc.coefficients[0] - 2.0).abs() < 1e-12);
         assert!(svd_trunc.coefficients[1].abs() < 1e-12);
+    }
+
+    #[test]
+    fn fit_correction_with_rcond_controls_rank_cutoff_and_refuses_invalid_rcond() {
+        // Nearly collinear affine samples: spread 2e-4 around x = 10 gives sigma_2 / sigma_1 ~ 8e-7.
+        let source = [10.0, 10.0 + 1e-4, 10.0 + 2e-4];
+        let target = [21.0, 21.0 + 2e-4, 21.0 + 4e-4];
+        for method in [LeastSquaresMethod::Qr, LeastSquaresMethod::Svd] {
+            let tight = fit_correction_with_rcond(
+                &source,
+                &target,
+                None,
+                CorrectionModel::Affine,
+                method,
+                1e-10,
+            )
+            .expect("tight rcond keeps rank 2");
+            assert_eq!(tight.rank, 2);
+            assert!((tight.coefficients[0] - 1.0).abs() < 1e-6);
+            assert!((tight.coefficients[1] - 2.0).abs() < 1e-6);
+        }
+
+        let qr_loose = fit_correction_with_rcond(
+            &source,
+            &target,
+            None,
+            CorrectionModel::Affine,
+            LeastSquaresMethod::Qr,
+            1e-3,
+        )
+        .expect_err("loose rcond refuses near-collinear QR fit");
+        assert!(matches!(
+            qr_loose,
+            LeastSquaresError::RankDeficient { rank: 1, cols: 2 }
+        ));
+
+        let svd_loose = fit_correction_with_rcond(
+            &source,
+            &target,
+            None,
+            CorrectionModel::Affine,
+            LeastSquaresMethod::Svd,
+            1e-3,
+        )
+        .expect("loose rcond truncates SVD rank");
+        assert_eq!(svd_loose.rank, 1);
+
+        for bad in [-1.0, 1.0, f64::NAN] {
+            let err = fit_correction_with_rcond(
+                &source,
+                &target,
+                None,
+                CorrectionModel::Affine,
+                LeastSquaresMethod::Qr,
+                bad,
+            )
+            .expect_err("invalid rcond refused");
+            assert!(matches!(err, LeastSquaresError::InvalidTolerance(_)));
+        }
     }
 }
