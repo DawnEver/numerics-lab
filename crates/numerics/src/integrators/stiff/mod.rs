@@ -44,6 +44,12 @@ pub trait StiffProblem {
         let _ = (t, y);
         None
     }
+
+    /// Return `true` when `f(t, y)` does not depend explicitly on `t`, allowing Rosenbrock methods
+    /// to skip the `df/dt` finite difference (`false` by default).
+    fn is_autonomous(&self) -> bool {
+        false
+    }
 }
 
 /// The selectable stiff method.
@@ -298,6 +304,10 @@ impl<P: StiffProblem> Context<'_, P> {
             .fold(f64::INFINITY, f64::min)
             .min(1e-3);
         (10.0 * f64::EPSILON / rtol).max(0.03f64.min(rtol.sqrt()))
+    }
+
+    pub(crate) fn is_autonomous(&self) -> bool {
+        self.problem.is_autonomous()
     }
 
     pub(crate) fn record(&mut self, t: f64, y: &[f64]) {

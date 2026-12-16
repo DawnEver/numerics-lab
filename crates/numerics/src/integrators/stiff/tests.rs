@@ -162,7 +162,7 @@ fn rodas3_and_rodas4_converge_at_their_classical_orders() {
 
     for (method, expected_order) in [(StiffMethod::Rodas3, 3.0), (StiffMethod::Rodas4, 4.0)] {
         let mut errors = Vec::new();
-        for &h in &[0.1, 0.05] {
+        for &h in &[0.1, 0.05, 0.025] {
             let mut opts = StiffOptions::uniform(1, 1.0, 1.0);
             opts.first_step = Some(h);
             opts.max_step = h;
@@ -171,10 +171,62 @@ fn rodas3_and_rodas4_converge_at_their_classical_orders() {
                 .last()[0];
             errors.push((y_end - y_ref).abs());
         }
-        let observed = (errors[0] / errors[1]).log2();
+        let p1 = (errors[0] / errors[1]).log2();
+        let p2 = (errors[1] / errors[2]).log2();
         assert!(
-            observed > expected_order - 0.15,
-            "{method:?} observed order {observed:.2} (errors {errors:?}), expected ~{expected_order}"
+            p1 > expected_order - 0.15 && p2 > expected_order - 0.15,
+            "{method:?} observed orders ({p1:.2}, {p2:.2}) from {errors:?}, expected ~{expected_order}"
+        );
+    }
+}
+
+#[test]
+fn rodas3_and_rodas4_damp_extreme_stiffness_in_one_step_l_stability() {
+    // Dynamic L-stability: y' = -1e10 y, y(0) = 1, single step h = 1 must land at |y(1)| ~ 0
+    // (autonomous flag skips df/dt). Also verify forced variant y' = -1e10 (y - 1), y(0) = 0 -> y(1) ~ 1.
+    struct Decay;
+    impl StiffProblem for Decay {
+        type Error = ();
+        fn rhs(&mut self, _t: f64, y: &[f64]) -> Result<Vec<f64>, ()> {
+            Ok(vec![-1e10 * y[0]])
+        }
+        fn jacobian(&mut self, _t: f64, _y: &[f64]) -> Option<Result<Vec<f64>, ()>> {
+            Some(Ok(vec![-1e10]))
+        }
+        fn is_autonomous(&self) -> bool {
+            true
+        }
+    }
+    struct ForcedEquilibrium;
+    impl StiffProblem for ForcedEquilibrium {
+        type Error = ();
+        fn rhs(&mut self, _t: f64, y: &[f64]) -> Result<Vec<f64>, ()> {
+            Ok(vec![-1e10 * (y[0] - 1.0)])
+        }
+        fn jacobian(&mut self, _t: f64, _y: &[f64]) -> Option<Result<Vec<f64>, ()>> {
+            Some(Ok(vec![-1e10]))
+        }
+        fn is_autonomous(&self) -> bool {
+            true
+        }
+    }
+    for method in [StiffMethod::Rodas3, StiffMethod::Rodas4] {
+        let mut opts = StiffOptions::uniform(1, 1.0, 1.0);
+        opts.first_step = Some(1.0);
+        opts.max_step = 1.0;
+        let decay = integrate(&mut Decay, method, 0.0, &[1.0], 1.0, &opts).unwrap();
+        assert_eq!(decay.stats.accepted, 1, "{method:?} should take one step");
+        assert!(
+            decay.last()[0].abs() < 1e-8,
+            "{method:?} dynamic L-stability failed: y(1) = {:e}",
+            decay.last()[0]
+        );
+        let forced = integrate(&mut ForcedEquilibrium, method, 0.0, &[0.0], 1.0, &opts).unwrap();
+        assert_eq!(forced.stats.accepted, 1);
+        assert!(
+            (forced.last()[0] - 1.0).abs() < 1e-8,
+            "{method:?} forced L-stability failed: y(1) = {:e}",
+            forced.last()[0]
         );
     }
 }

@@ -140,6 +140,30 @@ impl From<SparseError> for ArithmeticError {
     }
 }
 
+/// Inflate a non-negative round-to-nearest bound computed with at most `roundings` binary64
+/// operations so the returned binary64 value is strictly >= the exact mathematical bound.
+///
+/// By Higham's lemma, `m` round-to-nearest operations on non-negative values yield
+/// `fl(B) >= (1 - m u) B`, and dividing by `fl(1 - (m + 2) u)` (where `u = eps / 2`) satisfies
+/// `fl(fl(B) / fl(1 - (m + 2) u)) >= (1 - u)(1 - m u) / (1 - (m + 1) u) * B > B` whenever
+/// `(m + 2) u < 0.5`.
+fn inflate_upward(value: f64, roundings: usize) -> Result<f64, ArithmeticError> {
+    if value == 0.0 {
+        return Ok(0.0);
+    }
+    let m = roundings.saturating_add(2);
+    #[allow(clippy::cast_precision_loss)]
+    let margin = (m as f64) * (0.5 * f64::EPSILON);
+    if margin >= 0.5 {
+        return Err(ArithmeticError::UnrepresentableOperands);
+    }
+    let inflated = value / (1.0 - margin);
+    if !inflated.is_finite() {
+        return Err(ArithmeticError::UnrepresentableOperands);
+    }
+    Ok(inflated)
+}
+
 /// Internal per-row arithmetic result.
 struct RowArithmetic {
     values: Vec<f64>,
@@ -198,8 +222,9 @@ fn row_arithmetic(
             return Err(ArithmeticError::UnrepresentableOperands);
         }
         let gamma = raw_gamma / (1.0 - raw_gamma);
-        let bound_val = gamma * magnitude / (1.0 - gamma);
-        if magnitude != 0.0 && bound_val < f64::MIN_POSITIVE {
+        let raw_bound = gamma * magnitude / (1.0 - gamma);
+        let bound_val = inflate_upward(raw_bound, count.saturating_mul(2).saturating_add(8))?;
+        if magnitude != 0.0 && raw_bound < f64::MIN_POSITIVE {
             known[row] = false;
         }
         values[row] = bound_val;
@@ -262,7 +287,8 @@ pub fn affine_residual_bound(
     } = row_arithmetic(matrix, vector, residual)?;
     for i in 0..n_rows {
         known[i] &= bound.known[i];
-        values[i] += bound.values[i] / (1.0 - gammas[i]);
+        let combined = values[i] + bound.values[i] / (1.0 - gammas[i]);
+        values[i] = inflate_upward(combined, 4)?;
         if !known[i] {
             values[i] = 0.0;
         }
@@ -327,7 +353,9 @@ pub fn transport_residual_bound(
         if propagated != 0.0 && propagated < f64::MIN_POSITIVE {
             known[row] = false;
         }
-        values[row] = (values[row] + propagated) / (1.0 - gammas[row]);
+        let raw_total = (values[row] + propagated) / (1.0 - gammas[row]);
+        let row_ops = (end - start).saturating_mul(2).saturating_add(4);
+        values[row] = inflate_upward(raw_total, row_ops)?;
         if !known[row] {
             values[row] = 0.0;
         }
@@ -402,7 +430,7 @@ pub fn sparse_product_bound(
                 return Err(ArithmeticError::UnrepresentableOperands);
             }
             let gamma = k_eps / (1.0 - k_eps);
-            let bnd = gamma * abs_sum;
+            let bnd = inflate_upward(gamma * abs_sum, count.saturating_mul(2).saturating_add(6))?;
             #[allow(clippy::cast_possible_truncation)]
             let col_u32 = col as u32;
             if val != 0.0 {
@@ -623,5 +651,66 @@ mod tests {
         assert!(combined.values[0] > 1e-15);
         assert_eq!(combined.values[1], 0.0);
         assert_eq!(combined.law, vec![0.1, 0.2]);
+    }
+
+    #[test]
+    fn matrix_vector_roundoff_never_underestimates_actual_binary64_error_against_exact_defect() {
+        // Deterministic LCG over 500 rows (varying nnz including n = 1, cancelling terms, mixed scales):
+        // compare working-precision residual `rhs[i] - sum_j a_ij * x_j` against exact `rounded_defect`
+        // and prove the certified bound is strictly >= the observed binary64 rounding error everywhere.
+        let mut state: u64 = 0x517c_c1b7_2722_0a95;
+        let mut next_f64 = || -> f64 {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            #[allow(clippy::cast_precision_loss)]
+            let u = (state >> 11) as f64 / (1_u64 << 53) as f64;
+            2.0 * u - 1.0
+        };
+        let n_rows = 500;
+        let n_cols = 12;
+        let mut coo = Coo::<f64>::with_capacity(n_rows, n_cols, n_rows * 6);
+        let mut x = vec![0.0; n_cols];
+        for xi in &mut x {
+            *xi = next_f64() * 10.0;
+        }
+        let mut rhs = vec![0.0; n_rows];
+        for (row, rhs_entry) in rhs.iter_mut().enumerate() {
+            let nnz = (row % 6) + 1;
+            let mut approx_sum = 0.0_f64;
+            for k in 0..nnz {
+                let col = (row + k) % n_cols;
+                let a = next_f64() * if k == 0 { 1e6 } else { 1.0 };
+                #[allow(clippy::cast_possible_truncation)]
+                coo.push_unchecked(row as u32, col as u32, a);
+                approx_sum += a * x[col];
+            }
+            // Plant near-cancellation on half the rows so residual rounding is maximized.
+            *rhs_entry = if row % 2 == 0 {
+                approx_sum
+            } else {
+                approx_sum + next_f64()
+            };
+        }
+        let matrix = coo.to_csr().unwrap();
+        let bound = matrix_vector_roundoff(&matrix, &x, &rhs).unwrap();
+        let exact = rounded_defect(&matrix, &x, &rhs).unwrap();
+        let indptr = matrix.indptr();
+        let indices = matrix.indices();
+        let data = matrix.values();
+        for row in 0..n_rows {
+            assert!(bound.known[row], "row {row} should be known");
+            let mut dot = 0.0_f64;
+            for idx in indptr[row] as usize..indptr[row + 1] as usize {
+                dot += data[idx] * x[indices[idx] as usize];
+            }
+            let working_defect = rhs[row] - dot;
+            let rounding_error = (working_defect - exact[row]).abs();
+            assert!(
+                rounding_error <= bound.values[row],
+                "row {row}: observed rounding error {rounding_error:e} exceeded certified bound {:e}",
+                bound.values[row]
+            );
+        }
     }
 }

@@ -40,7 +40,8 @@ struct Tableau<const S: usize> {
     m: [f64; S],
     /// Embedded error weights `err = sum_i e[i] * u_i`.
     e: [f64; S],
-    /// Order of the lower (embedded) formula for PI/deadbeat step-size scaling `err^(-1 / (q + 1))`.
+    /// Exponent `1 / (q + 1)` (where `q` is the embedded error order) for the elementary
+    /// step-size controller `err^(-1 / (q + 1))`.
     error_exponent: f64,
 }
 
@@ -322,10 +323,15 @@ fn run_tableau<P: StiffProblem, const S: usize>(
         }
 
         let jac = ctx.jacobian(t, &y, &f0)?;
-        let df_dt = time_derivative(ctx, t, &y, &f0, direction * step_mag)?;
+        let df_dt = if ctx.is_autonomous() {
+            vec![0.0; ctx.n]
+        } else {
+            time_derivative(ctx, t, &y, &f0, direction * step_mag)?
+        };
 
         let mut current_mag = step_mag;
         let mut current_hit = hit_end;
+        let mut rejected_here = false;
         loop {
             let h = direction * current_mag;
             let (y_next, error) = trial_step(ctx, tab, t, &y, &f0, &jac, &df_dt, h)?;
@@ -338,14 +344,16 @@ fn run_tableau<P: StiffProblem, const S: usize>(
                     break;
                 }
                 f0 = ctx.rhs(t, &y)?;
+                let max_grow = if rejected_here { 1.0 } else { 6.0 };
                 let factor = if error == 0.0 {
-                    6.0
+                    max_grow
                 } else {
-                    (0.9 * error.powf(-tab.error_exponent)).clamp(0.2, 6.0)
+                    (0.9 * error.powf(-tab.error_exponent)).clamp(0.2, max_grow)
                 };
                 width = (current_mag * factor).min(options.max_step);
                 break;
             }
+            rejected_here = true;
             ctx.stats.rejected += 1;
             let shrink = if finite && error > 0.0 {
                 (0.9 * error.powf(-tab.error_exponent)).clamp(0.1, 0.5)
