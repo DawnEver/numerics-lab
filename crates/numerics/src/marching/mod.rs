@@ -262,6 +262,7 @@ where
             hi: dt_full,
             g_hi: g_end[i],
             sign_lo: event_sign(g_at_start[i]),
+            min_step: (dt_full * f64::EPSILON).max(f64::MIN_POSITIVE.sqrt()),
         };
         let mut probe = |dt: f64| -> Result<f64, MarchError> {
             let u = step_to(dt)?;
@@ -291,6 +292,10 @@ struct Bracket {
     hi: f64,
     g_hi: f64,
     sign_lo: bool,
+    /// Smallest positive step size polish will probe (`max(dt_full * eps, sqrt(MIN_POSITIVE))`),
+    /// fixed from the nominal step so a crossing at `lo == 0` never shrinks to a subnormal step
+    /// whose reciprocal squared overflows an implicit integrator's residual norm.
+    min_step: f64,
 }
 
 impl Bracket {
@@ -335,13 +340,37 @@ impl Bracket {
         Ok(spent)
     }
 
-    /// No representable instant (nor step size) lies strictly between the ends, so `t0 + hi` is
-    /// the first flipped instant.
-    fn resolved(&self) -> bool {
-        self.lo.next_up() >= self.hi || (self.t0 + self.lo).next_up() >= self.t0 + self.hi
+    /// Strict interior bounds `(low, high)` for a polish probe: every `dt` in `[low, high]`
+    /// strictly advances `t0 + lo`, stays strictly before `t0 + hi`, and stays above the
+    /// subnormal floor so implicit integrators never overflow `1 / dt` (e.g. `0.0.next_up()`
+    /// = `5e-324` when a crossing sits at `lo == 0.0`). Returns `None` when the bracket is
+    /// already resolved.
+    fn inner_bounds(&self) -> Option<(f64, f64)> {
+        let t_lo = self.t0 + self.lo;
+        let t_hi = self.t0 + self.hi;
+        if self.lo.next_up() >= self.hi || t_lo.next_up() >= t_hi {
+            return None;
+        }
+        let mut low = self
+            .lo
+            .next_up()
+            .max(t_lo.next_up() - self.t0)
+            .max(self.min_step);
+        while low < self.hi && self.t0 + low <= t_lo {
+            low = low.next_up();
+        }
+        let mut high = self.hi.next_down().min(t_hi.next_down() - self.t0);
+        while high > low && self.t0 + high >= t_hi {
+            high = high.next_down();
+        }
+        if low <= high && low > self.lo && high < self.hi {
+            Some((low, high))
+        } else {
+            None
+        }
     }
 
-    /// Phase 2: Illinois regula falsi with Brent's guard, down to [`Self::resolved`], within
+    /// Phase 2: Illinois regula falsi with Brent's guard, down to the resolved bracket, within
     /// `budget` probes.
     #[allow(clippy::manual_midpoint)]
     fn polish<P>(&mut self, budget: usize, probe: &mut P) -> Result<(), MarchError>
@@ -355,9 +384,9 @@ impl Bracket {
         // earn a bisection, so a ragged `g` still narrows.
         let mut widths = vec![self.hi - self.lo];
         for _ in 0..budget {
-            if self.resolved() {
+            let Some((low, high)) = self.inner_bounds() else {
                 break;
-            }
+            };
             let width = self.hi - self.lo;
             let stalled = widths.len() >= 3 && width > 0.5 * widths[widths.len() - 3];
             let secant = self.hi - self.g_hi * width / (self.g_hi - self.g_lo);
@@ -368,8 +397,8 @@ impl Bracket {
                 secant
             };
             // Strictly inside, so every probe narrows: a converged secant sitting on an end is
-            // pulled one ulp in, which is exactly the probe that proves that end the crossing.
-            let dt = aim.clamp(self.lo.next_up(), self.hi.next_down());
+            // pulled one representable instant in, which is the probe that proves that end.
+            let dt = aim.clamp(low, high);
             let moved_lo = self.take(dt, probe)?;
             if last_moved_lo == Some(moved_lo) {
                 if moved_lo {

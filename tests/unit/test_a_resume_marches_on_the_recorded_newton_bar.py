@@ -1,9 +1,9 @@
 """A checkpoint records the march's Newton bar, and a resume marches on it -- not on one its caller recomputes.
 
-A caller sizes the bar off its problem's load (`hamilton.studies.transient._constrained.step_tolerance`). On a
-resume it can only read that load at the resume instant, and through the restored material history: under a
-cosine drive or a hysteretic law that is another number, and a Newton stopping on another bar is another
-trajectory. The bar the straight march stopped on is part of its state, so the record carries it.
+A caller sizes the bar off its problem's initial load. On a resume it can only read that load at
+the resume instant and through the restored material history: under a cosine drive or a hysteretic
+law that is another number, and a Newton stopping on another bar is another trajectory. The bar the
+straight march stopped on is part of its state, so the record carries it.
 """
 
 import json

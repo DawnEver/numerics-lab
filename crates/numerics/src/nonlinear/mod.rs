@@ -66,10 +66,9 @@ pub const RTOL_ENERGY_PCT: f64 = 0.01;
 
 /// The RESIDUAL-stopped (Newton-family) bar, in the same percent unit: `1e-6` relative.
 ///
-/// The Python's `core.newton_rtol` (its own config field since the 2026-09-26 user ruling): at the
-/// fixed-point `1e-4` Newton left `dA ~ 6e-5` on `case_d`, and a quadratic iteration or two
-/// buys `1e-6`. [`default_rtol_energy_pct`] routes each strategy to one of the two by its declared
-/// [`StopRule`], exactly as `hamilton.nonlinear_defaults.stop_rtol_energy_pct` does.
+/// At the fixed-point `1e-4` bar, Newton steps can still leave `~6e-5` relative solution drift,
+/// while one or two additional quadratic iterations reach `1e-6`. [`default_rtol_energy_pct`]
+/// routes each strategy to one of the two defaults by its declared [`StopRule`].
 pub const NEWTON_RTOL_PCT: f64 = 1e-4;
 
 /// What a strategy judges convergence on -- DECLARED by the strategy

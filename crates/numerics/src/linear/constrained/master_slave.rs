@@ -3,20 +3,15 @@
 //! Port of `resolve_constraint_chains` in `python/numerics_lab/linear/constrained/master_slave.py`, and it
 //! lives HERE because that is where the Python has it.
 //!
-//! # It arrived here as a MOVE, which is the point
+//! # Placement
 //!
-//! The first Rust caller was the MEC boundary-fold reduction, and the port landed in
-//! `hamilton_mec::constraints` with its own docstring recording the placement as DEBT: "when a
-//! second Rust caller appears it MOVES to the engine (`numerics::linear::constrained::master_slave`) rather than being copied,
-//! because a second copy is the exact defect the Python consolidation removed." The second
-//! caller is the FEA hanging-node fold (`hamilton_fem::solve`), so the move happened rather than
-//! the copy, and `hamilton_mec` re-exports from here. That is the whole reason the debt was
-//! written down as a CONDITION rather than as a wish.
+//! Shared across both network/boundary-fold reductions and finite-element hanging-node folds,
+//! providing one canonical resolver for chained master-slave constraints.
 //!
 //! # Why it exists at all
 //!
-//! Both solvers used to eliminate one constraint at a time in DECLARATION ORDER. That resolves
-//! only if the list happens to be topologically sorted, and nothing produces it that way.
+//! Eliminating one constraint at a time in declaration order resolves only if the list happens
+//! to be topologically sorted, and nothing produces it that way.
 //! Measured on a 5x5 unit-quad grid carrying `A = 0.3x - 0.7y` (exactly representable, so a
 //! correct fold cannot move the solution): independent constraints left `max|A - exact|` at
 //! 4e-16, while the chain `12 <- {11, 13}` with `11 <- {6, 16}` gave 5.500e-01 declared one way

@@ -368,6 +368,40 @@ fn without_polish_probes_the_instant_is_flipped_and_within_tolerance() {
     );
 }
 
+/// A crossing one or a few ulps past `t0` leaves `lo == 0.0` during polish; clamping the secant
+/// aim to `0.0.next_up()` (`5e-324`) would probe a subnormal step where `t0 + dt == t0` and
+/// `1 / dt` overflows in an implicit integrator. Every probe must strictly advance `t0` and keep
+/// `1 / dt` finite.
+#[test]
+fn polish_near_step_start_never_probes_subnormal_or_zero_advance_steps() {
+    let t0 = 1.0_f64 - 3.0 * f64::EPSILON;
+    let (found, asked) = locate_on_clock(t0, 0.07, |u| u - 1.0, Bisection::default());
+    assert_eq!(found.expect("crossing at 1.0").time, 1.0);
+    for &dt in &asked {
+        assert!(dt > 0.0, "non-positive probe dt = {dt:e}");
+        assert!(
+            t0 + dt > t0,
+            "probe dt = {dt:e} did not advance t0 = {t0:?}"
+        );
+        let inv = 1.0 / dt;
+        assert!(
+            inv.is_finite() && (inv * inv).is_finite(),
+            "probe dt = {dt:e} overflows implicit step reciprocal"
+        );
+    }
+
+    // Also when t0 == 0.0 and the crossing is right at zero (g(0) = 0, dropping negative).
+    let (found_zero, asked_zero) = locate_on_clock(0.0, 0.05, |u| -u, Bisection::default());
+    assert!(found_zero.is_some());
+    for &dt in &asked_zero {
+        let inv = 1.0 / dt;
+        assert!(
+            inv.is_finite() && (inv * inv).is_finite(),
+            "probe dt = {dt:e} at t0 = 0 overflows implicit step reciprocal"
+        );
+    }
+}
+
 // --- the chatter guard ---------------------------------------------------------------------
 
 #[test]
