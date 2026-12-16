@@ -34,8 +34,9 @@ pub use expm::{expm, ExpmError, MAX_N as EXPM_BIT_IDENTICAL_MAX_N};
 pub use lapack::{cond, solve, solve_backward_checked, CondError, DenseLu, COND_MAX_N};
 #[cfg(feature = "threaded")]
 pub use least_squares::{
-    default_rcond, fit_correction, solve_linear_least_squares, CorrectionFit, CorrectionModel,
-    LeastSquaresError, LeastSquaresMethod, LinearLeastSquaresResult,
+    default_rcond, fit_correction, fit_correction_with_rcond, solve_linear_least_squares,
+    CorrectionFit, CorrectionModel, LeastSquaresError, LeastSquaresMethod,
+    LinearLeastSquaresResult,
 };
 #[cfg(feature = "threaded")]
 pub use logm::{logm, LogmError};
