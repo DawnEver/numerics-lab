@@ -1,6 +1,5 @@
-//! Block static condensation's own identities, carried over from a downstream consumer's
-//! `rust/crates/hamilton_sdm/tests/coupled.rs` (a74923ef38): the condensed step is the dense solve
-//! (which also pins the LU's row permutation), and `block_matvec` is each block's own product.
+//! Block static condensation identities: the condensed step matches the full dense solve
+//! (pinning the LU's row permutation), and `block_matvec` reproduces each block's product.
 
 // Test fixtures: indices and counts are small, so every cast is exact.
 #![allow(clippy::cast_precision_loss)]

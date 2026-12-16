@@ -6,10 +6,15 @@
 use std::ops::{Add, Div, Mul, Neg, Sub};
 
 mod dual;
+pub mod finite;
 pub mod fmath;
 mod lanes;
 
 pub use dual::Dual;
+pub use finite::{
+    finite_argmax, finite_argmin, finite_clamp, finite_cmp, finite_max, finite_max_pair,
+    finite_min, finite_min_pair, sort_finite, Finite, FiniteError, NonNegative, Positive,
+};
 pub use lanes::{Lanes, LANES};
 
 /// A real number a generic kernel computes with.

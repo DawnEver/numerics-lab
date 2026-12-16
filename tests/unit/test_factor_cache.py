@@ -53,7 +53,7 @@ class _LinearSpring(_SpringBase):
 
 
 class _NoKeySpring(_SpringBase):
-    """The same physics WITHOUT the reuse seam -- the pre-W6 problem shape (hamilton today)."""
+    """The same physics WITHOUT the factorization reuse seam."""
 
 
 def _study(dt: float = 0.05, t1: float = 1.0, integrator=IntegratorKind.BDF2) -> TimeWindow:

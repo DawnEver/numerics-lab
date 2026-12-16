@@ -155,7 +155,7 @@ fn every_solved_fixture_agrees_with_the_python_on_every_backend() {
 
 #[test]
 fn iccg_and_auto_agree_with_committed_python_direct_answers() {
-    // This compares solutions, not a live Python ICCG trajectory or a JMAG result.
+    // This compares solutions against committed direct-solve goldens, not a live external solver trajectory.
     let g = golden();
     let mut iccg_cases = 0;
     for (name, case) in g["cases"].as_object().expect("cases") {

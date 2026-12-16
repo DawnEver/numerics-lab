@@ -1,12 +1,8 @@
 """With a state range, the adjoint share never moves a state the range holds fixed.
 
-JMAG cond03 mesh, closed-loop Laplace x FEA re-admission at t = 156 us (Ada 8002602; operands
-captured by 8008211): a winding row over its bar was shared onto the ELIMINATED rows, and the share
-took up to 1.3e-10 on the air field rows and 1.5e-12 on the stored-charge rows. Those rows solve for
-STATE coordinates, so 46110 field states moved by up to 1.7e-10. The supplied state range holds
-them fixed, and the correction resets them to zero; the eliminated rows then lost the shift they
-had absorbed. Field rows were left up to 250x their bars ("contradicts actual original rows after
-exact homogeneous anchors"). Before that reset, every original row held its bar.
+In a coupled DAE re-admission step, sharing a residual over its bar onto eliminated rows can move
+state coordinates when those rows solve for states rather than rates. The supplied state range
+holds state coordinates fixed so the residual share moves rate rows only.
 
 Under a state range the share moves RATES only: the rows that solve for states (air state rows and
 stored-charge rows) take a zero bar, which `_eliminated_share` reads as exact.

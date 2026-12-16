@@ -1,18 +1,8 @@
 """A nonlinear solve that cannot finish must RAISE, not run until something else kills it.
 
-MEASURED 2026-08-25, from `output/heavy.log`: `heavy` returned INCONCLUSIVE -- *"no arithmetic to
-check: pytest reported no collection or no summary"* -- because
-`test_torque_ripple_sweep_discovers_and_runs[case_a]` (the 10th of 16 ripple cases; the log's
-progress line reads `xFxxxxxxF` then `Timeout`) hung inside `_umath_linalg.lstsq`, reached via the
-sdm rotation sweep. `pytest.mark.timeout(5400)` could not interrupt it: on Windows the thread method
-cannot unwind a C-level call, so it dumped stacks and took the PROCESS down. One unbounded solve
-therefore cost the whole tier its verdict -- not one red test, but every result in the run.
-
-WHY A RETURN FLAG WOULD NOT DO, and this is the deciding fact rather than a preference:
-`IterationResult.converged` already exists, and NOTHING in `hamilton/` reads it -- every occurrence
-of the word in that package is prose. A solve that quietly returned `converged=False` would be
-"a warning on an unchanged success return", the shape the taste rules name as forbidden, and the
-test of it is whether the CALLER can tell. It cannot. So the budget raises.
+A dense least-squares step inside a nonlinear loop can run long enough to hit a process timeout if
+no wall-clock budget is enforced. A quiet ``IterationResult.converged=False`` return can be missed
+by callers expecting a converged state, so exceeding the budget raises explicitly.
 
 WHY THE SYSTEM AND NOT THE STRATEGY. The expensive call is `system.solve_linear` (the dense
 truncated-SVD least squares, measured at exponent 2.68 on this box). Wrapping the SYSTEM puts the

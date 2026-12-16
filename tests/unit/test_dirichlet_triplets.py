@@ -1,10 +1,7 @@
-"""``gauss.linear.apply_dirichlet_triplets`` -- Dirichlet pinning as pure COO algebra.
+"""``numerics_lab.linear.apply_dirichlet_triplets`` -- Dirichlet pinning as pure COO algebra.
 
-The tests move WITH the code (V2 step 2b): this function used to be
-``hamilton.discretizations.fem._solve._apply_dirichlet`` and was only ever exercised through FEA
-and time-harmonic solves. Pinning is not an FEA operation, so it is now a ``gauss`` citizen and
-gets its own tests at that level -- including the DTYPE property the harmonic path silently
-depended on and nothing checked directly.
+Pinning is a physics-free sparse matrix operation and carries its own unit tests at the numerical
+layer -- including the dtype preservation property required by complex harmonic solves.
 """
 
 from __future__ import annotations

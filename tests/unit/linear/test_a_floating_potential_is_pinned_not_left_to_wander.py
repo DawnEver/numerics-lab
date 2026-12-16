@@ -194,26 +194,15 @@ def test_the_detector_is_scale_free(n: int) -> None:
     assert floats_on_a_constant(csr_matrix(mat.toarray() * 1e-6)) is True
 
 
-# --- PORTED FROM `feat/jmag-integration` AT THE 2026-09-16 INTEGRATION -----------------------
+# --- Floating-mode pinning tests for orphan pins beside a floating bulk -----------------------
 #
-# That lane wrote its own copy of this file under `tests/unit/hamilton/fem/`, against its own
-# `has_no_reference` / `gauge_pin_constant_mode` API. THE COPY COULD NOT IMPORT ON ITS OWN BRANCH:
-# it imports `_gauge_pin_constant_mode` and `_gauge_pin_orphan_dofs` from
-# `hamilton/discretizations/fem/_solve.py`, which defines neither -- it imports the PUBLIC names
-# from `gauss.linear`. So it was a collection error there and had never run.
+# Explicit reference declaration avoids inferring boundary conditions from matrix rows: a real
+# Dirichlet row and an eliminated slave row look identical in the assembled matrix, so a
+# matrix-only detector can over-pin a properly constrained model.
 #
-# THE API DID NOT SURVIVE THE MERGE AND THE REASON IS ON RECORD: their detector infers the
-# reference FROM THE MATRIX, and `gauge_pin_floating_constant`'s docstring is the argument against
-# doing that -- "a real Dirichlet row and a fold's eliminated slave row are the SAME OBJECT ... a
-# detector that guessed would eventually pin a SECOND dof on a properly constrained model". Their
-# `test_an_ANTIPERIODIC_pair_also_counts_as_a_reference` asserts exactly the guessing this side
-# refuses, so the file could not be ported wholesale.
-#
-# THESE TWO CLAIMS COULD, and they are the lane's real finding rather than its API: an orphan pin
-# writes an IDENTITY row, an identity row sums to 1, and a detector that counts it as a reference
-# leaves the coupled bulk floating. This side is immune BY CONSTRUCTION -- `constraint_rows`
-# excludes a lone diagonal before `floats_on_a_constant` reads it -- and that immunity is worth a
-# test that says so rather than an argument that implies it.
+# Likewise, an orphan pin writes an identity row whose row sum is 1; a detector that counts it as
+# a boundary reference leaves the coupled bulk floating. `constraint_rows` excludes a lone
+# diagonal before `floats_on_a_constant` reads it, and the tests below pin that guarantee.
 
 
 def _with_orphan(n: int) -> csr_matrix:

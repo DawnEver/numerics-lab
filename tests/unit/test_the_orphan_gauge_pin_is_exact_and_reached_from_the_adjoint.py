@@ -2,13 +2,10 @@
 
 # The defect
 
-``hamilton.error_estimate.dwr_indicator`` reassembles the SAME linear magnetostatic stiffness the
-primal solve assembles, pins the same Dirichlet nodes, and solves it with the QoI load. The primal
-paths (``fem._solve``, ``fem._newton``) additionally gauge-pin every ORPHAN dof -- a row whose
-entries are all numerically zero, which a mesh that collapses at the axis produces because the node
-is owned only by zero-area cells. The adjoint did not. So the adjoint's MATRIX differed from the
-working primal's by exactly that pin and was exactly singular (rank deficiency 1, measured on
-``case_e``: order 2294, node 0, owned by two collinear Q4 cells of area 1.0e-25).
+An adjoint error estimator reassembles the same linear stiffness as the primal solve, pins the same
+Dirichlet nodes, and solves it with the QoI load. When the primal path additionally gauge-pins
+every orphan dof (a row whose entries are all numerically zero, e.g. a node owned only by zero-area
+cells), the adjoint must apply the exact same pin or its matrix is singular (rank deficiency 1).
 
 Before ``gauss.linear``'s singular guard was reached from that call site, the adjoint returned NaN,
 Dorfler marking selected nothing from a NaN indicator, the adaptive loop read that as convergence
