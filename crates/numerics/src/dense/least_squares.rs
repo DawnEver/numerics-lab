@@ -45,6 +45,19 @@ pub enum CorrectionModel {
     },
 }
 
+impl CorrectionModel {
+    /// Design-matrix column count (`1` for [`Self::Ratio`], `2` for [`Self::Affine`], `degree + 1` for
+    /// [`Self::Polynomial`]).
+    #[must_use]
+    pub const fn columns(self) -> usize {
+        match self {
+            Self::Ratio => 1,
+            Self::Affine => 2,
+            Self::Polynomial { degree } => degree.saturating_add(1),
+        }
+    }
+}
+
 /// Reason a dense least-squares solve or correction fit refused its inputs.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LeastSquaresError {
@@ -462,18 +475,13 @@ pub fn fit_correction(
     model: CorrectionModel,
     method: LeastSquaresMethod,
 ) -> Result<CorrectionFit, LeastSquaresError> {
-    let cols = match model {
-        CorrectionModel::Ratio => 1,
-        CorrectionModel::Affine => 2,
-        CorrectionModel::Polynomial { degree } => degree.saturating_add(1),
-    };
     fit_correction_with_rcond(
         source,
         target,
         weights,
         model,
         method,
-        default_rcond(source.len(), cols),
+        default_rcond(source.len(), model.columns()),
     )
 }
 
@@ -499,18 +507,12 @@ pub fn fit_correction_with_rcond(
         )));
     }
     let rows = source.len();
-    let cols = match model {
-        CorrectionModel::Ratio => 1,
-        CorrectionModel::Affine => 2,
-        CorrectionModel::Polynomial { degree } => {
-            if degree == 0 {
-                return Err(LeastSquaresError::InvalidDegree(
-                    "polynomial correction degree must be >= 1".to_owned(),
-                ));
-            }
-            degree + 1
-        }
-    };
+    if matches!(model, CorrectionModel::Polynomial { degree: 0 }) {
+        return Err(LeastSquaresError::InvalidDegree(
+            "polynomial correction degree must be >= 1".to_owned(),
+        ));
+    }
+    let cols = model.columns();
     if rows < cols {
         return Err(LeastSquaresError::InsufficientSamples {
             samples: rows,
@@ -850,6 +852,23 @@ mod tests {
             )
             .expect_err("invalid rcond refused");
             assert!(matches!(err, LeastSquaresError::InvalidTolerance(_)));
+        }
+
+        // rcond = 0.0 lies in [0, 1) and retains all nonzero singular values; CorrectionModel::columns() is single-source.
+        assert_eq!(CorrectionModel::Ratio.columns(), 1);
+        assert_eq!(CorrectionModel::Affine.columns(), 2);
+        assert_eq!(CorrectionModel::Polynomial { degree: 3 }.columns(), 4);
+        for method in [LeastSquaresMethod::Qr, LeastSquaresMethod::Svd] {
+            let zero_rcond = fit_correction_with_rcond(
+                &source,
+                &target,
+                None,
+                CorrectionModel::Affine,
+                method,
+                0.0,
+            )
+            .expect("rcond = 0.0 is valid in [0, 1)");
+            assert_eq!(zero_rcond.rank, 2);
         }
     }
 }

@@ -19,7 +19,10 @@ fn the_registry_covers_the_roadmap_backends() {
         );
         LinearSolver::resolve(Some(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
     }
-    assert_eq!(KNOWN_PRECONDITIONERS, ["ic0", "ilu", "jacobi", "ssor"]);
+    assert_eq!(
+        KNOWN_PRECONDITIONERS,
+        ["ic0", "ic0-shifted", "ilu", "jacobi", "ssor"]
+    );
 }
 
 #[test]
