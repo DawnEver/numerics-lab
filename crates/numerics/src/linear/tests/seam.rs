@@ -156,3 +156,123 @@ fn the_residual_guard_does_not_fire_on_a_krylov_backend() {
             .unwrap_or_else(|e| panic!("{name}: {e}"));
     }
 }
+
+#[test]
+fn direct_failure_display_formats_every_variant_cleanly_in_linear_solve_error() {
+    use crate::linear::direct::DirectFailure;
+    use crate::sparse::SparseError;
+
+    let cases = [
+        (
+            DirectFailure::Singular {
+                detail: "zero pivot at column 4".to_owned(),
+            },
+            "zero pivot at column 4",
+        ),
+        (
+            DirectFailure::Shape(SparseError::NotSquare {
+                n_rows: 3,
+                n_cols: 4,
+            }),
+            "shape mismatch",
+        ),
+        (DirectFailure::PatternChanged, "sparsity pattern differs"),
+        (
+            DirectFailure::NotFactored,
+            "before a successful numeric factorization",
+        ),
+        (
+            DirectFailure::OutOfMemory {
+                stage: "lu numeric".to_owned(),
+            },
+            "out of memory",
+        ),
+    ];
+    for (failure, needle) in cases {
+        let direct_text = failure.to_string();
+        assert!(
+            direct_text.contains(needle),
+            "DirectFailure display {direct_text:?} missing {needle:?}"
+        );
+        let wrapped = LinearSolveError::Direct(failure).to_string();
+        assert!(
+            wrapped.contains(&direct_text),
+            "LinearSolveError::Direct {wrapped:?} did not embed Display {direct_text:?}"
+        );
+        assert!(
+            !wrapped.contains("PatternChanged") && !wrapped.contains("OutOfMemory {"),
+            "LinearSolveError::Direct leaked Debug representation: {wrapped}"
+        );
+    }
+}
+
+#[test]
+fn solve_linear_system_with_preconditioner_dispatches_krylov_auto_direct_and_refuses_iccg() {
+    use crate::linear::{
+        direct, solve_linear_system_with_preconditioner, FsaiPreconditioner, Preconditioner,
+    };
+
+    let (a, b) = spd_system(32);
+    let n = a.shape().0;
+    let diag = a.diagonal().unwrap();
+    let mut lower_vals = Vec::new();
+    for i in 0..n {
+        for p in a.indptr()[i] as usize..a.indptr()[i + 1] as usize {
+            let j = a.indices()[p] as usize;
+            if j < i {
+                lower_vals.push(-a.values()[p] / (diag[i] * diag[j]).sqrt());
+            }
+        }
+    }
+    let fsai = FsaiPreconditioner::from_matrix_factors(&a, &vec![0.0; n], &lower_vals).unwrap();
+    let expected = direct::solve(&a, &b).unwrap();
+
+    for solver in ["cg", "gmres", "auto", "direct"] {
+        let got = solve_linear_system_with_preconditioner(&a, &b, Some(solver), Some(&fsai), None)
+            .unwrap_or_else(|e| panic!("{solver} + FSAI failed: {e}"));
+        assert_close(&got, &expected, 1e-8, solver);
+    }
+
+    // `auto` with None preconditioner matches `solve_linear_system("auto")`, and on an asymmetric
+    // operator with Some(&fsai) safely falls back to `direct`.
+    let auto_none =
+        solve_linear_system_with_preconditioner(&a, &b, Some("auto"), None, None).unwrap();
+    assert_close(&auto_none, &expected, 1e-10, "auto None");
+
+    let (asym, asym_b) = super::nonsymmetric_system(10);
+    let asym_jacobi = Preconditioner::jacobi(&asym).unwrap();
+    let asym_expected = direct::solve(&asym, &asym_b).unwrap();
+    let asym_auto = solve_linear_system_with_preconditioner(
+        &asym,
+        &asym_b,
+        Some("auto"),
+        Some(&asym_jacobi),
+        None,
+    )
+    .unwrap();
+    assert_close(
+        &asym_auto,
+        &asym_expected,
+        1e-10,
+        "auto asymmetric fallback",
+    );
+
+    // `iccg` pins IC(0) and refuses any caller-supplied custom operator preconditioner.
+    assert!(matches!(
+        solve_linear_system_with_preconditioner(&a, &b, Some("iccg"), Some(&fsai), None),
+        Err(LinearSolveError::UnknownPreconditioner(_))
+    ));
+
+    // `direct` refuses a shape-mismatched preconditioner instead of silently ignoring it.
+    let wrong_fsai =
+        FsaiPreconditioner::from_log_diagonal_and_lower(vec![1.0; 4], &[0.0; 4], &[], &[], &[])
+            .unwrap();
+    assert!(solve_linear_system_with_preconditioner(
+        &a,
+        &b,
+        Some("direct"),
+        Some(&wrong_fsai),
+        None
+    )
+    .is_err());
+}
