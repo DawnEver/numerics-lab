@@ -1,6 +1,6 @@
 //! Linearly implicit L-stable stiffly accurate Rosenbrock methods for stiff ODEs `y' = f(t, y)`.
 //!
-//! Two embedded pairs are provided:
+//! Three embedded pairs are provided:
 //!
 //! - **Rodas3** (Sandu et al., 1997): 4 stages, order 3(2), `gamma = 1/2`, exact rational
 //!   coefficients, L-stable (`R(inf) = 0`) for both the order-3 advance and the embedded order-2
@@ -8,6 +8,9 @@
 //! - **Rodas4** (Hairer & Wanner, *Solving ODEs II*, IV.7, Table 6.4): 6 stages, order 4(3),
 //!   `gamma = 1/4`, L-stable for both the order-4 advance and the embedded order-3 estimate, and
 //!   stiffly accurate.
+//! - **Rosenbrock34** (Shampine, *ACM TOMS* 8, 1982; Hairer & Wanner IV.7, Table 7.2): 4 stages
+//!   with stage reuse between stages 3 and 4 (only 3 `rhs` evaluations per step), order 4(3),
+//!   `gamma = 1/2`, A-stable with strong stiff damping (`R(inf) = 1/3`, `R_hat(inf) = -1/3`).
 //!
 //! Every step solves `s` linear systems against ONE factored matrix `(1 / (gamma * h)) I - J`
 //! using the `u_i = sum_{j<=i} gamma_{ij} k_j` transformation (zero Newton iterations and zero
@@ -20,7 +23,7 @@
     clippy::float_cmp
 )]
 
-use super::{first_width, min_width, rms, Context, StiffError, StiffOptions, StiffProblem};
+use super::{min_width, raw_first_width, rms, Context, StiffError, StiffOptions, StiffProblem};
 use crate::dense::DenseLu;
 
 /// Transformed Rosenbrock tableau in the Hairer-Wanner `(a_tilde, c_mat)` form where
@@ -167,6 +170,33 @@ const fn rodas4_tableau() -> Tableau<6> {
     }
 }
 
+/// Shampine (1982, *ACM TOMS* 8, 93-113; Hairer & Wanner IV.7, Table 7.2) `Rosenbrock34`:
+/// 4 stages, order 4(3), `gamma = 1/2`, stage reuse between stages 3 and 4 (3 `rhs` calls per step).
+const fn rosenbrock34_tableau() -> Tableau<4> {
+    let a_tilde = [
+        [0.0, 0.0, 0.0, 0.0],
+        [2.0, 0.0, 0.0, 0.0],
+        [48.0 / 25.0, 6.0 / 25.0, 0.0, 0.0],
+        [48.0 / 25.0, 6.0 / 25.0, 0.0, 0.0],
+    ];
+    let c_mat = [
+        [0.0, 0.0, 0.0, 0.0],
+        [-8.0, 0.0, 0.0, 0.0],
+        [372.0 / 25.0, 12.0 / 5.0, 0.0, 0.0],
+        [-112.0 / 125.0, -54.0 / 125.0, -2.0 / 5.0, 0.0],
+    ];
+    Tableau {
+        gamma: 0.5,
+        alpha: [0.0, 1.0, 3.0 / 5.0, 3.0 / 5.0],
+        gamma_i: [0.5, -1.5, 121.0 / 50.0, 29.0 / 250.0],
+        a_tilde,
+        c_mat,
+        m: [19.0 / 9.0, 0.5, 25.0 / 108.0, 125.0 / 108.0],
+        e: [17.0 / 54.0, 7.0 / 36.0, 0.0, 125.0 / 108.0],
+        error_exponent: 0.25,
+    }
+}
+
 /// Factor `(1 / (gamma * h)) I - J`.
 fn factor_matrix<P: StiffProblem>(
     ctx: &mut Context<'_, P>,
@@ -206,12 +236,22 @@ fn trial_step<P: StiffProblem, const S: usize>(
     let mut stages: Vec<Vec<f64>> = Vec::with_capacity(S);
     let mut y_stage = vec![0.0; n];
     let mut rhs = vec![0.0; n];
+    let mut prev_f_stage: Option<Vec<f64>> = None;
 
     for i in 0..S {
         let same_as_f0 =
             i == 0 || (tab.alpha[i] == 0.0 && tab.a_tilde[i][..i].iter().all(|&a| a == 0.0));
+        let same_as_prev = i > 0
+            && tab.alpha[i] == tab.alpha[i - 1]
+            && tab.a_tilde[i][i - 1] == 0.0
+            && tab.a_tilde[i][..i - 1] == tab.a_tilde[i - 1][..i - 1];
         let f_stage = if same_as_f0 {
             f0.to_vec()
+        } else if same_as_prev {
+            prev_f_stage
+                .as_ref()
+                .expect("previous stage evaluated")
+                .clone()
         } else {
             y_stage.copy_from_slice(y);
             for (j, u_j) in stages.iter().enumerate() {
@@ -226,6 +266,7 @@ fn trial_step<P: StiffProblem, const S: usize>(
         };
 
         rhs.copy_from_slice(&f_stage);
+        prev_f_stage = Some(f_stage);
         let gi = tab.gamma_i[i];
         if gi != 0.0 {
             let h_gi = h * gi;
@@ -274,23 +315,6 @@ fn trial_step<P: StiffProblem, const S: usize>(
     Ok((y_next, error))
 }
 
-/// Estimate `df/dt(t, y)` by a scaled forward difference against the already-evaluated `f0`.
-fn time_derivative<P: StiffProblem>(
-    ctx: &mut Context<'_, P>,
-    t: f64,
-    y: &[f64],
-    f0: &[f64],
-    h: f64,
-) -> Result<Vec<f64>, StiffError<P::Error>> {
-    let dt = (f64::EPSILON.sqrt() * t.abs().max(h.abs()).max(1e-5)).max(1e-12);
-    let f_shifted = ctx.rhs(t + dt, y)?;
-    Ok(f_shifted
-        .iter()
-        .zip(f0)
-        .map(|(&fs, &f)| (fs - f) / dt)
-        .collect())
-}
-
 fn run_tableau<P: StiffProblem, const S: usize>(
     ctx: &mut Context<'_, P>,
     tab: &Tableau<S>,
@@ -300,13 +324,12 @@ fn run_tableau<P: StiffProblem, const S: usize>(
     options: &StiffOptions,
 ) -> Result<(), StiffError<P::Error>> {
     let direction = (t_end - t0).signum();
-    let span = (t_end - t0).abs();
 
     let mut t = t0;
     let mut y = y0.to_vec();
     let mut f0 = ctx.rhs(t, &y)?;
     let scale0 = ctx.scale(&y);
-    let mut width = first_width(options, &y, &f0, &scale0, span);
+    let mut width = raw_first_width(options, &y, &f0, &scale0);
 
     while (t_end - t).abs() > 0.0 {
         if ctx.stats.accepted >= options.max_steps {
@@ -315,19 +338,17 @@ fn run_tableau<P: StiffProblem, const S: usize>(
                 steps: ctx.stats.accepted,
             });
         }
+        let had_prior_accepted = ctx.stats.accepted >= 1;
+        let pre_clip_width = width.min(options.max_step);
         let remaining = (t_end - t).abs();
-        let hit_end = width >= remaining;
-        let step_mag = if hit_end { remaining } else { width };
+        let hit_end = pre_clip_width >= remaining;
+        let step_mag = if hit_end { remaining } else { pre_clip_width };
         if step_mag < min_width(t) && !hit_end {
             return Err(StiffError::StepTooSmall { time: t });
         }
 
         let jac = ctx.jacobian(t, &y, &f0)?;
-        let df_dt = if ctx.is_autonomous() {
-            vec![0.0; ctx.n]
-        } else {
-            time_derivative(ctx, t, &y, &f0, direction * step_mag)?
-        };
+        let df_dt = ctx.time_derivative(t, &y, &f0, direction * step_mag)?;
 
         let mut current_mag = step_mag;
         let mut current_hit = hit_end;
@@ -340,17 +361,26 @@ fn run_tableau<P: StiffProblem, const S: usize>(
                 t = if current_hit { t_end } else { t + h };
                 y = y_next;
                 ctx.record(t, &y);
-                if (t_end - t).abs() == 0.0 {
-                    break;
-                }
-                f0 = ctx.rhs(t, &y)?;
                 let max_grow = if rejected_here { 1.0 } else { 6.0 };
                 let factor = if error == 0.0 {
                     max_grow
                 } else {
                     (0.9 * error.powf(-tab.error_exponent)).clamp(0.2, max_grow)
                 };
-                width = (current_mag * factor).min(options.max_step);
+                let proposed = (current_mag * factor).min(options.max_step);
+                if (t_end - t).abs() == 0.0 {
+                    ctx.suggested_next_step =
+                        Some(if current_hit && had_prior_accepted && !rejected_here {
+                            pre_clip_width
+                        } else if current_hit && !rejected_here {
+                            proposed.max(pre_clip_width).min(options.max_step)
+                        } else {
+                            proposed
+                        });
+                    break;
+                }
+                f0 = ctx.rhs(t, &y)?;
+                width = proposed;
                 break;
             }
             rejected_here = true;
@@ -395,12 +425,30 @@ pub(crate) fn run_rodas4<P: StiffProblem>(
     run_tableau(ctx, &tab, t0, y0, t_end, options)
 }
 
+/// Integrate with `Rosenbrock34` (Shampine 1982, 4-stage with stage reuse, order 4(3)).
+pub(crate) fn run_rosenbrock34<P: StiffProblem>(
+    ctx: &mut Context<'_, P>,
+    t0: f64,
+    y0: &[f64],
+    t_end: f64,
+    options: &StiffOptions,
+) -> Result<(), StiffError<P::Error>> {
+    let tab = rosenbrock34_tableau();
+    run_tableau(ctx, &tab, t0, y0, t_end, options)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::dense::DenseLu;
 
-    fn verify_order_and_l_stability<const S: usize>(tab: &Tableau<S>, order: usize) {
+    #[allow(clippy::too_many_lines)]
+    fn verify_order_and_stability<const S: usize>(
+        tab: &Tableau<S>,
+        order: usize,
+        expected_r_inf: f64,
+        expected_r_inf_hat: f64,
+    ) {
         // Reconstruct Gamma^{-1} = (1 / gamma) I - C, then Gamma = (Gamma^{-1})^{-1}.
         let mut g_inv = vec![0.0; S * S];
         for i in 0..S {
@@ -491,13 +539,32 @@ mod tests {
         let w = beta_lu.solve(&vec![1.0; S]);
         let r_inf = 1.0 - (0..S).map(|i| b[i] * w[i]).sum::<f64>();
         let r_inf_hat = 1.0 - (0..S).map(|i| b_hat[i] * w[i]).sum::<f64>();
-        assert!(r_inf.abs() < 1e-13, "R(inf) = {r_inf}");
-        assert!(r_inf_hat.abs() < 1e-13, "R_hat(inf) = {r_inf_hat}");
+        assert!(
+            (r_inf - expected_r_inf).abs() < 1e-13,
+            "R(inf) = {r_inf}, expected {expected_r_inf}"
+        );
+        assert!(
+            (r_inf_hat - expected_r_inf_hat).abs() < 1e-13,
+            "R_hat(inf) = {r_inf_hat}, expected {expected_r_inf_hat}"
+        );
+        // Embedded order (order - 1) conditions up to order 3.
+        assert!((b_hat.iter().sum::<f64>() - 1.0).abs() < 1e-13);
+        let o2_hat: f64 = (0..S).map(|i| b_hat[i] * beta_row[i]).sum();
+        assert!((o2_hat - 0.5).abs() < 1e-13);
+        if order >= 4 {
+            let o3a_hat: f64 = (0..S).map(|i| b_hat[i] * tab.alpha[i].powi(2)).sum();
+            assert!((o3a_hat - 1.0 / 3.0).abs() < 1e-13);
+            let o3b_hat: f64 = (0..S)
+                .map(|i| b_hat[i] * (0..S).map(|j| beta[i][j] * beta_row[j]).sum::<f64>())
+                .sum();
+            assert!((o3b_hat - 1.0 / 6.0).abs() < 1e-13);
+        }
     }
 
     #[test]
-    fn rodas3_and_rodas4_tableaux_satisfy_order_and_l_stability_conditions() {
-        verify_order_and_l_stability(&rodas3_tableau(), 3);
-        verify_order_and_l_stability(&rodas4_tableau(), 4);
+    fn rodas3_rodas4_and_rosenbrock34_tableaux_satisfy_order_and_stability_conditions() {
+        verify_order_and_stability(&rodas3_tableau(), 3, 0.0, 0.0);
+        verify_order_and_stability(&rodas4_tableau(), 4, 0.0, 0.0);
+        verify_order_and_stability(&rosenbrock34_tableau(), 4, 1.0 / 3.0, -1.0 / 3.0);
     }
 }

@@ -20,6 +20,7 @@
 //! at all.
 
 pub mod dormand_prince;
+pub mod rk;
 pub mod staggered;
 pub mod stiff;
 pub mod stochastic;

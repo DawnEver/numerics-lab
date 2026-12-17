@@ -10,7 +10,7 @@ use super::radau::{Attempt, Radau};
 use super::{integrate, Context, StiffMethod, StiffOptions, StiffProblem, StiffStats};
 use crate::integrators::dormand_prince::{advance, Trial};
 
-const METHODS: [StiffMethod; 5] = [
+const METHODS: [StiffMethod; 7] = [
     StiffMethod::RadauIIA,
     StiffMethod::Bdf {
         max_order: 5,
@@ -22,6 +22,8 @@ const METHODS: [StiffMethod; 5] = [
     },
     StiffMethod::Rodas3,
     StiffMethod::Rodas4,
+    StiffMethod::Rosenbrock34,
+    StiffMethod::Seulex,
 ];
 
 /// `y' = A y` with `A = P diag(-1, -1e4) P^-1`, `P = [[1, 1], [1, -1]]`; no Jacobian supplied,
@@ -114,7 +116,7 @@ fn stiffness_is_handled_with_a_bounded_evaluation_count() {
                     "{method:?} {s:?} vs explicit {explicit}"
                 );
             }
-            StiffMethod::Rodas4 => {
+            StiffMethod::Rodas4 | StiffMethod::Rosenbrock34 => {
                 assert!(
                     s.rhs_evals < 3000 && s.jacobian_evals == s.accepted,
                     "{method:?} {s:?}"
@@ -160,7 +162,12 @@ fn rodas3_and_rodas4_converge_at_their_classical_orders() {
     .unwrap()
     .last()[0];
 
-    for (method, expected_order) in [(StiffMethod::Rodas3, 3.0), (StiffMethod::Rodas4, 4.0)] {
+    for (method, expected_order) in [
+        (StiffMethod::Rodas3, 3.0),
+        (StiffMethod::Rodas4, 4.0),
+        (StiffMethod::Rosenbrock34, 4.0),
+        (StiffMethod::EulerImplicit, 2.0),
+    ] {
         let mut errors = Vec::new();
         for &h in &[0.1, 0.05, 0.025] {
             let mut opts = StiffOptions::uniform(1, 1.0, 1.0);
@@ -407,6 +414,7 @@ fn radau_global_error(h: f64) -> f64 {
         stats: StiffStats::default(),
         times: vec![],
         states: vec![],
+        suggested_next_step: None,
     };
     let mut radau = Radau::new(vec![0.0, 1.0, -1.0, 0.0]);
     let mut y = vec![1.0, 0.0];
@@ -453,5 +461,167 @@ fn every_bdf_order_cap_is_selectable_and_a_bad_cap_is_refused() {
             ndf: true,
         };
         assert!(integrate(&mut Linear, method, 0.0, &[2.0, 0.0], 1.0, &options).is_err());
+    }
+}
+
+#[test]
+fn rosenbrock34_reuses_stage_three_so_one_autonomous_step_costs_three_rhs_evals() {
+    struct AutoDecay;
+    impl StiffProblem for AutoDecay {
+        type Error = ();
+        fn rhs(&mut self, _t: f64, y: &[f64]) -> Result<Vec<f64>, ()> {
+            Ok(vec![-2.0 * y[0]])
+        }
+        fn jacobian(&mut self, _t: f64, _y: &[f64]) -> Option<Result<Vec<f64>, ()>> {
+            Some(Ok(vec![-2.0]))
+        }
+        fn is_autonomous(&self) -> bool {
+            true
+        }
+    }
+    let mut opts = StiffOptions::uniform(1, 1.0, 1.0);
+    opts.first_step = Some(0.1);
+    opts.max_step = 0.1;
+    let run = integrate(
+        &mut AutoDecay,
+        StiffMethod::Rosenbrock34,
+        0.0,
+        &[1.0],
+        0.1,
+        &opts,
+    )
+    .unwrap();
+    assert_eq!(run.stats.accepted, 1);
+    assert_eq!(
+        run.stats.rhs_evals, 3,
+        "Rosenbrock34 stage reuse must evaluate rhs only 3 times on one accepted autonomous step"
+    );
+}
+
+#[test]
+fn euler_implicit_and_seulex_honor_analytic_time_derivative_on_stiff_nonlinear_and_forced_decay() {
+    // Forced stiff nonlinear decay: y' = -1e3 (y - cos(t)) - sin(t) - 0.1 (y - cos(t))^3,
+    // exact solution y(t) = cos(t) when y(0) = 1.
+    struct ForcedNonlinear {
+        td_calls: usize,
+    }
+    impl StiffProblem for ForcedNonlinear {
+        type Error = ();
+        fn rhs(&mut self, t: f64, y: &[f64]) -> Result<Vec<f64>, ()> {
+            let d = y[0] - t.cos();
+            Ok(vec![-1.0e3 * d - t.sin() - 0.1 * d.powi(3)])
+        }
+        fn jacobian(&mut self, t: f64, y: &[f64]) -> Option<Result<Vec<f64>, ()>> {
+            let d = y[0] - t.cos();
+            Some(Ok(vec![-1.0e3 - 0.3 * d * d]))
+        }
+        fn time_derivative(&mut self, t: f64, y: &[f64]) -> Option<Result<Vec<f64>, ()>> {
+            self.td_calls += 1;
+            let d = y[0] - t.cos();
+            let s = t.sin();
+            Some(Ok(vec![-1.0e3 * s - t.cos() - 0.3 * d * d * s]))
+        }
+    }
+    struct BadTimeDeriv;
+    impl StiffProblem for BadTimeDeriv {
+        type Error = ();
+        fn rhs(&mut self, t: f64, y: &[f64]) -> Result<Vec<f64>, ()> {
+            Ok(vec![-y[0] + t])
+        }
+        fn jacobian(&mut self, _t: f64, _y: &[f64]) -> Option<Result<Vec<f64>, ()>> {
+            Some(Ok(vec![-1.0]))
+        }
+        fn time_derivative(&mut self, _t: f64, _y: &[f64]) -> Option<Result<Vec<f64>, ()>> {
+            Some(Ok(vec![1.0, 2.0]))
+        }
+    }
+
+    for (method, rtol, atol, tol_check) in [
+        (StiffMethod::Seulex, 1e-8, 1e-11, 1e-6),
+        (StiffMethod::EulerImplicit, 1e-5, 1e-8, 5e-4),
+        (StiffMethod::Rosenbrock34, 1e-7, 1e-10, 1e-5),
+    ] {
+        let mut prob = ForcedNonlinear { td_calls: 0 };
+        let opts = StiffOptions::uniform(1, rtol, atol);
+        let run = integrate(&mut prob, method, 0.0, &[1.0], 1.5, &opts).unwrap();
+        assert!(
+            prob.td_calls > 0,
+            "{method:?} did not call supplied time_derivative"
+        );
+        let err = (run.last()[0] - 1.5_f64.cos()).abs();
+        assert!(
+            err < tol_check,
+            "{method:?} error {err:e} exceeded {tol_check:e}"
+        );
+    }
+
+    // Wrong-length `time_derivative` is refused cleanly.
+    let opts = StiffOptions::uniform(1, 1e-5, 1e-8);
+    assert!(integrate(
+        &mut BadTimeDeriv,
+        StiffMethod::Rosenbrock34,
+        0.0,
+        &[1.0],
+        1.0,
+        &opts
+    )
+    .is_err());
+}
+
+#[test]
+fn clipped_final_step_preserves_unclipped_suggested_next_step_across_all_stiff_methods() {
+    let all_methods = [
+        StiffMethod::RadauIIA,
+        StiffMethod::Bdf {
+            max_order: 5,
+            ndf: false,
+        },
+        StiffMethod::Bdf {
+            max_order: 5,
+            ndf: true,
+        },
+        StiffMethod::Rodas3,
+        StiffMethod::Rodas4,
+        StiffMethod::Rosenbrock34,
+        StiffMethod::Seulex,
+        StiffMethod::EulerImplicit,
+    ];
+
+    for method in all_methods {
+        let mut opts = StiffOptions::uniform(2, 1e-5, 1e-8);
+        opts.max_step = 0.75;
+        // First run to t = 2.0 to discover an interior accepted step time `t_prev` and natural width.
+        let probe = integrate(&mut Linear, method, 0.0, &[2.0, 0.0], 2.0, &opts).unwrap();
+        assert!(
+            probe.times.len() >= 3,
+            "{method:?} took too few steps: {:?}",
+            probe.times
+        );
+        let idx = probe.times.len() - 2;
+        let t_prev = probe.times[idx];
+        let natural_width = (probe.times[idx + 1] - t_prev).min(opts.max_step);
+        assert!(
+            natural_width > 1e-3,
+            "{method:?} natural width too small: {natural_width}"
+        );
+
+        // Plant t_end at t_prev + 1e-5 * natural_width so the final step is clipped by 1e5x.
+        let t_clipped = t_prev + 1.0e-5 * natural_width;
+        let clipped_run =
+            integrate(&mut Linear, method, 0.0, &[2.0, 0.0], t_clipped, &opts).unwrap();
+        let actual_last_dt = clipped_run.times[clipped_run.times.len() - 1]
+            - clipped_run.times[clipped_run.times.len() - 2];
+        let suggested = clipped_run
+            .suggested_next_step
+            .expect("every stiff method must populate suggested_next_step");
+
+        assert!(
+            suggested.is_finite() && suggested > 0.0 && suggested <= opts.max_step,
+            "{method:?} invalid suggested_next_step = {suggested}"
+        );
+        assert!(
+            suggested > 1.0e3 * actual_last_dt,
+            "{method:?} inferred suggested_next_step ({suggested:e}) from clipped final step ({actual_last_dt:e}); natural width was {natural_width:e}"
+        );
     }
 }

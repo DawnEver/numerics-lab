@@ -126,6 +126,31 @@ pub enum DirectFailure {
     },
 }
 
+impl std::fmt::Display for DirectFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Singular { detail } => {
+                write!(f, "singular factorization failure ({detail})")
+            }
+            Self::Shape(e) => write!(f, "shape mismatch in direct factorization: {e}"),
+            Self::PatternChanged => write!(
+                f,
+                "matrix sparsity pattern differs from the analyzed symbolic factorization"
+            ),
+            Self::NotFactored => write!(
+                f,
+                "back-substitution requested before a successful numeric factorization"
+            ),
+            Self::OutOfMemory { stage } => write!(
+                f,
+                "out of memory while allocating direct factorization storage ({stage})"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for DirectFailure {}
+
 impl From<SparseError> for DirectFailure {
     fn from(e: SparseError) -> Self {
         Self::Shape(e)
