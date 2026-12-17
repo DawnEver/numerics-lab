@@ -136,12 +136,23 @@ impl std::fmt::Display for LinearSolveError {
                  against.)"
             ),
             Self::UnknownPreconditioner(e) => write!(f, "{e}"),
-            Self::Direct(e) => write!(
-                f,
-                "direct solver reports the matrix is (near-)singular ({e}); the linear system \
-                 is rank-deficient -- is a gauge/reference set, and is the (loop) basis full-rank \
-                 at this mesh resolution?"
-            ),
+            Self::Direct(e) => match e {
+                direct::DirectFailure::OutOfMemory { .. } => write!(
+                    f,
+                    "direct solver ran out of memory ({e}); this says nothing about rank -- \
+                     door: an iterative solver (iccg / gmres + preconditioner), a coarser mesh, \
+                     or more memory"
+                ),
+                direct::DirectFailure::Singular { .. } => write!(
+                    f,
+                    "direct solver reports the matrix is (near-)singular ({e}); the linear system \
+                     is rank-deficient -- is a gauge/reference set, and is the (loop) basis \
+                     full-rank at this mesh resolution?"
+                ),
+                direct::DirectFailure::Shape(_)
+                | direct::DirectFailure::PatternChanged
+                | direct::DirectFailure::NotFactored => write!(f, "direct solver failed: {e}"),
+            },
             Self::Krylov { method, cause } => {
                 write!(f, "Krylov solver {method:?} failed: {cause:?}")
             }

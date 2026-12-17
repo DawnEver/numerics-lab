@@ -189,6 +189,8 @@ fn direct_failure_display_formats_every_variant_cleanly_in_linear_solve_error() 
         ),
     ];
     for (failure, needle) in cases {
+        let is_singular = matches!(failure, DirectFailure::Singular { .. });
+        let is_oom = matches!(failure, DirectFailure::OutOfMemory { .. });
         let direct_text = failure.to_string();
         assert!(
             direct_text.contains(needle),
@@ -203,6 +205,23 @@ fn direct_failure_display_formats_every_variant_cleanly_in_linear_solve_error() 
             !wrapped.contains("PatternChanged") && !wrapped.contains("OutOfMemory {"),
             "LinearSolveError::Direct leaked Debug representation: {wrapped}"
         );
+        if is_singular {
+            assert!(
+                wrapped.contains("singular") && wrapped.contains("rank-deficient"),
+                "Singular DirectFailure should name rank deficiency: {wrapped}"
+            );
+        } else {
+            assert!(
+                !wrapped.contains("singular") && !wrapped.contains("rank-deficient"),
+                "non-singular DirectFailure falsely blamed rank deficiency: {wrapped}"
+            );
+        }
+        if is_oom {
+            assert!(
+                wrapped.contains("out of memory") && wrapped.contains("door:"),
+                "OutOfMemory DirectFailure missing OOM cause or door: {wrapped}"
+            );
+        }
     }
 }
 
