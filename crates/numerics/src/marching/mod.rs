@@ -230,8 +230,11 @@ impl Default for Bisection {
 /// `2.2e-19 s` while `ulp(dt)` near `1 us` is `2e-22 s`), but the caller can only name an instant
 /// by `t`. So every probe past the full step lands on an instant `t` with `t0 + dt == t` and
 /// `t - t0 == dt`, both rounded: `Event::time - t0` re-steps to exactly the probe that found the
-/// function flipped, and never to a neighbour on the unflipped side. And no probe is shorter than
-/// four spacings of `t0` and of `dt_full` (nor `sqrt(f64::MIN_POSITIVE)`): the floor instant. A
+/// function flipped, and never to a neighbour on the unflipped side. The full step's own end
+/// rounds too: when `t0 + dt_full` does not name `dt_full` back, the bracket ends on the first
+/// step past it that does (one probe more), so a crossing between the step to the end instant
+/// and `dt_full` lands on the instant past it, never on the unflipped end. And no probe is
+/// shorter than four spacings of `t0` and of `dt_full` (nor `sqrt(f64::MIN_POSITIVE)`): the floor instant. A
 /// step of a single spacing of `t` has no instant inside for a scheme's stages, and its state
 /// increment drowns in the rounding of the state.
 ///
@@ -281,14 +284,33 @@ where
         return Ok(None);
     }
 
+    // The full step need not be one `t` names back: `t0 + dt_full` rounds. The bracket's end is
+    // then the first step past it that is ([`named_step_past`]), probed once for all.
+    let named_end = match named_step_past(t0, dt_full) {
+        Some(dt) => {
+            let u = step_to(dt)?;
+            let g_named: Vec<f64> = crossed.iter().map(|&i| g(&u, t0 + dt, i)).collect();
+            Some((dt, g_named))
+        }
+        None => None,
+    };
+
     let mut best: Option<Event> = None;
-    for i in crossed {
+    for (k, i) in crossed.into_iter().enumerate() {
+        // Flipped there, the named step is the bracket's end. Not flipped, the indicator flipped
+        // back within one spacing of `t` past the full step, and the full step stays the end.
+        let (hi, g_hi) = match &named_end {
+            Some((dt, g_named)) if event_sign(g_named[k]) != event_sign(g_at_start[i]) => {
+                (*dt, g_named[k])
+            }
+            _ => (dt_full, g_end[i]),
+        };
         let mut bracket = Bracket {
             t0,
             lo: 0.0,
             g_lo: g_at_start[i],
-            hi: dt_full,
-            g_hi: g_end[i],
+            hi,
+            g_hi,
             sign_lo: event_sign(g_at_start[i]),
             floor: floor_instant(t0, dt_full),
         };
@@ -331,6 +353,23 @@ struct Bracket {
 fn step_to_instant(t0: f64, t: f64) -> Option<f64> {
     let dt = t - t0;
     (dt > 0.0 && t0 + dt == t).then_some(dt)
+}
+
+/// When `t0 + dt` does not name `dt` back ([`step_to_instant`]), the first step past `dt` that
+/// its instant does: the step to the instant `t0 + dt` rounds up to, or to the one past the
+/// instant it rounds down to. `None` when `dt` is itself such a step.
+#[allow(clippy::float_cmp)] // `dt` either round-trips exactly or does not
+fn named_step_past(t0: f64, dt: f64) -> Option<f64> {
+    if step_to_instant(t0, t0 + dt) == Some(dt) {
+        return None;
+    }
+    let mut t = (t0 + dt).next_down();
+    loop {
+        match step_to_instant(t0, t) {
+            Some(step) if step > dt => return Some(step),
+            _ => t = t.next_up(),
+        }
+    }
 }
 
 /// The earliest instant a probe may reach: the first one whose step from `t0` is at least

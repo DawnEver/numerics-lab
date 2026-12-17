@@ -473,6 +473,53 @@ fn a_late_crossing_lands_on_the_first_flipped_instant_t_can_name() {
     }
 }
 
+/// The full step's own end instant can round DOWN: at 1.949 ms, `t0 + 1 us` names back a step
+/// 0.39 spacings of `t` short of 1 us. A crossing in that gap flips the full step yet not the step
+/// to its end instant, so the first flipped instant is the one past it, and the event lands there
+/// -- never on the end instant, whose re-step is unflipped.
+#[test]
+fn a_crossing_past_the_end_instant_of_a_rounded_down_full_step_lands_on_the_next_instant() {
+    let t0 = 1.949e-3_f64;
+    let dt_full = 1e-6;
+    let t_end = t0 + dt_full;
+    let below = t_end - t0;
+    assert!(below < dt_full, "the full step's end instant rounds down");
+    let offset = below + 0.2 * (dt_full - below);
+    for bisection in [
+        Bisection::default(),
+        Bisection {
+            tol: 1e-30,
+            max_probes: 200,
+        },
+    ] {
+        let (found, asked) = locate_on_step(t0, dt_full, offset, bisection);
+        let h = step_to_instant(t0, found.time).expect("the event names its step back");
+        assert!(h >= offset, "re-step {h:e} to {} is unflipped", found.time);
+        assert_eq!(found.time, t_end.next_up(), "not the first flipped instant");
+        assert_on_the_instant_grid(t0, &asked);
+    }
+}
+
+/// The full step's end instant can round UP instead: its step is longer than the full step and
+/// was never probed. A crossing just short of the full step lands there only once that step is
+/// probed flipped, so every step the locator asks is one `t` names back.
+#[test]
+fn a_rounded_up_full_step_ends_on_the_probed_step_to_its_end_instant() {
+    let t0 = 1.949e-3_f64;
+    let dt_full = std::iter::successors(Some(1e-6_f64), |dt| Some(dt.next_up()))
+        .find(|&dt| (t0 + dt) - t0 > dt)
+        .expect("a full step whose end instant rounds up");
+    let t_end = t0 + dt_full;
+    let offset = dt_full - 0.1 * (t_end - t0 - dt_full);
+    let (found, asked) = locate_on_step(t0, dt_full, offset, Bisection::default());
+    assert_eq!(found.time, t_end);
+    assert!(
+        asked.contains(&(t_end - t0)),
+        "the end step was never probed"
+    );
+    assert_on_the_instant_grid(t0, &asked);
+}
+
 /// A crossing within one spacing of `t` past the step's start: the start reads unflipped and
 /// the end flipped, so it is this step's event -- never dropped -- and it lands on the floor
 /// instant, the earliest a step may reach, never on a step of a single spacing of `t`.
