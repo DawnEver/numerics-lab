@@ -367,3 +367,142 @@ fn gmres_solve_operator_solves_complex_hmatrix_2d_log_kernel() {
         max_err / exact_norm
     );
 }
+
+#[test]
+fn gmres_solve_operator_covers_zero_rhs_lucky_breakdown_and_not_converged() {
+    use crate::linear::{gmres_solve_operator, GmresOptions, KrylovFailure, PreconditionSide};
+
+    let base_opts = GmresOptions {
+        rtol: 1e-10,
+        atol: 0.0,
+        restart: 10,
+        maxiter: 50,
+        side: PreconditionSide::Right,
+    };
+
+    // 1. Zero RHS exits immediately at x = 0 with 0 iterations.
+    let zero_out = gmres_solve_operator(
+        4,
+        |v: &[f64]| -> Result<Vec<f64>, String> { Ok(v.iter().map(|x| 2.0 * x).collect()) },
+        &[0.0; 4],
+        None,
+        None,
+        base_opts,
+    )
+    .expect("zero rhs succeeds");
+    assert_eq!(zero_out.iterations, 0);
+    assert_eq!(zero_out.x, vec![0.0; 4]);
+    assert_eq!(zero_out.residual, 0.0);
+
+    // 2. Lucky breakdown: scalar multiple of identity A = 3 I puts A v in span(v) on step 1 (h_{2,1} == 0),
+    // exiting cleanly in 1 iteration without division by zero.
+    let rhs4 = [3.0, -6.0, 9.0, 12.0];
+    let lucky = gmres_solve_operator(
+        4,
+        |v: &[f64]| -> Result<Vec<f64>, String> { Ok(v.iter().map(|x| 3.0 * x).collect()) },
+        &rhs4,
+        None,
+        None,
+        base_opts,
+    )
+    .expect("lucky breakdown converges in 1 step");
+    assert_eq!(lucky.iterations, 1);
+    for (got, expected) in lucky.x.iter().zip([1.0, -2.0, 3.0, 4.0]) {
+        assert!((got - expected).abs() < 1e-13);
+    }
+
+    // 3. NotConverged when maxiter is exhausted before rtol on distinct eigenvalues.
+    let not_conv = gmres_solve_operator(
+        4,
+        |v: &[f64]| -> Result<Vec<f64>, String> {
+            Ok(vec![v[0], 2.0 * v[1], 4.0 * v[2], 8.0 * v[3]])
+        },
+        &[1.0, 1.0, 1.0, 1.0],
+        None,
+        None,
+        GmresOptions {
+            maxiter: 1,
+            ..base_opts
+        },
+    )
+    .expect_err("distinct 4x4 diagonal cannot converge in 1 step");
+    assert!(matches!(
+        not_conv,
+        KrylovFailure::NotConverged { maxiter: 1, .. }
+    ));
+}
+
+#[test]
+fn gmres_solve_operator_restarts_across_cycles_and_refuses_nonfinite_output() {
+    use crate::linear::{gmres_solve_operator, GmresOptions, KrylovFailure, PreconditionSide};
+
+    // 1. Multi-cycle restart (restart = 2 on 8x8 nonsymmetric tridiagonal) measures true residual across cycles.
+    let n = 8usize;
+    let apply_tridiag = |v: &[f64]| -> Result<Vec<f64>, String> {
+        let mut y = vec![0.0; n];
+        for i in 0..n {
+            y[i] = 4.0 * v[i];
+            if i > 0 {
+                y[i] -= 1.2 * v[i - 1];
+            }
+            if i + 1 < n {
+                y[i] -= 0.8 * v[i + 1];
+            }
+        }
+        Ok(y)
+    };
+    let rhs8 = [1.0, -0.5, 2.0, 0.25, -1.5, 0.75, 1.25, -1.0];
+    let restarted = gmres_solve_operator(
+        n,
+        apply_tridiag,
+        &rhs8,
+        None,
+        None,
+        GmresOptions {
+            rtol: 1e-11,
+            atol: 0.0,
+            restart: 2,
+            maxiter: 80,
+            side: PreconditionSide::Right,
+        },
+    )
+    .expect("multi-cycle restarted gmres converges");
+    assert!(
+        restarted.iterations > 2,
+        "expected multiple restart cycles, took {}",
+        restarted.iterations
+    );
+    let ax = apply_tridiag(&restarted.x).unwrap();
+    let true_res: f64 = ax
+        .iter()
+        .zip(&rhs8)
+        .map(|(a, b)| (a - b) * (a - b))
+        .sum::<f64>()
+        .sqrt();
+    let b_norm: f64 = rhs8.iter().map(|b| b * b).sum::<f64>().sqrt();
+    assert!(true_res / b_norm <= 1e-11);
+
+    // 2. Non-finite operator output (NaN or +-inf) is refused where it happens as KrylovFailure::Operator.
+    let base_opts = GmresOptions {
+        rtol: 1e-10,
+        atol: 0.0,
+        restart: 10,
+        maxiter: 50,
+        side: PreconditionSide::Right,
+    };
+    for bad_val in [f64::NAN, f64::INFINITY] {
+        let nan_err = gmres_solve_operator(
+            4,
+            |v: &[f64]| -> Result<Vec<f64>, String> { Ok(vec![v[0], v[1], bad_val, v[3]]) },
+            &[1.0, 2.0, 3.0, 4.0],
+            None,
+            None,
+            base_opts,
+        )
+        .expect_err("non-finite operator output must be refused");
+        assert!(
+            matches!(&nan_err, KrylovFailure::Operator(msg) if msg.contains("non-finite") && msg.contains("index 2")),
+            "expected Operator non-finite refusal at index 2, got {nan_err:?}"
+        );
+    }
+}

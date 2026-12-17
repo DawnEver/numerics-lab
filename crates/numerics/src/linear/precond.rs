@@ -33,7 +33,7 @@ use std::collections::BTreeMap;
 pub const SSOR_OMEGA: f64 = 1.0;
 
 /// The registry's spellings, in one place so the resolver and its error cannot drift.
-pub const KNOWN_PRECONDITIONERS: [&str; 4] = ["ic0", "ilu", "jacobi", "ssor"];
+pub const KNOWN_PRECONDITIONERS: [&str; 5] = ["ic0", "ic0-shifted", "ilu", "jacobi", "ssor"];
 
 /// Every way building a preconditioner can refuse.
 #[derive(Debug, Clone, PartialEq)]
@@ -172,6 +172,7 @@ impl Preconditioner {
         match name {
             "jacobi" => Ok(Self::jacobi(matrix)?),
             "ic0" => Self::ic0(matrix),
+            "ic0-shifted" => Self::ic0_shifted(matrix),
             "ilu" => Ok(Self::ilu0(matrix)?),
             "ssor" => Ok(Self::ssor(matrix, SSOR_OMEGA)?),
             _ => Err(PreconditionerError::Unknown {
@@ -188,9 +189,85 @@ impl Preconditioner {
     ///
     /// # Panics
     /// If an index exceeds `u32::MAX`, which the source CSR's `u32` indices rule out.
+    pub fn ic0(matrix: &Csr) -> Result<Self, PreconditionerError> {
+        Self::ic0_with_diagonal_scale(matrix, 1.0)
+    }
+
+    /// Manteuffel-shifted zero-fill incomplete Cholesky (`IC(0)`) for symmetric matrices with strictly
+    /// positive diagonals whose dropped fill causes an interior unshifted `IC(0)` pivot breakdown
+    /// (for example 2-D / 3-D elasticity stiffness matrices).
+    ///
+    /// Tries the exact unshifted `IC(0)` (`alpha = 0`) first so M-matrices and well-conditioned SPD
+    /// operators receive the identical zero-shift factor as [`Self::ic0`]; only if an interior pivot is
+    /// non-positive does it escalate the multiplicative diagonal shift `(1 + alpha) * A_{ii}` over
+    /// `alpha = 1e-3 * 2^k` (`k = 0..32`). Symmetry and strictly positive finite diagonals `A_{ii} > 0`
+    /// are verified across every row before any shift is tried.
+    ///
+    /// # Errors
+    /// [`SparseError::NotSquare`], or [`PreconditionerError::InvalidIc0`] at a row that is asymmetric,
+    /// non-finite, has a non-positive diagonal `A_{ii} <= 0`, or still breaks down after 32 shift doublings.
+    pub fn ic0_shifted(matrix: &Csr) -> Result<Self, PreconditionerError> {
+        Self::validate_ic0_symmetry_and_positive_diagonal(matrix)?;
+        if let Ok(unshifted) = Self::ic0_with_diagonal_scale(matrix, 1.0) {
+            return Ok(unshifted);
+        }
+        let mut alpha = 1.0e-3_f64;
+        let mut last_err = PreconditionerError::InvalidIc0 { row: 0 };
+        for _ in 0..32 {
+            match Self::ic0_with_diagonal_scale(matrix, 1.0 + alpha) {
+                Ok(factored) => return Ok(factored),
+                Err(err) => {
+                    last_err = err;
+                    alpha *= 2.0;
+                }
+            }
+        }
+        Err(last_err)
+    }
+
+    fn validate_ic0_symmetry_and_positive_diagonal(
+        matrix: &Csr,
+    ) -> Result<(), PreconditionerError> {
+        let (n, cols) = matrix.shape();
+        if n != cols {
+            return Err(SparseError::NotSquare {
+                n_rows: n,
+                n_cols: cols,
+            }
+            .into());
+        }
+        for i in 0..n {
+            let mut diag = 0.0_f64;
+            for p in matrix.indptr()[i] as usize..matrix.indptr()[i + 1] as usize {
+                let j = matrix.indices()[p] as usize;
+                let value = matrix.values()[p];
+                let lo = matrix.indptr()[j] as usize;
+                let hi = matrix.indptr()[j + 1] as usize;
+                let mirror = u32::try_from(i)
+                    .ok()
+                    .and_then(|idx| matrix.indices()[lo..hi].binary_search(&idx).ok())
+                    .map_or(0.0, |k| matrix.values()[lo + k]);
+                let scale = value.abs().max(mirror.abs());
+                if !value.is_finite()
+                    || !mirror.is_finite()
+                    || (value - mirror).abs() > 64.0 * f64::EPSILON * scale
+                {
+                    return Err(PreconditionerError::InvalidIc0 { row: i });
+                }
+                if j == i {
+                    diag = value;
+                }
+            }
+            if !diag.is_finite() || diag <= 0.0 {
+                return Err(PreconditionerError::InvalidIc0 { row: i });
+            }
+        }
+        Ok(())
+    }
+
     // `f64::midpoint` rounds differently near overflow; the written form keeps the numerics.
     #[allow(clippy::manual_midpoint)]
-    pub fn ic0(matrix: &Csr) -> Result<Self, PreconditionerError> {
+    fn ic0_with_diagonal_scale(matrix: &Csr, diag_scale: f64) -> Result<Self, PreconditionerError> {
         let (n, cols) = matrix.shape();
         if n != cols {
             return Err(SparseError::NotSquare {
@@ -226,7 +303,7 @@ impl Preconditioner {
                         .sum();
                     row.insert(j, (0.5 * (value + mirror) - sum) / rows[j][&j]);
                 } else if j == i {
-                    row.insert(i, value);
+                    row.insert(i, diag_scale * value);
                 }
             }
             let pivot = row.get(&i).copied().unwrap_or(0.0)

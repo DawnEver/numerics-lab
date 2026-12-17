@@ -310,13 +310,17 @@ pub fn solve_linear_system_with_tolerances(
             return solve_linear_system(matrix, rhs, Some("direct"), None, x0);
         }
         LinearSolver::Iccg => {
-            if preconditioner.is_some_and(|name| name != "ic0") {
-                return Err(LinearSolveError::UnknownPreconditioner(
-                    PreconditionerError::Unknown {
-                        name: preconditioner.unwrap().to_owned(),
-                    },
-                ));
-            }
+            let ic_name = match preconditioner {
+                None | Some("ic0") => "ic0",
+                Some("ic0-shifted") => "ic0-shifted",
+                Some(other) => {
+                    return Err(LinearSolveError::UnknownPreconditioner(
+                        PreconditionerError::Unknown {
+                            name: other.to_owned(),
+                        },
+                    ));
+                }
+            };
             let (matrix, rhs, pinned) = constrained::fixed_values::lift_identity_rows(matrix, rhs)
                 .map_err(LinearSolveError::Shape)?;
             let mut seed = x0.map_or_else(|| vec![0.0; rhs.len()], <[f64]>::to_vec);
@@ -329,7 +333,7 @@ pub fn solve_linear_system_with_tolerances(
             for index in pinned {
                 seed[index] = rhs[index];
             }
-            let m = Preconditioner::build("ic0", &matrix)
+            let m = Preconditioner::build(ic_name, &matrix)
                 .map_err(LinearSolveError::UnknownPreconditioner)?;
             Method::Cg
                 .solve_with_tolerances(

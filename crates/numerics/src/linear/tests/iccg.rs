@@ -81,3 +81,66 @@ fn iccg_lifts_nonzero_identity_rows_without_altering_the_free_operator() {
     let actual = solve_linear_system(&matrix, &rhs, Some("iccg"), None, None).unwrap();
     assert_close(&actual, &expected, 1e-12, "nonzero identity-row lifting");
 }
+
+#[test]
+fn ic0_shifted_recovers_spd_non_m_matrix_where_strict_ic0_breaks_down_and_rejects_non_spd_diagonals(
+) {
+    use crate::linear::PreconditionerError;
+
+    // 4x4 strictly SPD non-M-matrix (eigenvalues 1 +- sqrt(2)*0.65 in [0.08076, 1.91924]) modeling planar
+    // elasticity Poisson cross-coupling: dropped fill at (2, 1) drives strict IC(0)'s row-3 pivot to -0.4632 < 0.
+    for scale in [1.0_f64, 2.0e11_f64] {
+        let mut coo = Coo::new(4, 4);
+        for (r, c, v) in [
+            (0, 0, 1.0),
+            (0, 1, 0.65),
+            (1, 0, 0.65),
+            (0, 2, -0.65),
+            (2, 0, -0.65),
+            (1, 1, 1.0),
+            (2, 2, 1.0),
+            (1, 3, 0.65),
+            (3, 1, 0.65),
+            (2, 3, 0.65),
+            (3, 2, 0.65),
+            (3, 3, 1.0),
+        ] {
+            coo.push(r, c, v * scale).unwrap();
+        }
+        let matrix = coo.to_csr().unwrap();
+        let rhs = [1.0 * scale, -2.0 * scale, 0.5 * scale, 3.0 * scale];
+
+        // Plain strict IC(0) and default ICCG stay unshifted (keep-valuable-options) and refuse row 3.
+        assert_eq!(
+            Preconditioner::build("ic0", &matrix),
+            Err(PreconditionerError::InvalidIc0 { row: 3 })
+        );
+        assert!(solve_linear_system(&matrix, &rhs, Some("iccg"), None, None).is_err());
+
+        // Selectable Manteuffel-shifted IC(0) ("ic0-shifted") factors cleanly and converges under both ICCG and CG.
+        let expected = direct::solve(&matrix, &rhs).unwrap();
+        for solver in ["iccg", "cg"] {
+            let actual =
+                solve_linear_system(&matrix, &rhs, Some(solver), Some("ic0-shifted"), None)
+                    .unwrap();
+            assert_close(&actual, &expected, 1e-10, solver);
+        }
+    }
+
+    // On an SPD M-matrix where shift = 0 succeeds, "ic0-shifted" produces the exact unshifted IC(0) factor.
+    let (m_mat, m_rhs) = spd_system(30);
+    let plain = Preconditioner::build("ic0", &m_mat).unwrap();
+    let shifted = Preconditioner::build("ic0-shifted", &m_mat).unwrap();
+    assert_eq!(plain.apply(&m_rhs), shifted.apply(&m_rhs));
+
+    // Negative/zero diagonal or asymmetry is still refused by "ic0-shifted".
+    let mut indef = Coo::new(2, 2);
+    indef.push(0, 0, 1.0).unwrap();
+    indef.push(1, 1, -1.0).unwrap();
+    assert_eq!(
+        Preconditioner::build("ic0-shifted", &indef.to_csr().unwrap()),
+        Err(PreconditionerError::InvalidIc0 { row: 1 })
+    );
+    let (asym, _) = nonsymmetric_system(6);
+    assert!(Preconditioner::build("ic0-shifted", &asym).is_err());
+}

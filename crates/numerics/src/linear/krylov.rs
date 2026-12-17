@@ -785,6 +785,11 @@ fn gmres_solve_checked<T: Scalar>(
             }
             .into());
         }
+        if let Some(index) = out.iter().position(|val| !val.is_finite()) {
+            return Err(KrylovFailure::Operator(format!(
+                "non-finite operator output at index {index}"
+            )));
+        }
         Ok(out)
     };
 
