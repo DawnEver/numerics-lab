@@ -9,6 +9,10 @@
 //! - [`StiffMethod::Bdf`] -- variable-order (1..=5) backward differentiation in the
 //!   fixed-leading-coefficient, modified-divided-difference form, optionally as the numerical
 //!   differentiation formulas (NDF) of Shampine-Reichelt ([`bdf`]).
+//! - [`StiffMethod::Rodas3`] -- 4-stage, order-3(2) L-stable stiffly accurate Rosenbrock method
+//!   ([`rosenbrock`], Sandu et al. 1997).
+//! - [`StiffMethod::Rodas4`] -- 6-stage, order-4(3) L-stable stiffly accurate Rosenbrock method
+//!   ([`rosenbrock`], Hairer & Wanner IV.7).
 //!
 //! Both run a simplified Newton iteration on a frozen Jacobian. The Jacobian comes from
 //! [`StiffProblem::jacobian`] when the problem supplies one and from forward differences
@@ -20,6 +24,7 @@
 
 pub mod bdf;
 pub mod radau;
+pub mod rosenbrock;
 
 use std::fmt;
 
@@ -39,6 +44,12 @@ pub trait StiffProblem {
         let _ = (t, y);
         None
     }
+
+    /// Return `true` when `f(t, y)` does not depend explicitly on `t`, allowing Rosenbrock methods
+    /// to skip the `df/dt` finite difference (`false` by default).
+    fn is_autonomous(&self) -> bool {
+        false
+    }
 }
 
 /// The selectable stiff method.
@@ -50,6 +61,10 @@ pub enum StiffMethod {
     /// Variable-order BDF up to `max_order` (1..=5); `ndf` selects the Klopfenstein-Shampine
     /// numerical differentiation formulas instead of the plain backward differences.
     Bdf { max_order: usize, ndf: bool },
+    /// Linearly implicit Rosenbrock, 4 stages, order 3(2), L-stable, stiffly accurate.
+    Rodas3,
+    /// Linearly implicit Rosenbrock, 6 stages, order 4(3), L-stable, stiffly accurate.
+    Rodas4,
 }
 
 /// Step control and budgets.
@@ -206,6 +221,8 @@ pub fn integrate<P: StiffProblem>(
             }
             bdf::run(&mut ctx, t0, y0, t_end, options, max_order, ndf)?;
         }
+        StiffMethod::Rodas3 => rosenbrock::run_rodas3(&mut ctx, t0, y0, t_end, options)?,
+        StiffMethod::Rodas4 => rosenbrock::run_rodas4(&mut ctx, t0, y0, t_end, options)?,
     }
     Ok(Trajectory {
         times: ctx.times,
@@ -287,6 +304,10 @@ impl<P: StiffProblem> Context<'_, P> {
             .fold(f64::INFINITY, f64::min)
             .min(1e-3);
         (10.0 * f64::EPSILON / rtol).max(0.03f64.min(rtol.sqrt()))
+    }
+
+    pub(crate) fn is_autonomous(&self) -> bool {
+        self.problem.is_autonomous()
     }
 
     pub(crate) fn record(&mut self, t: f64, y: &[f64]) {

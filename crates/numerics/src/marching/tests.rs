@@ -402,6 +402,141 @@ fn polish_near_step_start_never_probes_subnormal_or_zero_advance_steps() {
     }
 }
 
+// --- the instant grid: the located step is one `t` can name ---------------------------------
+
+/// Locate over a state that sees the step SIZE (`u = dt`, `g = dt - offset`), as an integrator's
+/// state does: it resolves `dt` far below the spacing of `t` at a late `t0`.
+fn locate_on_step(t0: f64, dt_full: f64, offset: f64, bisection: Bisection) -> (Event, Vec<f64>) {
+    let mut asked = Vec::new();
+    let found = locate_event(
+        t0,
+        dt_full,
+        &[-offset],
+        |dt| {
+            asked.push(dt);
+            Ok(vec![dt])
+        },
+        |u, _t, _i| u[0] - offset,
+        1,
+        bisection,
+    )
+    .unwrap()
+    .expect("the step crosses");
+    (found, asked)
+}
+
+/// Every probe past the full step lands on an instant `t` can name, `dt >= spacing`, and
+/// re-steps to itself: `(t0 + dt) - t0 == dt`.
+fn assert_on_the_instant_grid(t0: f64, asked: &[f64]) {
+    let spacing = t0.next_up() - t0;
+    for &dt in &asked[1..] {
+        assert!(
+            dt >= spacing,
+            "probe dt = {dt:e} below the spacing {spacing:e} of t"
+        );
+        assert_eq!(
+            (t0 + dt) - t0,
+            dt,
+            "probe dt = {dt:e} is not a step to an instant at t0 = {t0}"
+        );
+    }
+}
+
+/// A switching inverter's dead time at 1.949 ms: a step of 1 us crossing at a step
+/// size 0.3 spacings of `t` past an instant. Resolved by step size alone, the crossing's instant
+/// rounds DOWN, and a re-step to `time - t0` lands unflipped; on the instant grid the located
+/// instant is the first flipped one, and the step it names is flipped.
+#[test]
+fn a_late_crossing_lands_on_the_first_flipped_instant_t_can_name() {
+    let t0 = 1.949e-3_f64;
+    let spacing = t0.next_up() - t0;
+    assert!(spacing > 1e-19, "ulp(t0) = {spacing:e}");
+    let below = (t0 + 3.3e-7) - t0;
+    let offset = below + 0.3 * spacing;
+    for bisection in [
+        Bisection::default(),
+        // A `tol` finer than `t` can tell is met by the spacing, not refused as exhausted.
+        Bisection {
+            tol: 1e-30,
+            max_probes: 200,
+        },
+    ] {
+        let (found, asked) = locate_on_step(t0, 1e-6, offset, bisection);
+        let h = found.time - t0;
+        assert!(h >= offset, "re-step {h:e} to {} is unflipped", found.time);
+        assert_eq!(
+            found.time,
+            (t0 + below).next_up(),
+            "not the first flipped instant"
+        );
+        assert_on_the_instant_grid(t0, &asked);
+    }
+}
+
+/// The full step's own end instant can round DOWN: at 1.949 ms, `t0 + 1 us` names back a step
+/// 0.39 spacings of `t` short of 1 us. A crossing in that gap flips the full step yet not the step
+/// to its end instant, so the first flipped instant is the one past it, and the event lands there
+/// -- never on the end instant, whose re-step is unflipped.
+#[test]
+fn a_crossing_past_the_end_instant_of_a_rounded_down_full_step_lands_on_the_next_instant() {
+    let t0 = 1.949e-3_f64;
+    let dt_full = 1e-6;
+    let t_end = t0 + dt_full;
+    let below = t_end - t0;
+    assert!(below < dt_full, "the full step's end instant rounds down");
+    let offset = below + 0.2 * (dt_full - below);
+    for bisection in [
+        Bisection::default(),
+        Bisection {
+            tol: 1e-30,
+            max_probes: 200,
+        },
+    ] {
+        let (found, asked) = locate_on_step(t0, dt_full, offset, bisection);
+        let h = step_to_instant(t0, found.time).expect("the event names its step back");
+        assert!(h >= offset, "re-step {h:e} to {} is unflipped", found.time);
+        assert_eq!(found.time, t_end.next_up(), "not the first flipped instant");
+        assert_on_the_instant_grid(t0, &asked);
+    }
+}
+
+/// The full step's end instant can round UP instead: its step is longer than the full step and
+/// was never probed. A crossing just short of the full step lands there only once that step is
+/// probed flipped, so every step the locator asks is one `t` names back.
+#[test]
+fn a_rounded_up_full_step_ends_on_the_probed_step_to_its_end_instant() {
+    let t0 = 1.949e-3_f64;
+    let dt_full = std::iter::successors(Some(1e-6_f64), |dt| Some(dt.next_up()))
+        .find(|&dt| (t0 + dt) - t0 > dt)
+        .expect("a full step whose end instant rounds up");
+    let t_end = t0 + dt_full;
+    let offset = dt_full - 0.1 * (t_end - t0 - dt_full);
+    let (found, asked) = locate_on_step(t0, dt_full, offset, Bisection::default());
+    assert_eq!(found.time, t_end);
+    assert!(
+        asked.contains(&(t_end - t0)),
+        "the end step was never probed"
+    );
+    assert_on_the_instant_grid(t0, &asked);
+}
+
+/// A crossing within one spacing of `t` past the step's start: the start reads unflipped and
+/// the end flipped, so it is this step's event -- never dropped -- and it lands on the floor
+/// instant, the earliest a step may reach, never on a step of a single spacing of `t`.
+#[test]
+fn a_crossing_within_one_spacing_of_the_start_lands_on_the_floor_instant() {
+    let t0 = 1.949e-3_f64;
+    let spacing = t0.next_up() - t0;
+    let (found, asked) = locate_on_step(t0, 1e-6, 0.5 * spacing, Bisection::default());
+    assert_eq!(found.time, t0 + MIN_STEP_SPACINGS * spacing);
+    assert!(event_sign(found.time - t0 - 0.5 * spacing));
+    assert_on_the_instant_grid(t0, &asked);
+    assert!(
+        asked.iter().all(|&dt| dt >= MIN_STEP_SPACINGS * spacing),
+        "a probe below the floor: {asked:?}"
+    );
+}
+
 // --- the chatter guard ---------------------------------------------------------------------
 
 #[test]

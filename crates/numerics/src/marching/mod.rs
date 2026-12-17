@@ -62,6 +62,17 @@ use std::fmt;
 /// genuine event stream the locator resolves rather than chatter.
 pub const MAX_EVENTS_PER_CELL: usize = 512;
 
+/// The locator's smallest probe, in spacings of the two numbers a step adds: no probe is shorter
+/// than `MIN_STEP_SPACINGS * max(ulp(t0), ulp(dt_full))` (nor than `sqrt(f64::MIN_POSITIVE)`,
+/// whose reciprocal squared stays finite).
+///
+/// One spacing is the least a step can advance `t`; a step of a single spacing has no interior
+/// instant, so a scheme's stage instants `t0 + c * dt` collapse onto its ends. Four spacings put
+/// a stage abscissa `c` in `(1/8, 7/8)` on an instant strictly inside the step while the floor
+/// stays far below any locatable `tol` (four spacings of `t = 2 ms` are `9e-19 s`). The second
+/// term keeps the floor at the resolution of the step size itself when `t0` is (near) zero.
+const MIN_STEP_SPACINGS: f64 = 4.0;
+
 /// Every way a march can refuse.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MarchError {
@@ -177,7 +188,8 @@ pub struct Event {
 pub struct Bisection {
     /// Bracket width the bisection must reach, in units of TIME: the located instant is within
     /// it of the crossing even before the polish (see [`locate_event`]) narrows it to the first
-    /// representable flipped instant.
+    /// representable flipped instant. A `tol` finer than `t` can tell is met by its spacing: a
+    /// bracket with no probe-able instant left inside is resolved, never exhausted.
     pub tol: f64,
     /// Probes allowed before the crossing is declared unlocatable. Bisection halves the bracket
     /// each probe, so it needs `log2(dt_full / tol)` rounded up; the polish spends what is left,
@@ -212,9 +224,28 @@ impl Default for Bisection {
 ///    instant lies strictly between its ends, spending the probes bisection left over. A smooth
 ///    `g` takes a handful of probes; a ragged one is bounded by the guard.
 ///
+/// # The probes live on the instant grid
+///
+/// A state resolves the step size `dt` far below the spacing of `t` (at `t = 2 ms`, `ulp(t)` is
+/// `2.2e-19 s` while `ulp(dt)` near `1 us` is `2e-22 s`), but the caller can only name an instant
+/// by `t`. So every probe past the full step lands on an instant `t` with `t0 + dt == t` and
+/// `t - t0 == dt`, both rounded: `Event::time - t0` re-steps to exactly the probe that found the
+/// function flipped, and never to a neighbour on the unflipped side. The full step's own end
+/// rounds too: when `t0 + dt_full` does not name `dt_full` back, the bracket ends on the first
+/// step past it that does (one probe more), so a crossing between the step to the end instant
+/// and `dt_full` lands on the instant past it, never on the unflipped end. And no probe is
+/// shorter than four spacings of `t0` and of `dt_full` (nor `sqrt(f64::MIN_POSITIVE)`): the floor instant. A
+/// step of a single spacing of `t` has no instant inside for a scheme's stages, and its state
+/// increment drowns in the rounding of the state.
+///
+/// A crossing closer to the step's start than the floor is still this step's event (the start
+/// reads unflipped, the end flipped; dropping it would lose it), and lands on the floor instant,
+/// the earliest a step can reach. One exactly ON the start already reads flipped there (a zero
+/// reads as `g >= 0`) and so was the previous step's event, not this one's.
+///
 /// # The returned instant
 ///
-/// [`Event::time`] is the FIRST representable instant at which the indicator has flipped:
+/// [`Event::time`] is the FIRST instant of that grid at which the indicator has flipped:
 /// [`event_sign`] of `g` there differs from its sign at the step's start, and at the instant just
 /// before it does not. So a caller recording limits at that instant gets both sides right — the
 /// LEFT limit is the old segment, the RIGHT limit the new one — and a sample taken exactly at the
@@ -253,16 +284,35 @@ where
         return Ok(None);
     }
 
+    // The full step need not be one `t` names back: `t0 + dt_full` rounds. The bracket's end is
+    // then the first step past it that is ([`named_step_past`]), probed once for all.
+    let named_end = match named_step_past(t0, dt_full) {
+        Some(dt) => {
+            let u = step_to(dt)?;
+            let g_named: Vec<f64> = crossed.iter().map(|&i| g(&u, t0 + dt, i)).collect();
+            Some((dt, g_named))
+        }
+        None => None,
+    };
+
     let mut best: Option<Event> = None;
-    for i in crossed {
+    for (k, i) in crossed.into_iter().enumerate() {
+        // Flipped there, the named step is the bracket's end. Not flipped, the indicator flipped
+        // back within one spacing of `t` past the full step, and the full step stays the end.
+        let (hi, g_hi) = match &named_end {
+            Some((dt, g_named)) if event_sign(g_named[k]) != event_sign(g_at_start[i]) => {
+                (*dt, g_named[k])
+            }
+            _ => (dt_full, g_end[i]),
+        };
         let mut bracket = Bracket {
             t0,
             lo: 0.0,
             g_lo: g_at_start[i],
-            hi: dt_full,
-            g_hi: g_end[i],
+            hi,
+            g_hi,
             sign_lo: event_sign(g_at_start[i]),
-            min_step: (dt_full * f64::EPSILON).max(f64::MIN_POSITIVE.sqrt()),
+            floor: floor_instant(t0, dt_full),
         };
         let mut probe = |dt: f64| -> Result<f64, MarchError> {
             let u = step_to(dt)?;
@@ -292,10 +342,46 @@ struct Bracket {
     hi: f64,
     g_hi: f64,
     sign_lo: bool,
-    /// Smallest positive step size polish will probe (`max(dt_full * eps, sqrt(MIN_POSITIVE))`),
-    /// fixed from the nominal step so a crossing at `lo == 0` never shrinks to a subnormal step
-    /// whose reciprocal squared overflows an implicit integrator's residual norm.
-    min_step: f64,
+    /// The earliest instant a probe may reach ([`floor_instant`]).
+    floor: f64,
+}
+
+/// The step from `t0` that lands on instant `t` and that `t` names back: `dt` with
+/// `t0 + dt == t` and `t - t0 == dt`, both rounded. `None` when rounding breaks the round trip
+/// (at most one of two adjacent instants, a tie rounding to the even neighbour).
+#[allow(clippy::float_cmp)] // the round trip is exact by definition
+fn step_to_instant(t0: f64, t: f64) -> Option<f64> {
+    let dt = t - t0;
+    (dt > 0.0 && t0 + dt == t).then_some(dt)
+}
+
+/// When `t0 + dt` does not name `dt` back ([`step_to_instant`]), the first step past `dt` that
+/// its instant does: the step to the instant `t0 + dt` rounds up to, or to the one past the
+/// instant it rounds down to. `None` when `dt` is itself such a step.
+#[allow(clippy::float_cmp)] // `dt` either round-trips exactly or does not
+fn named_step_past(t0: f64, dt: f64) -> Option<f64> {
+    if step_to_instant(t0, t0 + dt) == Some(dt) {
+        return None;
+    }
+    let mut t = (t0 + dt).next_down();
+    loop {
+        match step_to_instant(t0, t) {
+            Some(step) if step > dt => return Some(step),
+            _ => t = t.next_up(),
+        }
+    }
+}
+
+/// The earliest instant a probe may reach: the first one whose step from `t0` is at least
+/// [`MIN_STEP_SPACINGS`] spacings of `t0` and of `dt_full`, and at least `sqrt(MIN_POSITIVE)`.
+fn floor_instant(t0: f64, dt_full: f64) -> f64 {
+    let spacing = (t0.next_up() - t0).max(dt_full.next_up() - dt_full);
+    let min_step = (MIN_STEP_SPACINGS * spacing).max(f64::MIN_POSITIVE.sqrt());
+    let mut t = t0 + min_step;
+    while step_to_instant(t0, t).is_none_or(|dt| dt < min_step) {
+        t = t.next_up();
+    }
+    t
 }
 
 impl Bracket {
@@ -328,46 +414,40 @@ impl Bracket {
     {
         let mut spent = 0;
         while self.hi - self.lo > bisection.tol {
+            // No instant left inside: resolved as finely as `t` can tell, whatever `tol` asked.
+            let Some(dt) = self.probe_step(0.5 * (self.lo + self.hi)) else {
+                break;
+            };
             if spent == bisection.max_probes {
                 return Err(MarchError::BisectionExhausted {
                     function,
                     iterations: bisection.max_probes,
                 });
             }
-            self.take(0.5 * (self.lo + self.hi), probe)?;
+            self.take(dt, probe)?;
             spent += 1;
         }
         Ok(spent)
     }
 
-    /// Strict interior bounds `(low, high)` for a polish probe: every `dt` in `[low, high]`
-    /// strictly advances `t0 + lo`, stays strictly before `t0 + hi`, and stays above the
-    /// subnormal floor so implicit integrators never overflow `1 / dt` (e.g. `0.0.next_up()`
-    /// = `5e-324` when a crossing sits at `lo == 0.0`). Returns `None` when the bracket is
-    /// already resolved.
-    fn inner_bounds(&self) -> Option<(f64, f64)> {
-        let t_lo = self.t0 + self.lo;
-        let t_hi = self.t0 + self.hi;
-        if self.lo.next_up() >= self.hi || t_lo.next_up() >= t_hi {
+    /// The step a probe aimed at step size `aim` takes: to the instant nearest `t0 + aim` that
+    /// lies strictly between the bracket's instants, no earlier than the floor, and names its
+    /// step back ([`step_to_instant`]). Every probe thus narrows the bracket in `t`, never below
+    /// the spacing of `t`, and `Event::time - t0` re-steps to the very probe that flipped.
+    /// `None` once no such instant is left: the bracket is resolved.
+    fn probe_step(&self, aim: f64) -> Option<f64> {
+        let low = (self.t0 + self.lo).next_up().max(self.floor);
+        let high = (self.t0 + self.hi).next_down();
+        if low > high {
             return None;
         }
-        let mut low = self
-            .lo
-            .next_up()
-            .max(t_lo.next_up() - self.t0)
-            .max(self.min_step);
-        while low < self.hi && self.t0 + low <= t_lo {
-            low = low.next_up();
-        }
-        let mut high = self.hi.next_down().min(t_hi.next_down() - self.t0);
-        while high > low && self.t0 + high >= t_hi {
-            high = high.next_down();
-        }
-        if low <= high && low > self.lo && high < self.hi {
-            Some((low, high))
-        } else {
-            None
-        }
+        let t = (self.t0 + aim).clamp(low, high);
+        // A tie can break the round trip of one instant, never of both its neighbours.
+        [t, t.next_up(), t.next_down()]
+            .into_iter()
+            .filter(|t| (low..=high).contains(t))
+            .filter_map(|t| step_to_instant(self.t0, t))
+            .find(|&dt| dt > self.lo && dt < self.hi)
     }
 
     /// Phase 2: Illinois regula falsi with Brent's guard, down to the resolved bracket, within
@@ -384,9 +464,6 @@ impl Bracket {
         // earn a bisection, so a ragged `g` still narrows.
         let mut widths = vec![self.hi - self.lo];
         for _ in 0..budget {
-            let Some((low, high)) = self.inner_bounds() else {
-                break;
-            };
             let width = self.hi - self.lo;
             let stalled = widths.len() >= 3 && width > 0.5 * widths[widths.len() - 3];
             let secant = self.hi - self.g_hi * width / (self.g_hi - self.g_lo);
@@ -397,8 +474,10 @@ impl Bracket {
                 secant
             };
             // Strictly inside, so every probe narrows: a converged secant sitting on an end is
-            // pulled one representable instant in, which is the probe that proves that end.
-            let dt = aim.clamp(low, high);
+            // pulled one instant in, which is the probe that proves that end.
+            let Some(dt) = self.probe_step(aim) else {
+                break;
+            };
             let moved_lo = self.take(dt, probe)?;
             if last_moved_lo == Some(moved_lo) {
                 if moved_lo {

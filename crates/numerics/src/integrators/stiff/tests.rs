@@ -10,7 +10,7 @@ use super::radau::{Attempt, Radau};
 use super::{integrate, Context, StiffMethod, StiffOptions, StiffProblem, StiffStats};
 use crate::integrators::dormand_prince::{advance, Trial};
 
-const METHODS: [StiffMethod; 3] = [
+const METHODS: [StiffMethod; 5] = [
     StiffMethod::RadauIIA,
     StiffMethod::Bdf {
         max_order: 5,
@@ -20,6 +20,8 @@ const METHODS: [StiffMethod; 3] = [
         max_order: 5,
         ndf: true,
     },
+    StiffMethod::Rodas3,
+    StiffMethod::Rodas4,
 ];
 
 /// `y' = A y` with `A = P diag(-1, -1e4) P^-1`, `P = [[1, 1], [1, -1]]`; no Jacobian supplied,
@@ -102,14 +104,159 @@ fn stiffness_is_handled_with_a_bounded_evaluation_count() {
             .unwrap()
             .stats;
         eprintln!("{method:?} {s:?} vs Dormand-Prince {explicit} evaluations");
-        assert!(
-            s.rhs_evals < 3000 && s.jacobian_evals < 200,
-            "{method:?} {s:?}"
-        );
+        match method {
+            // Linearly implicit Rosenbrock methods evaluate the exact Jacobian once per accepted
+            // step (no frozen-Jacobian Newton loop). Rodas3 (order 3(2)) takes O(tol^-1/3) steps
+            // and still beats explicit by >30x; Rodas4 (order 4(3)) stays under 3000 rhs evals.
+            StiffMethod::Rodas3 => {
+                assert!(
+                    s.rhs_evals * 30 < explicit && s.jacobian_evals == s.accepted,
+                    "{method:?} {s:?} vs explicit {explicit}"
+                );
+            }
+            StiffMethod::Rodas4 => {
+                assert!(
+                    s.rhs_evals < 3000 && s.jacobian_evals == s.accepted,
+                    "{method:?} {s:?}"
+                );
+            }
+            _ => {
+                assert!(
+                    s.rhs_evals < 3000 && s.jacobian_evals < 200,
+                    "{method:?} {s:?}"
+                );
+            }
+        }
         assert!(
             s.rhs_evals * 10 < explicit,
             "{method:?} {s:?} vs explicit {explicit}"
         );
+    }
+}
+
+#[test]
+fn rodas3_and_rodas4_converge_at_their_classical_orders() {
+    // Smooth non-autonomous nonlinear ODE: y' = -y^2 + cos(t) on [0, 1], judged against a tight
+    // RadauIIA reference, with fixed max_step halved from h to h/2 (so the step is pinned to h).
+    struct Smooth;
+    impl StiffProblem for Smooth {
+        type Error = ();
+        fn rhs(&mut self, t: f64, y: &[f64]) -> Result<Vec<f64>, ()> {
+            Ok(vec![-y[0] * y[0] + t.cos()])
+        }
+        fn jacobian(&mut self, _t: f64, y: &[f64]) -> Option<Result<Vec<f64>, ()>> {
+            Some(Ok(vec![-2.0 * y[0]]))
+        }
+    }
+    let ref_opts = StiffOptions::uniform(1, 1e-13, 1e-15);
+    let y_ref = integrate(
+        &mut Smooth,
+        StiffMethod::RadauIIA,
+        0.0,
+        &[1.0],
+        1.0,
+        &ref_opts,
+    )
+    .unwrap()
+    .last()[0];
+
+    for (method, expected_order) in [(StiffMethod::Rodas3, 3.0), (StiffMethod::Rodas4, 4.0)] {
+        let mut errors = Vec::new();
+        for &h in &[0.1, 0.05, 0.025] {
+            let mut opts = StiffOptions::uniform(1, 1.0, 1.0);
+            opts.first_step = Some(h);
+            opts.max_step = h;
+            let y_end = integrate(&mut Smooth, method, 0.0, &[1.0], 1.0, &opts)
+                .unwrap()
+                .last()[0];
+            errors.push((y_end - y_ref).abs());
+        }
+        let p1 = (errors[0] / errors[1]).log2();
+        let p2 = (errors[1] / errors[2]).log2();
+        assert!(
+            p1 > expected_order - 0.15 && p2 > expected_order - 0.15,
+            "{method:?} observed orders ({p1:.2}, {p2:.2}) from {errors:?}, expected ~{expected_order}"
+        );
+    }
+}
+
+#[test]
+fn rodas3_and_rodas4_damp_extreme_stiffness_in_one_step_l_stability() {
+    // Dynamic L-stability: y' = -1e10 y, y(0) = 1, single step h = 1 must land at |y(1)| ~ 0
+    // (autonomous flag skips df/dt). Also verify forced variant y' = -1e10 (y - 1), y(0) = 0 -> y(1) ~ 1.
+    struct Decay;
+    impl StiffProblem for Decay {
+        type Error = ();
+        fn rhs(&mut self, _t: f64, y: &[f64]) -> Result<Vec<f64>, ()> {
+            Ok(vec![-1e10 * y[0]])
+        }
+        fn jacobian(&mut self, _t: f64, _y: &[f64]) -> Option<Result<Vec<f64>, ()>> {
+            Some(Ok(vec![-1e10]))
+        }
+        fn is_autonomous(&self) -> bool {
+            true
+        }
+    }
+    struct ForcedEquilibrium;
+    impl StiffProblem for ForcedEquilibrium {
+        type Error = ();
+        fn rhs(&mut self, _t: f64, y: &[f64]) -> Result<Vec<f64>, ()> {
+            Ok(vec![-1e10 * (y[0] - 1.0)])
+        }
+        fn jacobian(&mut self, _t: f64, _y: &[f64]) -> Option<Result<Vec<f64>, ()>> {
+            Some(Ok(vec![-1e10]))
+        }
+        fn is_autonomous(&self) -> bool {
+            true
+        }
+    }
+    for method in [StiffMethod::Rodas3, StiffMethod::Rodas4] {
+        let mut opts = StiffOptions::uniform(1, 1.0, 1.0);
+        opts.first_step = Some(1.0);
+        opts.max_step = 1.0;
+        let decay = integrate(&mut Decay, method, 0.0, &[1.0], 1.0, &opts).unwrap();
+        assert_eq!(decay.stats.accepted, 1, "{method:?} should take one step");
+        assert!(
+            decay.last()[0].abs() < 1e-8,
+            "{method:?} dynamic L-stability failed: y(1) = {:e}",
+            decay.last()[0]
+        );
+        let forced = integrate(&mut ForcedEquilibrium, method, 0.0, &[0.0], 1.0, &opts).unwrap();
+        assert_eq!(forced.stats.accepted, 1);
+        assert!(
+            (forced.last()[0] - 1.0).abs() < 1e-8,
+            "{method:?} forced L-stability failed: y(1) = {:e}",
+            forced.last()[0]
+        );
+    }
+}
+
+/// Non-autonomous forced stiff problem: `y' = -1e4 (y - cos(t)) - sin(t)`, `y(0) = 2`,
+/// whose exact solution is `y(t) = cos(t) + exp(-1e4 t)`. Pins `df/dt` handling in Rosenbrock.
+struct ForcedStiff;
+
+impl StiffProblem for ForcedStiff {
+    type Error = ();
+    fn rhs(&mut self, t: f64, y: &[f64]) -> Result<Vec<f64>, ()> {
+        Ok(vec![-1e4 * (y[0] - t.cos()) - t.sin()])
+    }
+    fn jacobian(&mut self, _t: f64, _y: &[f64]) -> Option<Result<Vec<f64>, ()>> {
+        Some(Ok(vec![-1e4]))
+    }
+}
+
+#[test]
+fn non_autonomous_forced_stiff_problem_tracks_exact_solution() {
+    for method in METHODS {
+        let options = StiffOptions::uniform(1, 1e-7, 1e-10);
+        let run = integrate(&mut ForcedStiff, method, 0.0, &[2.0], 2.0, &options).unwrap();
+        let mut worst = 0.0_f64;
+        for (i, &t) in run.times.iter().enumerate() {
+            let exact = t.cos() + (-1e4 * t).exp();
+            worst = worst.max((run.states[i] - exact).abs());
+        }
+        assert!(worst < 5e-6, "{method:?} max error {worst:e}");
+        assert!((*run.times.last().unwrap() - 2.0).abs() < f64::EPSILON);
     }
 }
 

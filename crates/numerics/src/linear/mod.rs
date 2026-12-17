@@ -33,6 +33,7 @@
 //! to `SuperLU`'s.
 
 pub mod amg;
+pub mod arithmetic;
 pub mod condense;
 pub mod congruence;
 pub mod constrained;
