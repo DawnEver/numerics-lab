@@ -71,7 +71,7 @@ fn bdf2_refuses_unstable_variable_step_ratios_and_accepts_stable_ones() {
         t: 4.0,
         v: None,
         a: None,
-        h: Some(4.0),
+        steps: vec![4.0],
     };
     let err = Bdf2.prepare(&counterexample, 12.0, 16.0).unwrap_err();
     assert!(matches!(
@@ -93,7 +93,7 @@ fn bdf2_refuses_unstable_variable_step_ratios_and_accepts_stable_ones() {
         t: 1.0,
         v: None,
         a: None,
-        h: Some(1.0),
+        steps: vec![1.0],
     };
     assert!(matches!(
         Bdf2.prepare(&unit, BDF2_MAX_STEP_RATIO, 1.0 + BDF2_MAX_STEP_RATIO),
@@ -110,7 +110,7 @@ fn bdf2_refuses_unstable_variable_step_ratios_and_accepts_stable_ones() {
             t: h,
             v: None,
             a: None,
-            h: Some(h),
+            steps: vec![h],
         };
         let form = Bdf2.prepare(&quad, dt, t_new).unwrap();
         let u_new = t_new * t_new;

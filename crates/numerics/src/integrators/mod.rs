@@ -48,7 +48,7 @@ pub enum IntegratorError {
     HhtAlphaOutOfRange { alpha: f64 },
     /// A second-order scheme asked to step from a state carrying no velocity/acceleration.
     MissingSecondOrderHistory { name: &'static str },
-    /// A non-positive step.
+    /// A non-positive or non-finite step.
     NonPositiveStep { dt: f64 },
     /// Variable-step BDF2 step-size ratio at or above the zero-stability bound `1 + sqrt(2)`.
     UnstableStepRatio {
@@ -57,6 +57,18 @@ pub enum IntegratorError {
         ratio: f64,
         max_ratio: f64,
     },
+    /// A restored BDF state carries no accepted solution samples.
+    EmptyBdfHistory,
+    /// A BDF clock or requested evaluation time is not finite.
+    NonfiniteBdfTime { time: f64 },
+    /// A positive step width was paired with a non-increasing absolute clock.
+    NonIncreasingBdfTime { previous: f64, next: f64 },
+    /// Insufficient accepted step widths for the states in the BDF history.
+    MissingBdfHistory { needed: usize, available: usize },
+    /// The BDF grid cannot be distinguished or its coefficients cannot be represented.
+    DegenerateBdfGrid { dt: f64 },
+    /// The accepted history contains nonfinite data or its affine offset is not finite.
+    NonfiniteBdfHistory { component: usize },
     /// An unknown integrator name.
     UnknownKind { kind: String, known: &'static str },
     /// Vectors of disagreeing length.
@@ -82,7 +94,7 @@ impl fmt::Display for IntegratorError {
                  defaulting them to zero here would silently change the trajectory."
             ),
             Self::NonPositiveStep { dt } => {
-                write!(f, "the step dt must be positive; got {dt}")
+                write!(f, "the step dt must be finite and positive; got {dt}")
             }
             Self::UnstableStepRatio {
                 dt,
@@ -94,6 +106,33 @@ impl fmt::Display for IntegratorError {
                 "variable-step BDF2 step ratio dt/h = {dt}/{previous} = {ratio} meets or exceeds \
                  the zero-stability limit {max_ratio} (1 + sqrt(2)); reduce dt or restart with a \
                  single-step BDF1 bootstrap"
+            ),
+            Self::EmptyBdfHistory => write!(
+                f,
+                "BDF needs an accepted solution sample; restore the checkpoint history or start with an initial value"
+            ),
+            Self::NonfiniteBdfTime { time } => {
+                write!(f, "BDF time {time} is not finite; start or restore at a finite time and request a finite step end")
+            }
+            Self::NonIncreasingBdfTime { previous, next } => write!(
+                f,
+                "BDF step end {next} must exceed accepted time {previous}; use strictly increasing representable times"
+            ),
+            Self::MissingBdfHistory { needed, available } => write!(
+                f,
+                "BDF needs {needed} accepted step widths for this history, got {available}; \
+                 resume from the full checkpoint or rebuild the history with advance"
+            ),
+            Self::DegenerateBdfGrid { dt } => {
+                write!(
+                    f,
+                    "BDF cannot represent the stencil for step {dt} and this history; \
+                     choose wider or less disparate step widths"
+                )
+            }
+            Self::NonfiniteBdfHistory { component } => write!(
+                f,
+                "BDF history for component {component} needs finite samples and a representable affine offset"
             ),
             Self::UnknownKind { kind, known } => {
                 write!(f, "unknown integrator {kind:?}; known: {known}")
@@ -109,20 +148,20 @@ impl std::error::Error for IntegratorError {}
 
 /// The marching history an integrator carries between steps.
 ///
-/// `us` holds past state vectors most-recent-LAST (BDF2 reads the last two); `v`/`a` are the
+/// `us` holds past state vectors most-recent-last; `v`/`a` are the
 /// velocity and acceleration at the last step — the second-order schemes propagate them, the
 /// first-order schemes leave them `None`.
 ///
-/// `h` is the spacing of the last step (`None` right after a start/restart): it IS history,
-/// because a multistep form differentiates against it, so it lives here and is checkpointed and
-/// rolled back with the vectors rather than tracked by each marcher.
+/// `steps` holds the accepted step widths, most-recent-last, and is empty after a start or
+/// restart. A multistep form reads the widths between its retained states; a one-state history
+/// can still record the latest width. Checkpoints restore widths and states together.
 #[derive(Debug, Clone, PartialEq)]
 pub struct IntegratorState {
     pub us: Vec<Vec<f64>>,
     pub t: f64,
     pub v: Option<Vec<f64>>,
     pub a: Option<Vec<f64>>,
-    pub h: Option<f64>,
+    pub steps: Vec<f64>,
 }
 
 impl IntegratorState {
@@ -166,7 +205,7 @@ pub trait TimeIntegrator: fmt::Debug {
     /// The jacobian weights for a step of size `dt`.
     ///
     /// # Errors
-    /// [`IntegratorError::NonPositiveStep`].
+    /// [`IntegratorError::NonPositiveStep`] or an unrepresentable step size.
     fn weights(&self, dt: f64) -> Result<DerivativeWeights, IntegratorError>;
 
     /// The initial state.
@@ -184,8 +223,9 @@ pub trait TimeIntegrator: fmt::Debug {
     /// The affine form for the next step.
     ///
     /// # Errors
-    /// [`IntegratorError::NonPositiveStep`], [`IntegratorError::MissingSecondOrderHistory`], or
-    /// [`IntegratorError::UnstableStepRatio`].
+    /// Invalid step widths or history for the selected integrator: [`IntegratorError::NonPositiveStep`],
+    /// [`IntegratorError::MissingSecondOrderHistory`], [`IntegratorError::UnstableStepRatio`] (variable-step
+    /// BDF2) or a BDF3-5 history refusal.
     fn prepare(
         &self,
         state: &IntegratorState,
@@ -207,8 +247,7 @@ pub trait TimeIntegrator: fmt::Debug {
 }
 
 fn check_dt(dt: f64) -> Result<(), IntegratorError> {
-    // NaN must be refused too, which is why this is not a bare `dt <= 0.0`.
-    if dt.is_nan() || dt <= 0.0 {
+    if !dt.is_finite() || dt <= 0.0 {
         return Err(IntegratorError::NonPositiveStep { dt });
     }
     Ok(())
@@ -231,7 +270,7 @@ fn start_first_order(u0: Vec<f64>, t0: f64) -> IntegratorState {
         t: t0,
         v: None,
         a: None,
-        h: None,
+        steps: Vec::new(),
     }
 }
 
@@ -252,9 +291,12 @@ fn start_second_order(
         t: t0,
         v: Some(v),
         a: Some(a),
-        h: None,
+        steps: Vec::new(),
     })
 }
+
+mod bdf;
+pub use bdf::HighOrderBdf;
 
 /// Backward Euler (BDF1) — first order, unconditionally stable, for the `u_dot` (eddy) form.
 ///
@@ -313,7 +355,7 @@ impl TimeIntegrator for Bdf1 {
     ) -> Result<IntegratorState, IntegratorError> {
         check_dt(dt)?;
         Ok(IntegratorState {
-            h: Some(dt),
+            steps: vec![dt],
             ..start_first_order(u_new, t_new)
         })
     }
@@ -337,11 +379,8 @@ fn variable_spacing_bdf2(
     h: f64,
     t_new: f64,
 ) -> Result<StepForm, IntegratorError> {
-    for step in [dt, h] {
-        if !step.is_finite() || step <= 0.0 {
-            return Err(IntegratorError::NonPositiveStep { dt: step });
-        }
-    }
+    check_dt(dt)?;
+    check_dt(h)?;
     let ratio = dt / h;
     if !ratio.is_finite() || ratio >= BDF2_MAX_STEP_RATIO {
         return Err(IntegratorError::UnstableStepRatio {
@@ -411,7 +450,7 @@ impl TimeIntegrator for Bdf2 {
             // Bootstrap: not enough history yet -> one BDF1 step.
             return Bdf1.prepare(state, dt, t_new);
         }
-        if let Some(h) = state.h {
+        if let Some(&h) = state.steps.last() {
             if h != dt {
                 return variable_spacing_bdf2(state, dt, h, t_new);
             }
@@ -450,7 +489,7 @@ impl TimeIntegrator for Bdf2 {
             t: t_new,
             v: None,
             a: None,
-            h: Some(dt),
+            steps: vec![dt],
         })
     }
 }
@@ -579,7 +618,7 @@ impl TimeIntegrator for Newmark {
             t: t_new,
             v: Some(v_new),
             a: Some(a_new),
-            h: Some(dt),
+            steps: vec![dt],
         })
     }
 }
@@ -770,7 +809,7 @@ impl AlphaForm {
             t: t_new,
             v: Some(v_new),
             a: Some(a_new),
-            h: Some(dt),
+            steps: vec![dt],
         })
     }
 }
@@ -866,7 +905,18 @@ impl TimeIntegrator for Hht {
 }
 
 /// The registry's spellings, in one place so the error message and the resolver cannot drift.
-pub const KNOWN_INTEGRATORS: [&str; 5] = ["bdf1", "bdf2", "newmark", "generalized_alpha", "hht"];
+pub const KNOWN_INTEGRATORS: [&str; 8] = [
+    "bdf1",
+    "bdf2",
+    "bdf3",
+    "bdf4",
+    "bdf5",
+    "generalized_alpha",
+    "hht",
+    "newmark",
+];
+static KNOWN_INTEGRATORS_DISPLAY: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| KNOWN_INTEGRATORS.join(", "));
 
 /// Resolve a kind to its implementation.
 ///
@@ -876,12 +926,15 @@ pub fn get_integrator(kind: &str) -> Result<Box<dyn TimeIntegrator>, IntegratorE
     match kind {
         "bdf1" => Ok(Box::new(Bdf1)),
         "bdf2" => Ok(Box::new(Bdf2)),
+        "bdf3" => Ok(Box::new(HighOrderBdf::Third)),
+        "bdf4" => Ok(Box::new(HighOrderBdf::Fourth)),
+        "bdf5" => Ok(Box::new(HighOrderBdf::Fifth)),
         "newmark" => Ok(Box::new(Newmark::default())),
         "generalized_alpha" => Ok(Box::new(GeneralizedAlpha::default())),
         "hht" => Ok(Box::new(Hht::default())),
         _ => Err(IntegratorError::UnknownKind {
             kind: kind.to_owned(),
-            known: "bdf1, bdf2, generalized_alpha, hht, newmark",
+            known: KNOWN_INTEGRATORS_DISPLAY.as_str(),
         }),
     }
 }
