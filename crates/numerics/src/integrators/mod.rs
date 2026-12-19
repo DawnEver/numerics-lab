@@ -19,6 +19,7 @@
 //! intermediate point for the alpha family (generalized-alpha, HHT), which is the only reason `alpha0` and `h_u` exist
 //! at all.
 
+pub mod dop853;
 pub mod dormand_prince;
 pub mod rk;
 pub mod staggered;
