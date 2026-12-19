@@ -5,6 +5,12 @@
 # (MAIN-SESSION-PUBLISHES); force pushes and remote deletions are never allowed here.
 
 prefix_rule(
+    pattern = [[".venv/Scripts/python.exe", ".venv/bin/python"], "scripts/bessel_reference.py"],
+    decision = "allow",
+    justification = "repo door scripts/bessel_reference.py",
+)
+
+prefix_rule(
     pattern = [[".venv/Scripts/python.exe", ".venv/bin/python"], "scripts/deny_rules.py"],
     decision = "allow",
     justification = "repo door scripts/deny_rules.py",
