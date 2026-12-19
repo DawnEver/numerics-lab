@@ -231,7 +231,7 @@ impl Default for Bisection {
 /// `2.2e-19 s` while `ulp(dt)` near `1 us` is `2e-22 s`), but the caller can only name an instant
 /// by `t`. So every probe past the full step lands on an instant `t` with `t0 + dt == t` and
 /// `t - t0 == dt`, both rounded: `Event::time - t0` re-steps to exactly the probe that found the
-/// function flipped, and never to a neighbour on the unflipped side. The full step's own end
+/// function flipped, and never to a neighbor on the unflipped side. The full step's own end
 /// rounds too: when `t0 + dt_full` does not name `dt_full` back, the bracket ends on the first
 /// step past it that does (one probe more), so a crossing between the step to the end instant
 /// and `dt_full` lands on the instant past it, never on the unflipped end. And no probe is
@@ -349,7 +349,7 @@ struct Bracket {
 
 /// The step from `t0` that lands on instant `t` and that `t` names back: `dt` with
 /// `t0 + dt == t` and `t - t0 == dt`, both rounded. `None` when rounding breaks the round trip
-/// (at most one of two adjacent instants, a tie rounding to the even neighbour).
+/// (at most one of two adjacent instants, a tie rounding to the even neighbor).
 #[allow(clippy::float_cmp)] // the round trip is exact by definition
 fn step_to_instant(t0: f64, t: f64) -> Option<f64> {
     let dt = t - t0;
@@ -443,7 +443,7 @@ impl Bracket {
             return None;
         }
         let t = (self.t0 + aim).clamp(low, high);
-        // A tie can break the round trip of one instant, never of both its neighbours.
+        // A tie can break the round trip of one instant, never of both its neighbors.
         [t, t.next_up(), t.next_down()]
             .into_iter()
             .filter(|t| (low..=high).contains(t))
