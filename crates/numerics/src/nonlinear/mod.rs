@@ -27,6 +27,7 @@ use std::fmt;
 mod budget;
 pub mod circle_root;
 mod convergence;
+pub mod finite_storage;
 mod gmin;
 pub mod illinois;
 #[cfg(feature = "dense_least_squares")]
