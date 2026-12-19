@@ -139,9 +139,11 @@ impl std::fmt::Display for LinearSolveError {
             Self::Direct(e) => match e {
                 direct::DirectFailure::OutOfMemory { .. } => write!(
                     f,
-                    "direct solver ran out of memory ({e}); this says nothing about rank -- \
-                     door: an iterative solver (iccg / gmres + preconditioner), a coarser mesh, \
-                     or more memory"
+                    "direct solver ran out of memory ({e}): the factor does not fit in the memory \
+                     this process can get, which says nothing about rank -- door: fewer unknowns \
+                     (a smaller rung or a coarser mesh), an iterative linear solver in place of \
+                     \"direct\" (\"iccg\" for a symmetric positive-definite operator, else \"gmres\" \
+                     with a preconditioner), or more memory"
                 ),
                 direct::DirectFailure::Singular { .. } => write!(
                     f,
