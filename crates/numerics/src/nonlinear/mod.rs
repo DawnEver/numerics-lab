@@ -42,6 +42,7 @@ mod picard;
 mod quasi;
 pub mod roots;
 pub mod secant;
+pub mod trust_region;
 
 pub use budget::{with_time_budget, TimeBudgetedSystem, BUDGETED_CALLS};
 pub use convergence::{

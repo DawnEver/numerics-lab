@@ -18,6 +18,12 @@ Together they are the equivalence proof. Separately, the first one IS the freeze
 (plan §3) made executable: prose cannot stop `nonlinear/` taking a behavior change while the
 port is in flight. This test can.
 
+A strategy whose port has LANDED is run natively by its Python declaration (`anderson`,
+`quasi-newton`, `bfgs` and `l-bfgs`: the Rust `quasi.rs` driving the Python fixture through the
+binding, B62). For it this test checks the Rust, on the Python fixtures, against the record of
+the previous (Python) implementation, which stays the reference and is never regenerated from a
+twin.
+
 ## Why the golden freezes TRAJECTORIES and not just the answer
 
 Every strategy here converges to the SAME fixed point — that is what makes them peers. A golden

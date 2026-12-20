@@ -10,8 +10,11 @@
 mod amg;
 mod kernels;
 mod lbfgs;
+mod secant;
 mod statistics;
+mod strategies;
 mod structural;
+mod trust_region;
 
 use numerics::linear::direct::DirectFactorization;
 use numerics::linear::{
@@ -371,7 +374,10 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     kernels::register(m)?;
     kernels::register_lti(m)?;
     lbfgs::register(m)?;
+    secant::register(m)?;
     statistics::register(m)?;
+    strategies::register(m)?;
     structural::register(m)?;
+    trust_region::register(m)?;
     Ok(())
 }

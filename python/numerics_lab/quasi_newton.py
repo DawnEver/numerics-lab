@@ -1,21 +1,29 @@
-"""Quasi-Newton secant updates: the secant pair, the two-loop recursion and L-BFGS pair memory, and Broyden.
+"""Quasi-Newton secant models: the L-BFGS pair memory and the dense BFGS, SR1 and Broyden updates.
 
-A secant pair is ``s = x_{k+1} - x_k`` and ``y = g_{k+1} - g_k`` (``g`` a gradient or a residual).
-Every form here is MATRIX-FREE: :func:`two_loop` applies the BFGS inverse model ``H g`` over a list
-of :class:`SecantPair` on top of a caller-supplied ``H0`` action; :class:`LbfgsMemory` is the pair
-memory of an L-BFGS method, computed by the Rust core (``crates/numerics/src/nonlinear/lbfgs.rs``,
-which also runs :func:`numerics_lab.minimize.minimize_lbfgs` on its own); :func:`broyden_apply` applies Broyden's
-("good") inverse model as stored rank-1 :class:`BroydenUpdate` terms, and
-:func:`broyden_inverse_update` is its dense form. The dense Hessian models of trust-region and SQP
-strategies are optimi_lab's (``optimi_lab.operator.quasi_newton``).
+A secant pair is ``s = x_{k+1} - x_k`` and ``y = g_{k+1} - g_k`` (``g`` a gradient or a residual). Every
+model here is computed by the Rust core, ``crates/numerics/src/nonlinear/secant.rs`` (the one home of the
+secant updates), and declared here:
 
-Every update keeps its secant equation exactly in exact arithmetic (``H y = s``), and an update whose
-denominator vanishes is SKIPPED (returns ``None`` or the model unchanged), never divided through.
+- :class:`LbfgsMemory` -- the pair memory of an L-BFGS method (``crates/numerics/src/nonlinear/lbfgs.rs``,
+  which also runs :func:`numerics_lab.minimize.minimize_lbfgs`): the matrix-free two-loop ``H q`` and the
+  compact direct form.
+- :func:`bfgs_update` (direct, with Powell's damping as an option), :func:`bfgs_inverse_update`,
+  :func:`sr1_update` and :func:`broyden_inverse_update` -- the small DENSE model a trust-region or SQP
+  strategy keeps.
+
+The matrix-free two-loop recursion and Broyden's stored rank-1 terms behind the quasi-Newton root-finders
+(``numerics_lab.nonlinear``'s ``bfgs``, ``l-bfgs`` and ``quasi-newton``) are Rust only:
+``numerics::nonlinear::secant::two_loop``, ``numerics::nonlinear::secant::SecantPair::new``,
+``numerics::nonlinear::secant::BroydenUpdate``, ``numerics::nonlinear::secant::broyden_update`` and
+``numerics::nonlinear::secant::broyden_apply``.
+
+Every update keeps its secant equation exactly in exact arithmetic (``H y = s`` or ``B s = y``), and an
+update whose denominator fails its skip rule is SKIPPED: the caller's model comes back unchanged (the very
+object), never divided through.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -26,19 +34,18 @@ from numerics_lab import _native
 __all__ = [
     'CURVATURE_EPS',
     'SECANT_FLOOR',
-    'BroydenUpdate',
+    'SR1_SKIP',
     'LbfgsMemory',
     'SecantPair',
     'SingularCompactModel',
-    'broyden_apply',
+    'bfgs_inverse_update',
+    'bfgs_update',
     'broyden_inverse_update',
-    'broyden_update',
-    'secant_pair',
-    'two_loop',
+    'sr1_update',
 ]
 
-#: A curvature ``y . s`` (BFGS) or denominator ``s . H y`` (Broyden) at or below this magnitude
-#: carries no information; the pair is skipped. The Rust core's constant (``nonlinear::secant``).
+#: A curvature ``y . s`` (BFGS) or denominator ``s . H y`` (Broyden) at or below this magnitude carries no
+#: information; the pair is skipped. The Rust core's constant (``nonlinear::secant``).
 SECANT_FLOOR: float = _native.SECANT_FLOOR
 
 #: An L-BFGS pair is kept only if ``s . y > CURVATURE_EPS * y . y`` (Byrd, Lu, Nocedal and Zhu 1995):
@@ -46,7 +53,12 @@ SECANT_FLOOR: float = _native.SECANT_FLOOR
 #: The Rust core's constant (``nonlinear::lbfgs``).
 CURVATURE_EPS: float = _native.CURVATURE_EPS
 
+#: The SR1 skip ratio (Nocedal and Wright, eq. 6.26): skip when ``|(y - B s) . s| < SR1_SKIP |s| |y - B s|``.
+#: The Rust core's constant (``nonlinear::secant``).
+SR1_SKIP: float = _native.SR1_SKIP
+
 Vector = NDArray[np.float64]
+Matrix = NDArray[np.float64]
 
 #: The compact L-BFGS middle matrix is singular in floating point (a vanished pivot, or a reciprocal condition
 #: number below machine epsilon); reset the memory. A ``numpy.linalg.LinAlgError``, raised by the Rust core.
@@ -55,72 +67,53 @@ SingularCompactModel = _native.SingularCompactModel
 
 @dataclass(frozen=True)
 class SecantPair:
-    """One BFGS secant pair with ``rho = 1 / (y . s)``."""
+    """One BFGS secant pair with ``rho = 1 / (y . s)``, as :attr:`LbfgsMemory.pairs` reports it."""
 
     s: Vector
     y: Vector
     rho: float
 
 
-def secant_pair(s: Vector, y: Vector, *, floor: float = SECANT_FLOOR) -> SecantPair | None:
-    """The pair ``(s, y)`` with its ``rho``, or ``None`` when ``|y . s| <= floor``."""
-    ys = float(y @ s)
-    if abs(ys) > floor:
-        return SecantPair(s.copy(), y, 1.0 / ys)
-    return None
+def bfgs_update(b: Matrix, s: Vector, y: Vector, *, floor: float = SECANT_FLOOR, powell: float | None = None) -> Matrix:
+    """The direct BFGS Hessian update ``B - B s s^T B / (s^T B s) + y y^T / (y^T s)``.
 
-
-def two_loop(q: Vector, pairs: Sequence[SecantPair], apply_h0: Callable[[Vector], Vector]) -> Vector:
-    """``H q`` by the L-BFGS two-loop recursion over ``pairs`` (oldest first), ``H0`` applied by ``apply_h0``.
-
-    BFGS and L-BFGS differ only in how many pairs they keep, so this one body serves both.
+    ``b`` comes back unchanged unless both ``y . s`` and ``s . B s`` exceed ``floor``: a non-positive curvature
+    would destroy positive definiteness. ``powell``, when given, is the floor ``theta`` in ``(0, 1)`` of
+    Powell's damping (Nocedal and Wright, Procedure 18.2; ``0.2`` is theirs): ``y`` is replaced so that
+    ``s . y >= theta s . B s``, so a Lagrangian's pair of negative curvature still updates and keeps ``B``
+    positive definite. A damping floor outside ``(0, 1)`` or a shape that disagrees is a ``ValueError``.
     """
-    q = q.copy()
-    alphas = []
-    for pair in reversed(pairs):
-        a = pair.rho * float(pair.s @ q)
-        q = q - a * pair.y
-        alphas.append(a)
-    z = apply_h0(q)
-    for pair, a in zip(pairs, reversed(alphas), strict=True):
-        b = pair.rho * float(pair.y @ z)
-        z = z + (a - b) * pair.s
-    return z
+    updated = _native.bfgs_update(b, s, y, floor, powell)
+    return b if updated is None else updated
 
 
-@dataclass(frozen=True)
-class BroydenUpdate:
-    """One rank-1 term of Broyden's inverse model: ``H <- H + u s^T H`` stored as ``(s, u)``."""
+def bfgs_inverse_update(h: Matrix, s: Vector, y: Vector, *, floor: float = SECANT_FLOOR) -> Matrix:
+    """``(I - rho s y^T) H (I - rho y s^T) + rho s s^T``; ``h`` unchanged unless ``y . s > floor``.
 
-    s: Vector
-    u: Vector
-
-
-def broyden_update(s: Vector, h_y: Vector, *, floor: float = SECANT_FLOOR) -> BroydenUpdate | None:
-    """Broyden's "good" inverse update from ``s`` and the current model's ``H y``; ``None`` if ``|s . H y| <= floor``.
-
-    ``H+ = H + (s - H y) s^T H / (s^T H y)``, so ``H+ y = s``.
+    A non-positive curvature would destroy positive definiteness, so that pair is skipped.
     """
-    denominator = float(s @ h_y)
-    if abs(denominator) > floor:
-        return BroydenUpdate(s.copy(), (s - h_y) / denominator)
-    return None
+    updated = _native.bfgs_inverse_update(h, s, y, floor)
+    return h if updated is None else updated
 
 
-def broyden_apply(v: Vector, updates: Sequence[BroydenUpdate]) -> Vector:
-    """Apply the stored updates (oldest first) to ``v = H0 r``: the model's ``H r``."""
-    for update in updates:
-        v = v + (update.s @ v) * update.u
-    return v
+def sr1_update(b: Matrix, s: Vector, y: Vector, *, skip: float = SR1_SKIP) -> Matrix:
+    """The symmetric rank-1 update ``B + (y - B s)(y - B s)^T / ((y - B s)^T s)``.
+
+    Skipped (``b`` returned) when ``|(y - B s) . s| < skip ||s|| ||y - B s||`` (Nocedal and Wright,
+    eq. 6.26) or the denominator is zero: it is then too small to trust. SR1 does not keep positive
+    definiteness.
+    """
+    updated = _native.sr1_update(b, s, y, skip)
+    return b if updated is None else updated
 
 
-def broyden_inverse_update(h: NDArray[np.float64], s: Vector, y: Vector) -> NDArray[np.float64]:
-    """Dense Broyden "good" inverse update ``H + (s - H y) s^T H / (s^T H y)``; skipped on a vanishing denominator."""
-    hy = h @ y
-    denominator = float(s @ hy)
-    if abs(denominator) <= SECANT_FLOOR:
-        return h
-    return h + np.outer(s - hy, s @ h) / denominator
+def broyden_inverse_update(h: Matrix, s: Vector, y: Vector, *, floor: float = SECANT_FLOOR) -> Matrix:
+    """Dense Broyden "good" inverse update ``H + (s - H y) s^T H / (s^T H y)``.
+
+    ``h`` comes back unchanged when the denominator's magnitude is at most ``floor``.
+    """
+    updated = _native.broyden_inverse_update(h, s, y, floor)
+    return h if updated is None else updated
 
 
 class LbfgsMemory:
