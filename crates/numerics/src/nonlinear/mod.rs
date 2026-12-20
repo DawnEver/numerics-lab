@@ -27,6 +27,7 @@ use std::fmt;
 mod budget;
 pub mod circle_root;
 mod convergence;
+mod dyadic;
 pub mod finite_storage;
 mod gmin;
 pub mod illinois;

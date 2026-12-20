@@ -506,3 +506,111 @@ fn gmres_solve_operator_restarts_across_cycles_and_refuses_nonfinite_output() {
         );
     }
 }
+
+mod matrix_free {
+    use crate::linear::krylov::{
+        conjugate_gradient, minres, steihaug_cg, KrylovControls, KrylovError, SteihaugStop,
+    };
+    use std::convert::Infallible;
+
+    /// `A = tridiag(-1, 4, -1)` (SPD) and `A - 3.5 I` (indefinite), the products matrix-free.
+    fn tridiagonal(shift: f64) -> impl FnMut(&[f64]) -> Result<Vec<f64>, Infallible> {
+        move |v: &[f64]| {
+            let n = v.len();
+            Ok((0..n)
+                .map(|i| {
+                    let left = if i > 0 { v[i - 1] } else { 0.0 };
+                    let right = if i + 1 < n { v[i + 1] } else { 0.0 };
+                    (4.0 - shift) * v[i] - left - right
+                })
+                .collect())
+        }
+    }
+
+    fn controls(rtol: f64, max_iterations: Option<usize>) -> KrylovControls {
+        KrylovControls {
+            rtol,
+            atol: 0.0,
+            max_iterations,
+        }
+    }
+
+    #[test]
+    fn cg_reaches_an_spd_solution_and_refuses_no_indefinite_claim() {
+        let b: Vec<f64> = (0..10).map(|i| f64::from(i) - 4.5).collect();
+        let solved = conjugate_gradient(tridiagonal(0.0), &b, None, controls(1e-12, None)).unwrap();
+        assert!(solved.converged && solved.iterations <= 10);
+        let residual = tridiagonal(0.0)(&solved.x).unwrap();
+        assert!(residual
+            .iter()
+            .zip(&b)
+            .all(|(ax, bi)| (ax - bi).abs() < 1e-9));
+        let indefinite =
+            conjugate_gradient(tridiagonal(3.5), &b, None, controls(1e-12, None)).unwrap();
+        assert!(!indefinite.converged);
+    }
+
+    #[test]
+    fn minres_solves_an_indefinite_system_and_a_short_budget_says_so() {
+        let b: Vec<f64> = (0..10).map(|i| 1.0 + f64::from(i % 3)).collect();
+        let solved = minres(tridiagonal(3.5), &b, None, controls(1e-12, None)).unwrap();
+        assert!(solved.converged, "{solved:?}");
+        assert!(
+            !minres(tridiagonal(3.5), &b, None, controls(1e-12, Some(2)))
+                .unwrap()
+                .converged
+        );
+    }
+
+    #[test]
+    fn the_primitives_refuse_bad_requests_with_their_cause() {
+        let b = [1.0, 2.0];
+        assert!(matches!(
+            conjugate_gradient(tridiagonal(0.0), &b, None, controls(-1.0, None)),
+            Err(KrylovError::InvalidTolerance { .. })
+        ));
+        assert!(matches!(
+            minres(tridiagonal(0.0), &b, Some(&[0.0]), controls(1e-8, None)),
+            Err(KrylovError::Shape {
+                expected: 2,
+                got: 1
+            })
+        ));
+        assert!(matches!(
+            conjugate_gradient(
+                |_: &[f64]| Err::<Vec<f64>, _>("hard"),
+                &b,
+                None,
+                controls(1e-8, None)
+            ),
+            Err(KrylovError::Operator("hard"))
+        ));
+        assert!(matches!(
+            steihaug_cg(tridiagonal(0.0), &b, 0.0, 1e-8, None),
+            Err(KrylovError::InvalidRadius { .. })
+        ));
+    }
+
+    #[test]
+    fn steihaug_reaches_newton_inside_stops_on_the_boundary_and_follows_negative_curvature() {
+        let g = [1.0, -2.0, 0.5];
+        let inside = steihaug_cg(tridiagonal(0.0), &g, 1e6, 1e-12, None).unwrap();
+        assert_eq!(inside.stop, SteihaugStop::Converged);
+        let bp = tridiagonal(0.0)(&inside.step).unwrap();
+        assert!(bp.iter().zip(&g).all(|(b, gi)| (b + gi).abs() < 1e-10));
+        let cut = steihaug_cg(tridiagonal(0.0), &g, 1e-3, 1e-8, None).unwrap();
+        assert_eq!(cut.stop, SteihaugStop::Boundary);
+        let length = cut.step.iter().map(|v| v * v).sum::<f64>().sqrt();
+        assert!((length - 1e-3).abs() < 1e-15);
+        let negative = steihaug_cg(
+            |v: &[f64]| Ok::<_, Infallible>(v.iter().map(|x| -x).collect()),
+            &[1.0, 0.0, 0.0],
+            2.0,
+            1e-8,
+            None,
+        )
+        .unwrap();
+        assert_eq!(negative.stop, SteihaugStop::NegativeCurvature);
+        assert_eq!(negative.step, vec![-2.0, 0.0, 0.0]);
+    }
+}

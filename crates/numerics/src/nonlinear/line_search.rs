@@ -1,10 +1,21 @@
-//! The strong-Wolfe line search along a given direction (Nocedal and Wright, Algorithms 3.5 and 3.6).
+//! Line searches along a given direction: backtracking, Armijo, strong Wolfe, and the energy-slope
+//! search.
 //!
-//! The search asks only for the function along the ray and its derivative, `phi(a)` and `phi'(a)`;
-//! it never knows what the objective, the point or the direction are. [`super::lbfgs::minimize`] is
-//! a caller, not the owner; `numerics_lab.line_search.strong_wolfe` is its Python door.
+//! Every search asks only for the function along the ray, `phi(a)` (and `phi'(a)` where the
+//! condition needs it); none knows what the objective, the point or the direction are.
+//! [`super::lbfgs::minimize`] and the Newton strategies are callers, not owners;
+//! `numerics_lab.line_search` is the Python door.
+//!
+//! - [`backtracking`] -- `1, shrink, shrink^2, ...`, the first trial the caller's predicate accepts.
+//! - [`SufficientDecrease`] / [`armijo`] -- the Armijo predicate and the backtracking over it.
+//! - [`strong_wolfe`] -- Nocedal and Wright, Algorithms 3.5 and 3.6.
+//! - [`directional_line_search`] -- the step minimizing a convex potential along the ray, judged on
+//!   its derivative alone.
 
+use std::cmp::Ordering;
 use std::fmt;
+
+use super::dyadic::{exact_dot, ratio, Dyadic};
 
 /// The search's constants, first trial and budget.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -308,6 +319,451 @@ pub fn strong_wolfe<E>(
             doubled
         };
     }
+}
+
+// -- backtracking and Armijo ------------------------------------------------------------------
+
+/// What a backtracking search found.
+///
+/// `accepted`: the predicate accepted `trial` at `step`. Otherwise the search EXHAUSTED its tries:
+/// `step` is the NEXT, untried length (`shrink^tries`), and `trial` is the last trial evaluated,
+/// `None` when that one could not be evaluated. `first` is the full step's trial (`None` if it could
+/// not be evaluated); a caller that falls back to the full step reads it here rather than evaluating
+/// it twice.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Backtrack<T> {
+    /// The accepted length, or the next untried one.
+    pub step: f64,
+    /// The accepted trial, or the last one evaluated.
+    pub trial: Option<T>,
+    /// The predicate accepted `trial`.
+    pub accepted: bool,
+    /// The full step's trial.
+    pub first: Option<T>,
+}
+
+/// Why a backtracking or Armijo search refused: its request, or the caller's evaluation.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BacktrackError<E> {
+    /// Fewer than one try.
+    InvalidTries {
+        /// The tries given.
+        tries: usize,
+    },
+    /// A shrink factor outside `(0, 1)`.
+    InvalidShrink {
+        /// The factor given.
+        shrink: f64,
+    },
+    /// `phi'(0) > 0`: no step along an ascent direction decreases.
+    NotDescent {
+        /// The slope given.
+        slope0: f64,
+    },
+    /// An Armijo constant outside `(0, 1)`.
+    InvalidArmijo {
+        /// The constant given.
+        c1: f64,
+    },
+    /// The caller's trial or predicate refused.
+    Evaluation(E),
+}
+
+impl<E: fmt::Display> fmt::Display for BacktrackError<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidTries { tries } => write!(
+                f,
+                "a backtracking search needs at least one try, got {tries}"
+            ),
+            Self::InvalidShrink { shrink } => {
+                write!(f, "the shrink factor must lie in (0, 1), got {shrink:?}")
+            }
+            Self::NotDescent { slope0 } => write!(
+                f,
+                "the Armijo condition needs a descent direction, phi'(0) = {slope0:?}"
+            ),
+            Self::InvalidArmijo { c1 } => {
+                write!(f, "the Armijo constant must lie in (0, 1), got {c1:?}")
+            }
+            Self::Evaluation(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+/// Evaluate `trial(step)` at `1, shrink, shrink^2, ...` (`tries` of them); the first accepted wins.
+///
+/// `trial` returns `None` for a point it cannot evaluate; that trial is rejected and the search
+/// shrinks. The step lengths are formed by repeated multiplication, so with `shrink = 0.5` every
+/// length is exact.
+///
+/// # Errors
+/// [`BacktrackError::InvalidTries`] for `tries < 1`, [`BacktrackError::InvalidShrink`] outside
+/// `(0, 1)`, and the caller's own refusal as [`BacktrackError::Evaluation`].
+pub fn backtracking<T: Clone, E>(
+    mut trial: impl FnMut(f64) -> Result<Option<T>, E>,
+    mut accept: impl FnMut(f64, &T) -> Result<bool, E>,
+    tries: usize,
+    shrink: f64,
+) -> Result<Backtrack<T>, BacktrackError<E>> {
+    if tries < 1 {
+        return Err(BacktrackError::InvalidTries { tries });
+    }
+    if !(0.0 < shrink && shrink < 1.0) {
+        return Err(BacktrackError::InvalidShrink { shrink });
+    }
+    let mut step = 1.0;
+    let mut first = None;
+    let mut value = None;
+    for attempt in 0..tries {
+        value = trial(step).map_err(BacktrackError::Evaluation)?;
+        if attempt == 0 {
+            first.clone_from(&value);
+        }
+        if let Some(found) = &value {
+            if accept(step, found).map_err(BacktrackError::Evaluation)? {
+                return Ok(Backtrack {
+                    step,
+                    trial: value,
+                    accepted: true,
+                    first,
+                });
+            }
+        }
+        step *= shrink;
+    }
+    Ok(Backtrack {
+        step,
+        trial: value,
+        accepted: false,
+        first,
+    })
+}
+
+/// The Armijo predicate: `phi` finite and `phi <= phi0 + c1 step phi'(0)`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SufficientDecrease {
+    phi0: f64,
+    slope0: f64,
+    c1: f64,
+}
+
+impl SufficientDecrease {
+    /// The predicate at `phi(0) = phi0`, `phi'(0) = slope0`.
+    ///
+    /// `slope0` is never positive: along an ascent direction no step decreases. A zero slope (a merit
+    /// already at zero) asks only that the trial not rise; a non-finite one accepts nothing.
+    ///
+    /// # Errors
+    /// [`BacktrackError::NotDescent`] for `slope0 > 0`, [`BacktrackError::InvalidArmijo`] for `c1`
+    /// outside `(0, 1)`.
+    pub fn new<E>(phi0: f64, slope0: f64, c1: f64) -> Result<Self, BacktrackError<E>> {
+        if slope0 > 0.0 {
+            return Err(BacktrackError::NotDescent { slope0 });
+        }
+        if !(0.0 < c1 && c1 < 1.0) {
+            return Err(BacktrackError::InvalidArmijo { c1 });
+        }
+        Ok(Self { phi0, slope0, c1 })
+    }
+
+    /// Does `phi` at `step` decrease sufficiently?
+    #[must_use]
+    pub fn holds(&self, step: f64, phi: f64) -> bool {
+        phi.is_finite() && phi <= self.phi0 + self.c1 * step * self.slope0
+    }
+}
+
+/// Backtrack along a descent direction until the Armijo sufficient-decrease condition holds.
+///
+/// `phi(step)` returns `None` for a point it cannot evaluate.
+///
+/// # Errors
+/// [`SufficientDecrease::new`]'s and [`backtracking`]'s refusals, and the caller's own as
+/// [`BacktrackError::Evaluation`].
+pub fn armijo<E>(
+    phi: impl FnMut(f64) -> Result<Option<f64>, E>,
+    phi0: f64,
+    slope0: f64,
+    c1: f64,
+    shrink: f64,
+    tries: usize,
+) -> Result<Backtrack<f64>, BacktrackError<E>> {
+    let holds = SufficientDecrease::new(phi0, slope0, c1)?;
+    backtracking(
+        phi,
+        |step, value| Ok(holds.holds(step, *value)),
+        tries,
+        shrink,
+    )
+}
+
+// -- the energy-slope search ------------------------------------------------------------------
+
+/// The curvature band [`directional_line_search`]'s callers use: a low-side point
+/// `-0.5 |phi'(0)| <= phi'(s) <= 0` ends the search.
+pub const DIRECTIONAL_CURVATURE: f64 = 0.5;
+
+/// Secant (Illinois) evaluations [`directional_line_search`] spends bracketing the line minimum.
+pub const DIRECTIONAL_EVALS: usize = 12;
+
+/// The ray a directional search walks.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Ray<'a> {
+    /// `start + s step`.
+    Step {
+        /// `u`.
+        start: &'a [f64],
+        /// The direction.
+        step: &'a [f64],
+    },
+    /// `(1 - s) start + s end`: an explicit bounded endpoint owns the direction and is retained
+    /// exactly at `s = 1`, never re-formed from a subtracted (possibly overflowing) step.
+    Endpoint {
+        /// `u`.
+        start: &'a [f64],
+        /// The endpoint.
+        end: &'a [f64],
+    },
+}
+
+impl Ray<'_> {
+    #[allow(clippy::float_cmp)] // `s == 1.0` is the exact full-step sentinel
+    fn point(&self, s: f64) -> Vec<f64> {
+        match *self {
+            Self::Step { start, step } if s == 1.0 => {
+                start.iter().zip(step).map(|(u, d)| u + d).collect()
+            }
+            Self::Step { start, step } => start.iter().zip(step).map(|(u, d)| u + s * d).collect(),
+            Self::Endpoint { end, .. } if s == 1.0 => end.to_vec(),
+            Self::Endpoint { start, end } => start
+                .iter()
+                .zip(end)
+                .map(|(u, e)| (1.0 - s) * u + s * e)
+                .collect(),
+        }
+    }
+
+    /// The direction: the float step, else the exact `end - start` when that overflows.
+    fn direction(&self) -> Direction {
+        match *self {
+            Self::Step { step, .. } => Direction::Float(step.to_vec()),
+            Self::Endpoint { start, end } => {
+                let d: Vec<f64> = end.iter().zip(start).map(|(e, u)| e - u).collect();
+                if d.iter().all(|v| v.is_finite()) {
+                    Direction::Float(d)
+                } else {
+                    Direction::Exact(
+                        end.iter()
+                            .zip(start)
+                            .map(|(e, u)| Dyadic::from_f64(*e).sub(&Dyadic::from_f64(*u)))
+                            .collect(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+enum Direction {
+    Float(Vec<f64>),
+    Exact(Vec<Dyadic>),
+}
+
+impl Direction {
+    /// `r . d`: ordinary float arithmetic, exact only when it overflows.
+    fn slope(&self, r: &[f64]) -> Slope {
+        match self {
+            Self::Float(d) => {
+                let value: f64 = r.iter().zip(d).map(|(a, b)| a * b).sum();
+                if value.is_finite() {
+                    Slope::Float(value)
+                } else {
+                    let d: Vec<Dyadic> = d.iter().map(|v| Dyadic::from_f64(*v)).collect();
+                    Slope::Exact(exact_dot(r, &d))
+                }
+            }
+            Self::Exact(d) => Slope::Exact(exact_dot(r, d)),
+        }
+    }
+}
+
+/// A slope along the ray: a float, or exact when its float would overflow.
+#[derive(Debug, Clone)]
+enum Slope {
+    Float(f64),
+    Exact(Dyadic),
+}
+
+impl Slope {
+    fn exact(&self) -> Dyadic {
+        match self {
+            Self::Float(v) => Dyadic::from_f64(*v),
+            Self::Exact(d) => d.clone(),
+        }
+    }
+
+    fn signum(&self) -> Ordering {
+        match self {
+            Self::Float(v) => v.partial_cmp(&0.0).unwrap_or(Ordering::Equal),
+            Self::Exact(d) => d.signum(),
+        }
+    }
+
+    fn compare(&self, other: &Self) -> Ordering {
+        match (self, other) {
+            (Self::Float(a), Self::Float(b)) => a.partial_cmp(b).unwrap_or(Ordering::Equal),
+            _ => self.exact().compare(&other.exact()),
+        }
+    }
+
+    /// `|self| factor`, float or exact as `self` is.
+    fn abs_times(&self, factor: f64) -> Self {
+        match self {
+            Self::Float(v) => Self::Float(v.abs() * factor),
+            Self::Exact(d) => Self::Exact(d.abs().mul(&Dyadic::from_f64(factor))),
+        }
+    }
+
+    fn neg(&self) -> Self {
+        match self {
+            Self::Float(v) => Self::Float(-v),
+            Self::Exact(d) => Self::Exact(d.neg()),
+        }
+    }
+
+    fn half(&self) -> Self {
+        match self {
+            Self::Float(v) => Self::Float(v * 0.5),
+            Self::Exact(d) => Self::Exact(d.half()),
+        }
+    }
+}
+
+/// `|value| < |previous|`: float norms, exact squares when a norm overflows.
+fn norm_decreases(value: &[f64], previous: &[f64]) -> bool {
+    let norm = |v: &[f64]| v.iter().map(|x| x * x).sum::<f64>().sqrt();
+    let (current, before) = (norm(value), norm(previous));
+    if current.is_finite() && before.is_finite() {
+        return current < before;
+    }
+    let squares = |v: &[f64]| {
+        let exact: Vec<Dyadic> = v.iter().map(|x| Dyadic::from_f64(*x)).collect();
+        exact_dot(v, &exact)
+    };
+    squares(value).compare(&squares(previous)) == Ordering::Less
+}
+
+/// The next trial inside `(lo, hi)`: the secant root, else the exact bounded secant parameter,
+/// else the midpoint (always the midpoint without an upper slope).
+// `f64::midpoint` rounds differently near overflow; the written form keeps the numerics.
+#[allow(clippy::manual_midpoint)]
+fn secant_trial(lo: f64, glo: &Slope, hi: f64, ghi: Option<&Slope>) -> f64 {
+    let Some(ghi) = ghi else {
+        return 0.5 * (lo + hi);
+    };
+    if let (Slope::Float(gl), Slope::Float(gh)) = (glo, ghi) {
+        let t = lo - gl * (hi - lo) / (gh - gl);
+        if lo < t && t < hi {
+            return t;
+        }
+    }
+    let (gl, gh) = (glo.exact(), ghi.exact());
+    let difference = gh.sub(&gl);
+    // ratio = gl / difference; -1 <= ratio <= 0 decided exactly from the signs.
+    let not_positive = gl.signum() == Ordering::Equal || gl.signum() != difference.signum();
+    let at_least_minus_one = match difference.signum() {
+        Ordering::Greater => gh.signum() != Ordering::Less,
+        Ordering::Less => gh.signum() != Ordering::Greater,
+        Ordering::Equal => false,
+    };
+    if not_positive && at_least_minus_one {
+        // Only the bounded parameter crosses back to float, never the possibly unrepresentable
+        // slope or its products.
+        let t = lo - ratio(&gl, &difference) * (hi - lo);
+        if lo < t && t < hi {
+            return t;
+        }
+    }
+    0.5 * (lo + hi)
+}
+
+/// Minimize the step's ENERGY along the ray using only residuals: `phi'(s) = R(point(s)) . d`.
+///
+/// For a residual that IS the gradient of a convex potential, `phi` is convex along the ray, so
+/// its minimizer is the root of the nondecreasing `phi'`. The full step is taken when
+/// `phi'(1) <= 0`, or when `0 < phi'(1) <= curvature |phi'(0)|` and it lowers `|R|` (a smooth
+/// Newton finish); otherwise a bracketed Illinois secant stops at a LOW-side point
+/// `-curvature |phi'(0)| <= phi'(s) <= 0`, else returns the bracket's low end. A non-descent
+/// direction (`phi'(0) >= 0`) is taken whole when it evaluates.
+///
+/// `residual` returns `None` for a trial it cannot evaluate (a non-finite residual counts as
+/// one): it is REJECTED like an overshoot, closing the bracket from above without a slope. Only a
+/// point that evaluated is ever returned; `Ok(None)` means no trial evaluated. Ordinary finite dot
+/// and norm arithmetic is float; an overflowing one is exact ([`super::dyadic`]).
+///
+/// # Errors
+/// The residual's own hard error.
+pub fn directional_line_search<E>(
+    mut residual: impl FnMut(&[f64]) -> Result<Option<Vec<f64>>, E>,
+    ray: Ray<'_>,
+    r0: &[f64],
+    curvature: f64,
+) -> Result<Option<Vec<f64>>, E> {
+    let direction = ray.direction();
+    let mut evaluate = |s: f64| -> Result<Option<Vec<f64>>, E> {
+        Ok(residual(&ray.point(s))?.filter(|v| v.iter().all(|x| x.is_finite())))
+    };
+    let g0 = direction.slope(r0);
+    let band = g0.abs_times(curvature);
+    let r1 = evaluate(1.0)?;
+    let g1 = r1.as_ref().map(|r| direction.slope(r));
+    if r1.is_some() && g0.signum() != Ordering::Less {
+        return Ok(Some(ray.point(1.0)));
+    }
+    if let (Some(r1), Some(g1)) = (&r1, &g1) {
+        if g1.signum() != Ordering::Greater {
+            return Ok(Some(ray.point(1.0)));
+        }
+        // A full step a SLIVER past the minimum that lowers |R| is a smooth law's Newton finish,
+        // not a kink's overshoot (which raises |R| by orders).
+        if g1.compare(&band) != Ordering::Greater && norm_decreases(r1, r0) {
+            return Ok(Some(ray.point(1.0)));
+        }
+    }
+    let (mut lo, mut glo, mut hi, mut ghi) = (0.0_f64, g0, 1.0_f64, g1);
+    let mut evaluated = ghi.as_ref().map(|_| 1.0);
+    let mut side = 0i8;
+    for _ in 0..DIRECTIONAL_EVALS {
+        let s = secant_trial(lo, &glo, hi, ghi.as_ref());
+        let Some(g) = evaluate(s)?.map(|r| direction.slope(&r)) else {
+            (hi, ghi, side) = (s, None, 0);
+            continue;
+        };
+        evaluated = Some(s);
+        if g.compare(&band.neg()) != Ordering::Less && g.signum() != Ordering::Greater {
+            return Ok(Some(ray.point(s)));
+        }
+        if g.signum() == Ordering::Less {
+            (lo, glo) = (s, g);
+            if side == -1 {
+                ghi = ghi.map(|v| v.half());
+            }
+            side = -1;
+        } else {
+            (hi, ghi) = (s, Some(g));
+            if side == 1 {
+                glo = glo.half();
+            }
+            side = 1;
+        }
+    }
+    // Unclosed: the bracket's LOW end, where phi' < 0 and so the energy fell; a point past the
+    // minimum may sit above phi(0) however small its slope.
+    if lo > 0.0 {
+        return Ok(Some(ray.point(lo)));
+    }
+    Ok(evaluated.map(|s| ray.point(s)))
 }
 
 #[cfg(test)]

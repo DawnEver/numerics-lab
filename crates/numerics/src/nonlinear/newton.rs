@@ -108,7 +108,7 @@ pub struct NewtonStrategy {
     /// less than this.
     pub stall_ratio: f64,
     /// `false` searches the step by the Armijo decrease of the residual NORM; `true` by the energy
-    /// slope along the step (`newton-directional`, [`super::illinois::directional_step`]). Mirrors
+    /// slope along the step (`newton-directional`, [`super::line_search::directional_line_search`]). Mirrors
     /// the Python `NewtonDirectionalStrategy._search`.
     pub directional: bool,
 }
@@ -248,7 +248,7 @@ impl NewtonStrategy {
     }
 
     /// The energy-slope search: always accepted at the point
-    /// [`super::illinois::directional_step`] returns, re-assembled there; a search none of whose
+    /// [`super::line_search::directional_line_search`] returns, re-assembled there; a search none of whose
     /// trials evaluates refuses with the last [`NonlinearError::TrialNotEvaluable`].
     fn search_directional<S: NonlinearSystem>(
         system: &mut S,
@@ -256,17 +256,18 @@ impl NewtonStrategy {
         dx: &[f64],
         r: &[f64],
     ) -> Result<Search<S>, NonlinearError> {
+        use super::line_search::{directional_line_search, Ray, DIRECTIONAL_CURVATURE};
         let mut refused = None;
-        let point = super::illinois::directional_step(
+        let point = directional_line_search(
             |p: &[f64]| -> Result<Option<Vec<f64>>, NonlinearError> {
                 let Some(state) = evaluable(system.assemble(p), &mut refused)? else {
                     return Ok(None);
                 };
                 evaluable(system.residual(p, &state), &mut refused)
             },
-            x,
-            dx,
+            Ray::Step { start: x, step: dx },
             r,
+            DIRECTIONAL_CURVATURE,
         )?;
         let Some(trial) = point else {
             return Err(refused.unwrap_or_else(|| {

@@ -1,6 +1,9 @@
-//! The strong-Wolfe search: every returned step meets its stated conditions, every failure is named.
+//! The line searches: every returned step meets its stated conditions, every failure is named.
 
-use super::{strong_wolfe, WolfeControls, WolfeError, WolfeFailure, WolfeStep};
+use super::{
+    armijo, backtracking, directional_line_search, strong_wolfe, BacktrackError, Ray,
+    SufficientDecrease, WolfeControls, WolfeError, WolfeFailure, WolfeStep, DIRECTIONAL_CURVATURE,
+};
 use std::convert::Infallible;
 
 fn search(
@@ -176,4 +179,165 @@ fn the_callers_refusal_passes_through_unchanged() {
         refused,
         WolfeError::Evaluation("outside the domain")
     ));
+}
+
+fn directional(
+    residual: impl FnMut(&[f64]) -> Result<Option<Vec<f64>>, &'static str>,
+    ray: Ray<'_>,
+    r0: &[f64],
+) -> Result<Option<Vec<f64>>, &'static str> {
+    directional_line_search(residual, ray, r0, DIRECTIONAL_CURVATURE)
+}
+
+#[test]
+fn backtracking_takes_the_first_accepted_halving_and_keeps_the_full_trial() {
+    let found = backtracking(
+        |s| Ok::<_, ()>(Some(s * 10.0)),
+        |_, v: &f64| Ok(*v < 3.0),
+        5,
+        0.5,
+    )
+    .unwrap();
+    assert_eq!(
+        (found.step, found.trial, found.accepted, found.first),
+        (0.25, Some(2.5), true, Some(10.0))
+    );
+    // An unevaluable trial is rejected and the search shrinks; exhaustion names the next length.
+    let exhausted = backtracking(|_| Ok::<Option<f64>, ()>(None), |_, _| Ok(true), 3, 0.5).unwrap();
+    assert_eq!(
+        (exhausted.step, exhausted.trial, exhausted.accepted),
+        (0.125, None, false)
+    );
+    assert_eq!(
+        backtracking(|_| Ok::<_, ()>(Some(1.0)), |_, _| Ok(true), 0, 0.5),
+        Err(BacktrackError::InvalidTries { tries: 0 })
+    );
+    assert_eq!(
+        backtracking(|_| Ok::<_, ()>(Some(1.0)), |_, _| Ok(true), 3, 1.0),
+        Err(BacktrackError::InvalidShrink { shrink: 1.0 })
+    );
+    assert_eq!(
+        backtracking(|_| Err::<Option<f64>, _>("hard"), |_, _| Ok(true), 3, 0.5),
+        Err(BacktrackError::Evaluation("hard"))
+    );
+}
+
+#[test]
+fn armijo_meets_sufficient_decrease_on_a_parabola() {
+    // phi(t) = (t - 0.3)^2: phi(0) = 0.09, phi'(0) = -0.6; t = 1 rises, t = 0.5 decreases enough.
+    let found = armijo(
+        |t| Ok::<_, ()>(Some((t - 0.3) * (t - 0.3))),
+        0.09,
+        -0.6,
+        1e-4,
+        0.5,
+        30,
+    )
+    .unwrap();
+    assert!(found.accepted);
+    assert_eq!(found.step, 0.5);
+    let holds = SufficientDecrease::new::<()>(0.09, -0.6, 1e-4).unwrap();
+    assert!(holds.holds(0.5, 0.04) && !holds.holds(1.0, 0.49) && !holds.holds(0.5, f64::NAN));
+    assert_eq!(
+        SufficientDecrease::new::<()>(0.0, 1.0, 1e-4),
+        Err(BacktrackError::NotDescent { slope0: 1.0 })
+    );
+    assert_eq!(
+        SufficientDecrease::new::<()>(0.0, -1.0, 1.0),
+        Err(BacktrackError::InvalidArmijo { c1: 1.0 })
+    );
+}
+
+#[test]
+fn directional_search_brackets_a_refused_full_step() {
+    let mut evaluated = Vec::new();
+    let step = Ray::Step {
+        start: &[0.0],
+        step: &[1.0],
+    };
+    let accepted = directional(
+        |x| {
+            evaluated.push(x[0]);
+            Ok((x[0] < 0.9).then(|| vec![x[0] - 0.75]))
+        },
+        step,
+        &[-0.75],
+    )
+    .unwrap();
+    assert_eq!(evaluated, [1.0, 0.5]);
+    assert_eq!(accepted, Some(vec![0.5]));
+    assert_eq!(directional(|_| Ok(None), step, &[-0.75]), Ok(None));
+    assert_eq!(directional(|_| Err("hard"), step, &[-0.75]), Err("hard"));
+    // A descent full step is accepted as is.
+    assert_eq!(
+        directional(|x| Ok(Some(vec![x[0] - 2.0])), step, &[-2.0]),
+        Ok(Some(vec![1.0]))
+    );
+}
+
+#[test]
+fn an_extreme_endpoint_keeps_its_tiny_direction_after_the_large_terms_cancel() {
+    let (max, tiny) = (f64::MAX, f64::from_bits(1));
+    let (start, end) = ([-max, -max, 0.0], [max, max, tiny]);
+    let r0 = [1.0, -1.0, -max];
+    let mut calls = 0;
+    let result = directional(
+        |p| {
+            calls += 1;
+            Ok(Some(if p[0] > 0.0 {
+                r0.iter().map(|v| -v).collect()
+            } else {
+                r0.to_vec()
+            }))
+        },
+        Ray::Endpoint {
+            start: &start,
+            end: &end,
+        },
+        &r0,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(calls > 1 && result[0] <= 0.0);
+    assert!(result.iter().all(|v| v.is_finite()) && result != end);
+}
+
+#[test]
+fn a_mixed_finite_direction_keeps_its_tiny_meaningful_component() {
+    let (direction, r0) = ([1e308, 1e-320], [0.0, -1e308]);
+    let mut calls = 0;
+    let result = directional(
+        |p| {
+            calls += 1;
+            Ok(Some(if p[0] > 5e307 {
+                r0.iter().map(|v| -v).collect()
+            } else {
+                r0.to_vec()
+            }))
+        },
+        Ray::Step {
+            start: &[0.0, 0.0],
+            step: &direction,
+        },
+        &r0,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(calls > 1 && result[0] <= 5e307);
+}
+
+#[test]
+fn overflowing_norms_compare_exactly_without_changing_the_smooth_finish() {
+    let max = f64::MAX;
+    let (r0, r1) = ([-max, max], [max / 4.0, max / 4.0]);
+    let end = [1.0, 0.0];
+    let result = directional(
+        |_| Ok(Some(r1.to_vec())),
+        Ray::Endpoint {
+            start: &[0.0, 0.0],
+            end: &end,
+        },
+        &r0,
+    );
+    assert_eq!(result, Ok(Some(end.to_vec())));
 }

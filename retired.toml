@@ -170,3 +170,93 @@ door = "use numerics::nonlinear::trust_region::dogleg_point (Python: numerics_la
 ruling = "2026-12-19, Q6 (a): numerics-lab owns the trust-region primitives; the one dogleg path lives with them, and the least-squares dogleg walks it (B62)"
 since = "2026-12-20"
 scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "illinois::directional_step"
+class = "renamed"
+new = "numerics::nonlinear::line_search::directional_line_search"
+door = "the energy-slope search is numerics::nonlinear::line_search::directional_line_search, walking a line_search::Ray (Step or Endpoint) with its curvature band"
+ruling = "native-first (B63): numerics-lab's Krylov primitives and line searches are native; the Python twin moved to its Rust home"
+since = "2026-12-20"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "_directional_dot"
+class = "renamed"
+new = "numerics::nonlinear::line_search::directional_line_search"
+door = "the energy-slope arithmetic (float slope, exact dyadic fallback, secant trial, norm comparison) is the Rust core's; from Python, call numerics_lab.line_search.directional_line_search"
+ruling = "native-first (B63): numerics-lab's Krylov primitives and line searches are native; the Python twin moved to its Rust home"
+since = "2026-12-20"
+scope = "numerics_lab.line_search"
+
+[[retired]]
+kind = "public-name"
+old = "_directional_trial"
+class = "renamed"
+new = "numerics::nonlinear::line_search::directional_line_search"
+door = "the energy-slope arithmetic (float slope, exact dyadic fallback, secant trial, norm comparison) is the Rust core's; from Python, call numerics_lab.line_search.directional_line_search"
+ruling = "native-first (B63): numerics-lab's Krylov primitives and line searches are native; the Python twin moved to its Rust home"
+since = "2026-12-20"
+scope = "numerics_lab.line_search"
+
+[[retired]]
+kind = "public-name"
+old = "_directional_norm_decreases"
+class = "renamed"
+new = "numerics::nonlinear::line_search::directional_line_search"
+door = "the energy-slope arithmetic (float slope, exact dyadic fallback, secant trial, norm comparison) is the Rust core's; from Python, call numerics_lab.line_search.directional_line_search"
+ruling = "native-first (B63): numerics-lab's Krylov primitives and line searches are native; the Python twin moved to its Rust home"
+since = "2026-12-20"
+scope = "numerics_lab.line_search"
+
+[[retired]]
+kind = "public-name"
+old = "_slope_times"
+class = "renamed"
+new = "numerics::nonlinear::line_search::directional_line_search"
+door = "the energy-slope arithmetic (float slope, exact dyadic fallback, secant trial, norm comparison) is the Rust core's; from Python, call numerics_lab.line_search.directional_line_search"
+ruling = "native-first (B63): numerics-lab's Krylov primitives and line searches are native; the Python twin moved to its Rust home"
+since = "2026-12-20"
+scope = "numerics_lab.line_search"
+
+[[retired]]
+kind = "public-name"
+old = "_DIRECTIONAL_EVALS"
+class = "renamed"
+new = "numerics::nonlinear::line_search::DIRECTIONAL_EVALS"
+door = "the energy-slope arithmetic (float slope, exact dyadic fallback, secant trial, norm comparison) is the Rust core's; from Python, call numerics_lab.line_search.directional_line_search"
+ruling = "native-first (B63): numerics-lab's Krylov primitives and line searches are native; the Python twin moved to its Rust home"
+since = "2026-12-20"
+scope = "numerics_lab.line_search"
+
+[[retired]]
+kind = "public-name"
+old = "_bar"
+class = "renamed"
+new = "numerics::linear::krylov::conjugate_gradient"
+door = "the matrix-free Krylov recurrences are the Rust core's (numerics::linear::krylov); from Python, call numerics_lab.linear.krylov.conjugate_gradient / minres / steihaug_cg"
+ruling = "native-first (B63): numerics-lab's Krylov primitives and line searches are native; the Python twin moved to its Rust home"
+since = "2026-12-20"
+scope = "numerics_lab.linear.krylov"
+
+[[retired]]
+kind = "public-name"
+old = "_finish"
+class = "renamed"
+new = "numerics::linear::krylov::conjugate_gradient"
+door = "the matrix-free Krylov recurrences are the Rust core's (numerics::linear::krylov); from Python, call numerics_lab.linear.krylov.conjugate_gradient / minres / steihaug_cg"
+ruling = "native-first (B63): numerics-lab's Krylov primitives and line searches are native; the Python twin moved to its Rust home"
+since = "2026-12-20"
+scope = "numerics_lab.linear.krylov"
+
+[[retired]]
+kind = "public-name"
+old = "_to_boundary"
+class = "renamed"
+new = "numerics::linear::krylov::steihaug_cg"
+door = "the matrix-free Krylov recurrences are the Rust core's (numerics::linear::krylov); from Python, call numerics_lab.linear.krylov.conjugate_gradient / minres / steihaug_cg"
+ruling = "native-first (B63): numerics-lab's Krylov primitives and line searches are native; the Python twin moved to its Rust home"
+since = "2026-12-20"
+scope = "numerics_lab.linear.krylov"

@@ -2,7 +2,7 @@
 //! degree-two Fourier circle root.
 
 use numerics::nonlinear::circle_root::choose;
-use numerics::nonlinear::illinois::{directional_step, positive_root, Outcome, SearchError};
+use numerics::nonlinear::illinois::{positive_root, Outcome, SearchError};
 use std::f64::consts::{FRAC_PI_2, PI};
 
 #[allow(clippy::needless_pass_by_value)] // consumed by the match
@@ -111,41 +111,6 @@ fn illinois_refuses_non_bracketing_and_invalid_input() {
         positive_root(-2.0, 1.0, 8.0, 1e-12, 40, |_| Err("refusal")),
         Err(SearchError::Evaluate("refusal"))
     ));
-}
-
-#[test]
-fn directional_step_brackets_a_refused_full_step() {
-    let mut evaluated = Vec::new();
-    let accepted = directional_step(
-        |x| {
-            evaluated.push(x[0]);
-            Ok::<_, ()>((x[0] < 0.9).then(|| vec![x[0] - 0.75]))
-        },
-        &[0.0],
-        &[1.0],
-        &[-0.75],
-    )
-    .unwrap();
-    assert_eq!(evaluated, [1.0, 0.5]);
-    assert_eq!(accepted, Some(vec![0.5]));
-    assert_eq!(
-        directional_step(|_| Ok::<_, ()>(None), &[0.0], &[1.0], &[-0.75]),
-        Ok(None)
-    );
-    assert_eq!(
-        directional_step(|_| Err("hard"), &[0.0], &[1.0], &[-0.75]),
-        Err("hard")
-    );
-    // A descent full step is accepted as is.
-    assert_eq!(
-        directional_step(
-            |x| Ok::<_, ()>(Some(vec![x[0] - 2.0])),
-            &[0.0],
-            &[1.0],
-            &[-2.0]
-        ),
-        Ok(Some(vec![1.0]))
-    );
 }
 
 fn waveform([c0, c1, s1, c2, s2]: [f64; 5], phi: f64) -> f64 {
