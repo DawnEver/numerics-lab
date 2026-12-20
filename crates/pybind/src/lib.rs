@@ -9,6 +9,7 @@
 #![allow(clippy::needless_pass_by_value)]
 mod amg;
 mod kernels;
+mod lbfgs;
 mod statistics;
 mod structural;
 
@@ -369,6 +370,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     amg::register(m)?;
     kernels::register(m)?;
     kernels::register_lti(m)?;
+    lbfgs::register(m)?;
     statistics::register(m)?;
     structural::register(m)?;
     Ok(())

@@ -3,7 +3,8 @@
 A secant pair is ``s = x_{k+1} - x_k`` and ``y = g_{k+1} - g_k`` (``g`` a gradient or a residual).
 Every form here is MATRIX-FREE: :func:`two_loop` applies the BFGS inverse model ``H g`` over a list
 of :class:`SecantPair` on top of a caller-supplied ``H0`` action; :class:`LbfgsMemory` is the pair
-memory behind :func:`numerics_lab.minimize.minimize_lbfgs`; :func:`broyden_apply` applies Broyden's
+memory of an L-BFGS method, computed by the Rust core (``crates/numerics/src/nonlinear/lbfgs.rs``,
+which also runs :func:`numerics_lab.minimize.minimize_lbfgs` on its own); :func:`broyden_apply` applies Broyden's
 ("good") inverse model as stored rank-1 :class:`BroydenUpdate` terms, and
 :func:`broyden_inverse_update` is its dense form. The dense Hessian models of trust-region and SQP
 strategies are optimi_lab's (``optimi_lab.operator.quasi_newton``).
@@ -14,15 +15,16 @@ denominator vanishes is SKIPPED (returns ``None`` or the model unchanged), never
 
 from __future__ import annotations
 
-import warnings
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.linalg import LinAlgError, LinAlgWarning, solve
+
+from numerics_lab import _native
 
 __all__ = [
+    'CURVATURE_EPS',
     'SECANT_FLOOR',
     'BroydenUpdate',
     'LbfgsMemory',
@@ -36,18 +38,19 @@ __all__ = [
 ]
 
 #: A curvature ``y . s`` (BFGS) or denominator ``s . H y`` (Broyden) at or below this magnitude
-#: carries no information; the pair is skipped.
-SECANT_FLOOR = 1e-30
+#: carries no information; the pair is skipped. The Rust core's constant (``nonlinear::secant``).
+SECANT_FLOOR: float = _native.SECANT_FLOOR
 
 #: An L-BFGS pair is kept only if ``s . y > CURVATURE_EPS * y . y`` (Byrd, Lu, Nocedal and Zhu 1995):
 #: a curvature that is roundoff against ``|y|^2`` would scale ``theta = y.y / s.y`` past float range.
-CURVATURE_EPS = float(np.finfo(float).eps)
+#: The Rust core's constant (``nonlinear::lbfgs``).
+CURVATURE_EPS: float = _native.CURVATURE_EPS
 
 Vector = NDArray[np.float64]
 
-
-class SingularCompactModel(LinAlgError):
-    """The compact L-BFGS middle matrix is singular in floating point; reset the memory."""
+#: The compact L-BFGS middle matrix is singular in floating point (a vanished pivot, or a reciprocal condition
+#: number below machine epsilon); reset the memory. A ``numpy.linalg.LinAlgError``, raised by the Rust core.
+SingularCompactModel = _native.SingularCompactModel
 
 
 @dataclass(frozen=True)
@@ -121,66 +124,58 @@ def broyden_inverse_update(h: NDArray[np.float64], s: Vector, y: Vector) -> NDAr
 
 
 class LbfgsMemory:
-    """The L-BFGS pair memory: the ONE bookkeeping behind every limited-memory BFGS model here.
+    """The L-BFGS pair memory: the ONE bookkeeping behind every limited-memory BFGS model here, held natively.
 
-    Keeps the last ``size`` secant pairs (oldest first), SKIPS a pair whose curvature ``y . s`` is not above ``CURVATURE_EPS * y . y`` or
-    above :data:`SECANT_FLOOR`, and scales by ``gamma = s.y / y.y`` of the newest kept pair (``1``
-    when empty). One model, two forms: :meth:`inverse_apply` is the two-loop ``H q`` on ``gamma I``;
-    :meth:`hessian` is the compact direct form ``B = theta I - W M W^T`` with ``theta = 1 / gamma``
-    (Byrd, Nocedal and Schnabel 1994, eq. 3.5), which a bound-constrained (Cauchy point) step needs.
+    Keeps the last ``size`` secant pairs (oldest first), SKIPS a pair whose curvature ``y . s`` is not above
+    :data:`SECANT_FLOOR` and ``CURVATURE_EPS * y . y``, and scales by ``gamma = s.y / y.y`` of the newest kept pair
+    (``1`` when empty). One model, two forms: :meth:`inverse_apply` is the two-loop ``H q`` on ``gamma I``;
+    :meth:`compact_factors` is the compact direct form ``B = theta I - W M W^T`` with ``theta = 1 / gamma``
+    (Byrd, Nocedal and Schnabel 1994, eq. 3.5), which a bound-constrained (Cauchy point) step needs. A vector
+    of another dimension than the kept pairs is a ``ValueError``.
     """
 
     def __init__(self, size: int) -> None:
-        if size < 1:
-            msg = f'an L-BFGS memory holds at least one secant pair, got {size!r}'
-            raise ValueError(msg)
-        self.size = size
-        self.pairs: tuple[SecantPair, ...] = ()
-        self.gamma = 1.0
-        self._dimension: int | None = None
+        self._memory = _native.LbfgsMemory(size)
+
+    @property
+    def size(self) -> int:
+        """The most pairs kept."""
+        return self._memory.size
+
+    @property
+    def pairs(self) -> tuple[SecantPair, ...]:
+        """The kept pairs, oldest first (copies: the memory changes only through :meth:`push` and :meth:`clear`)."""
+        return tuple(SecantPair(s, y, rho) for s, y, rho in self._memory.pairs())
+
+    @property
+    def gamma(self) -> float:
+        """``s.y / y.y`` of the newest kept pair; ``1`` when empty."""
+        return self._memory.gamma
 
     def push(self, s: Vector, y: Vector) -> bool:
         """Keep ``(s, y)`` if ``s.y`` clears both :data:`SECANT_FLOOR` and ``CURVATURE_EPS * y.y``; True if kept."""
-        s, y = np.asarray(s, dtype=float), np.asarray(y, dtype=float)
-        self._dimension = s.size
-        ys = float(y @ s)
-        if not (ys > SECANT_FLOOR and ys > CURVATURE_EPS * float(y @ y)):
-            return False
-        self.pairs = (*self.pairs[max(0, len(self.pairs) + 1 - self.size) :], SecantPair(s.copy(), y.copy(), 1.0 / ys))
-        self.gamma = ys / float(y @ y)
-        return True
+        return self._memory.push(s, y)
 
     def clear(self) -> None:
         """Forget every pair (a restart): the model is the identity again."""
-        self.pairs, self.gamma = (), 1.0
+        self._memory.clear()
 
     def inverse_apply(self, q: Vector) -> Vector:
         """``H q``: the two-loop recursion over the kept pairs on ``H0 = gamma I``."""
-        return two_loop(np.asarray(q, dtype=float), self.pairs, lambda v: self.gamma * v)
+        return self._memory.inverse_apply(q)
 
     def compact_factors(self) -> tuple[float, NDArray[np.float64], NDArray[np.float64]]:
-        """``(theta, W, M)`` with ``B = theta I - W M W^T``; ``W`` is ``n x 2m`` (``[Y, theta S]``)."""
-        theta = 1.0 / self.gamma
-        if not self.pairs:
-            return theta, np.zeros((self._dimension or 0, 0)), np.zeros((0, 0))
-        s = np.column_stack([pair.s for pair in self.pairs])
-        y = np.column_stack([pair.y for pair in self.pairs])
-        sy = s.T @ y
-        lower = np.tril(sy, -1)
-        middle = np.block([[-np.diag(np.diag(sy)), lower.T], [lower, theta * (s.T @ s)]])
-        with warnings.catch_warnings():
-            warnings.simplefilter('error', LinAlgWarning)
-            try:
-                m = solve(middle, np.eye(middle.shape[0]))
-            except (LinAlgError, LinAlgWarning) as exc:
-                msg = f'the compact L-BFGS middle matrix ({middle.shape[0]}x{middle.shape[0]}) is singular'
-                raise SingularCompactModel(msg) from exc
-        return theta, np.hstack([y, theta * s]), m
+        """``(theta, W, M)`` with ``B = theta I - W M W^T``; ``W`` is ``n x 2m`` (``[Y, theta S]``).
+
+        Raises :data:`SingularCompactModel` when the middle matrix is singular in floating point.
+        """
+        return self._memory.compact_factors()
 
     def hessian(self) -> NDArray[np.float64]:
-        """The dense direct model ``B`` (the compact form expanded); for small ``n`` and for tests."""
-        if self._dimension is None:
-            msg = 'an L-BFGS memory that never saw a pair has no dimension'
+        """The dense direct model ``B``: :meth:`compact_factors` expanded; for small ``n`` and for tests."""
+        dimension = self._memory.dimension
+        if dimension is None:
+            msg = 'an L-BFGS memory that never saw a pair has no dimension: push a pair before asking for its model'
             raise ValueError(msg)
         theta, w, m = self.compact_factors()
-        return theta * np.eye(self._dimension) - w @ m @ w.T
+        return theta * np.eye(dimension) - w @ m @ w.T

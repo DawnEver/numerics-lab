@@ -130,3 +130,13 @@ door = "use optimi_lab.operator.quasi_newton.sr1_update"
 ruling = "2026-11-26, engine split: optimization strategies and sampling are optimi-lab's; callers import them there"
 since = "2026-11-26"
 scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "_cubic_minimizer"
+class = "renamed"
+new = "numerics::nonlinear::line_search::strong_wolfe"
+door = "call numerics_lab.line_search.strong_wolfe (Rust: numerics::nonlinear::line_search::strong_wolfe); its zoom's cubic step is private to the Rust search"
+ruling = "2026-12-19, Q6 (a): numerics-lab owns the L-BFGS / strong-Wolfe family and its kernels are native; the Python zoom helper moved into the Rust search (B62)"
+since = "2026-12-19"
+scope = "family"
