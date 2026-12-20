@@ -99,6 +99,9 @@ pub fn lift_identity_rows(
     Ok((coo.to_csr()?, lifted, ids))
 }
 
+/// COO triplets `(rows, cols, values)`, the assembly stream [`apply_dirichlet_triplets`] pins.
+pub type Triplets<T> = (Vec<u32>, Vec<u32>, Vec<T>);
+
 /// Pin `rhs[i] = value + bias` for every index in every group, and turn each pinned row of the
 /// COO triplets into the identity row.
 ///
@@ -128,7 +131,7 @@ pub fn apply_dirichlet_triplets<T: Scalar>(
     rhs: &mut [T],
     groups: &[DirichletGroup<T>],
     bias: T,
-) -> Result<(Vec<u32>, Vec<u32>, Vec<T>), SparseError> {
+) -> Result<Triplets<T>, SparseError> {
     let mut pinned: Vec<Option<T>> = vec![None; rhs.len()];
     let mut order: Vec<u32> = Vec::new();
     for group in groups {
