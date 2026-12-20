@@ -21,6 +21,8 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.sparse import csr_matrix, diags
 
+from numerics_lab import _native
+
 __all__ = ['apply_dirichlet_csr', 'apply_dirichlet_triplets', 'lift_dirichlet_rhs']
 
 
@@ -77,7 +79,12 @@ def lift_dirichlet_rhs(
 
 
 def apply_dirichlet_triplets(row, col, val, rhs, bound_dirichlet, bias):
-    """Pin ``rhs[i] = value + bias`` for every index ``i`` in ``bound_dirichlet``.
+    """Pin ``rhs[i] = value + bias`` for every index ``i`` in ``bound_dirichlet``, natively.
+
+    The pinning is the Rust kernel's (``numerics::linear::apply_dirichlet_triplets`` through
+    ``_native``): every group is read into one pinned-row map and the triplets are swept once. An
+    index repeated within or across groups is pinned once (one unit diagonal); an index two groups
+    pin to DIFFERENT values is refused by name rather than letting the later group win.
 
     Args:
         row: COO row indices.
@@ -91,18 +98,28 @@ def apply_dirichlet_triplets(row, col, val, rhs, bound_dirichlet, bias):
     Returns:
         The ``(row, col, val)`` triplets, extended with one unit-diagonal entry per pinned index.
         Existing entries in a pinned row are zeroed rather than removed, so the returned arrays
-        stay valid COO input.
+        stay valid COO input. A complex value, rhs, pin or bias makes the values complex.
+
+    Raises:
+        ValueError: an index pinned to two different values, or an index outside ``rhs``.
 
     """
-    for value, _index_ids in bound_dirichlet.items():
-        index_ids = np.unique(_index_ids)
-        if len(index_ids) < 1:
-            continue
-        rhs[index_ids] = value + bias
-
-        val[np.where(np.isin(row, index_ids))] = 0
-        row = np.concatenate((row, index_ids))
-        col = np.concatenate((col, index_ids))
-        val = np.concatenate((val, np.ones(len(index_ids))))
-
+    values = list(bound_dirichlet)
+    groups = [np.unique(np.asarray(ids, dtype=np.int64)) for ids in bound_dirichlet.values()]
+    complex_ = any(np.iscomplexobj(a) for a in (val, rhs, np.asarray(values), np.asarray(bias)))
+    dtype = np.complex128 if complex_ else np.float64
+    args = (
+        np.ascontiguousarray(row, dtype=np.int64),
+        np.ascontiguousarray(col, dtype=np.int64),
+        np.ascontiguousarray(val, dtype=dtype),
+        np.ascontiguousarray(rhs, dtype=dtype),
+        np.asarray(values, dtype=dtype).reshape(-1),
+        groups,
+    )
+    if complex_:
+        b = complex(bias)
+        row, col, val, pinned = _native.apply_dirichlet_triplets_complex(*args, (b.real, b.imag))
+    else:
+        row, col, val, pinned = _native.apply_dirichlet_triplets_real(*args, float(bias))
+    rhs[...] = pinned
     return row, col, val

@@ -7,6 +7,7 @@ layer -- including the dtype preservation property required by complex harmonic 
 from __future__ import annotations
 
 import numpy as np
+import pytest
 from scipy.sparse import coo_matrix
 
 from numerics_lab.linear import apply_dirichlet_triplets
@@ -70,3 +71,20 @@ def test_duplicate_indices_pin_once():
     rhs = np.zeros(1)
     r, c, v = apply_dirichlet_triplets(row, col, val, rhs, {3.0: [0, 0, 0]}, 0.0)
     assert _dense(r, c, v, 1)[0, 0] == 1.0
+
+
+def test_an_index_pinned_once_across_groups_gets_one_unit_diagonal():
+    """Two groups naming one index at one value pin it once (the native kernel's one-map sweep, B83)."""
+    rhs = np.zeros(2)
+    r, c, v = apply_dirichlet_triplets(
+        np.array([0, 1]), np.array([0, 1]), np.array([4.0, 4.0]), rhs, {0.0: [0, 0]}, 0.0
+    )
+    assert _dense(r, c, v, 2)[0, 0] == 1.0
+
+
+def test_an_index_pinned_to_two_values_is_refused_by_name():
+    """Before, the later dict key silently won and the row read 2 (two unit diagonals)."""
+    rhs = np.full(2, 9.0)
+    with pytest.raises(ValueError, match='index 1 is pinned to two different values'):
+        apply_dirichlet_triplets(np.array([0]), np.array([0]), np.array([1.0]), rhs, {1.0: [1], 2.0: [1]}, 0.0)
+    assert np.array_equal(rhs, [9.0, 9.0]), 'a refused pin wrote to the rhs'
