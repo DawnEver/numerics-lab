@@ -4,6 +4,7 @@
 use std::cmp::Ordering;
 
 use super::newton::{axpy, dot, neg, sub};
+use super::secant::{two_loop, SecantPair, SECANT_FLOOR};
 use super::{
     energy_error_pct, has_converged, increment_ratio, state_settled, IterationResult,
     IterationStrategy, NonlinearError, NonlinearSystem, ResultOf, SolveOptions, StagnationWatch,
@@ -283,7 +284,7 @@ impl<S: NonlinearSystem> IterationStrategy<S> for BroydenStrategy {
                 let df = sub(&r, prev_r);
                 let h_df = apply_broyden_inverse(system, &st, &df, &updates)?;
                 let denom = dot(prev_dx, &h_df);
-                if denom.abs() > 1e-30 {
+                if denom.abs() > SECANT_FLOOR {
                     let u: Vec<f64> = prev_dx
                         .iter()
                         .zip(&h_df)
@@ -320,37 +321,6 @@ impl<S: NonlinearSystem> IterationStrategy<S> for BroydenStrategy {
     }
 }
 
-/// One BFGS secant pair `(s = dx, y = dr, rho = 1/(y . s))`.
-type SecantPair = (Vec<f64>, Vec<f64>, f64);
-
-/// The L-BFGS two-loop recursion: backward pass, `H0` apply, forward pass.
-///
-/// Mathematically identical to the dense `H <- (I - rho s y^T) H (I - rho y s^T) + rho s s^T`
-/// update, applied matrix-free so no dense `H` is ever formed. Shared by [`BfgsStrategy`] and
-/// [`LbfgsStrategy`], which differ ONLY in how deep the retained history is.
-fn two_loop<S: NonlinearSystem>(
-    system: &mut S,
-    state: &StateOf<S>,
-    r: &[f64],
-    pairs: &[SecantPair],
-) -> Result<Vec<f64>, NonlinearError> {
-    let mut q = r.to_vec();
-    let mut alphas = Vec::with_capacity(pairs.len());
-    for (s_vec, y_vec, rho) in pairs.iter().rev() {
-        let a = rho * dot(s_vec, &q);
-        q = axpy(&q, -a, y_vec);
-        alphas.push(a);
-    }
-    let mut z = system.solve_secant(state, &q)?; // H0 z = q (one secant solve)
-                                                 // `alphas` was pushed in reverse order, so walking it backwards pairs it with `pairs` forwards
-                                                 // -- the Python spells this `zip(pairs, reversed(alphas))`.
-    for ((s_vec, y_vec, rho), a) in pairs.iter().zip(alphas.iter().rev()) {
-        let b = rho * dot(y_vec, &z);
-        z = axpy(&z, a - b, s_vec);
-    }
-    Ok(z)
-}
-
 /// The body shared by full BFGS and limited-memory BFGS: only `m` differs.
 fn run_bfgs<S: NonlinearSystem>(
     system: &mut S,
@@ -381,14 +351,19 @@ fn run_bfgs<S: NonlinearSystem>(
             let y = sub(&r, prev_r);
             let ys = dot(&y, prev_dx);
             // Curvature condition; skip a non-informative (near-zero) pair.
-            if ys.abs() > 1e-30 {
-                pairs.push((prev_dx.clone(), y, 1.0 / ys));
+            if ys.abs() > SECANT_FLOOR {
+                pairs.push(SecantPair {
+                    s: prev_dx.clone(),
+                    y,
+                    rho: 1.0 / ys,
+                });
                 if pairs.len() > m {
                     pairs.remove(0);
                 }
             }
         }
-        let dx = neg(&two_loop(system, &st, &r, &pairs)?);
+        // H0 z = q is one secant solve.
+        let dx = neg(&two_loop(&r, &pairs, |q| system.solve_secant(&st, q))?);
         x = axpy(&x, 1.0, &dx);
         prev = Some((r, dx));
         let increment = increment_ratio(&x_prev, &x);

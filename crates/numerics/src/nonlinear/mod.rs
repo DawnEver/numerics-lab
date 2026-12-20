@@ -30,15 +30,18 @@ mod convergence;
 pub mod finite_storage;
 mod gmin;
 pub mod illinois;
+pub mod lbfgs;
 #[cfg(feature = "dense_least_squares")]
 pub mod least_squares;
 pub mod levenberg_marquardt;
+pub mod line_search;
 mod local;
 mod newton;
 pub mod objective;
 mod picard;
 mod quasi;
 pub mod roots;
+pub mod secant;
 
 pub use budget::{with_time_budget, TimeBudgetedSystem, BUDGETED_CALLS};
 pub use convergence::{
