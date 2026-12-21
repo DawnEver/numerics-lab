@@ -10,9 +10,9 @@ could only reach it by importing a PRIVATE symbol out of the FEA discretization
 one of the two remaining welds pinning the time-harmonic regime to the FEA discretization; the
 operation itself was never FEA-specific, so the honest fix is to move it, not to inject it.
 
-Dtype-agnostic by construction: the pinned value is written into ``rhs`` as given (a complex
-phasor stays complex) and the appended diagonal is real ``1.0``, which promotes correctly against
-a complex value array.
+COO-triplet pinning has no Python face: callers call the native exit
+``numerics_lab._native.apply_dirichlet_triplets_real`` / ``_complex`` (``numerics::linear::apply_dirichlet_triplets``)
+directly, with the triplets, rhs, group values and index groups as arrays.
 """
 
 from __future__ import annotations
@@ -21,9 +21,7 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.sparse import csr_matrix, diags
 
-from numerics_lab import _native
-
-__all__ = ['apply_dirichlet_csr', 'apply_dirichlet_triplets', 'lift_dirichlet_rhs']
+__all__ = ['apply_dirichlet_csr', 'lift_dirichlet_rhs']
 
 
 def apply_dirichlet_csr(
@@ -76,50 +74,3 @@ def lift_dirichlet_rhs(
     lifted = lifted.copy()
     lifted[pinned] = prescribed[pinned]
     return lifted
-
-
-def apply_dirichlet_triplets(row, col, val, rhs, bound_dirichlet, bias):
-    """Pin ``rhs[i] = value + bias`` for every index ``i`` in ``bound_dirichlet``, natively.
-
-    The pinning is the Rust kernel's (``numerics::linear::apply_dirichlet_triplets`` through
-    ``_native``): every group is read into one pinned-row map and the triplets are swept once. An
-    index repeated within or across groups is pinned once (one unit diagonal); an index two groups
-    pin to DIFFERENT values is refused by name rather than letting the later group win.
-
-    Args:
-        row: COO row indices.
-        col: COO column indices.
-        val: COO values (real or complex).
-        rhs: dense right-hand side, **modified in place** at the pinned indices.
-        bound_dirichlet: ``{value: index_ids}`` -- the prescribed value keys the group of indices
-            it is imposed on (the shape the FEA/harmonic boundary maps already use).
-        bias: added to every prescribed value (the FEA sliding-band A-offset).
-
-    Returns:
-        The ``(row, col, val)`` triplets, extended with one unit-diagonal entry per pinned index.
-        Existing entries in a pinned row are zeroed rather than removed, so the returned arrays
-        stay valid COO input. A complex value, rhs, pin or bias makes the values complex.
-
-    Raises:
-        ValueError: an index pinned to two different values, or an index outside ``rhs``.
-
-    """
-    values = list(bound_dirichlet)
-    groups = [np.unique(np.asarray(ids, dtype=np.int64)) for ids in bound_dirichlet.values()]
-    complex_ = any(np.iscomplexobj(a) for a in (val, rhs, np.asarray(values), np.asarray(bias)))
-    dtype = np.complex128 if complex_ else np.float64
-    args = (
-        np.ascontiguousarray(row, dtype=np.int64),
-        np.ascontiguousarray(col, dtype=np.int64),
-        np.ascontiguousarray(val, dtype=dtype),
-        np.ascontiguousarray(rhs, dtype=dtype),
-        np.asarray(values, dtype=dtype).reshape(-1),
-        groups,
-    )
-    if complex_:
-        b = complex(bias)
-        row, col, val, pinned = _native.apply_dirichlet_triplets_complex(*args, (b.real, b.imag))
-    else:
-        row, col, val, pinned = _native.apply_dirichlet_triplets_real(*args, float(bias))
-    rhs[...] = pinned
-    return row, col, val

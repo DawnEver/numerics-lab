@@ -9,8 +9,8 @@ Complex numbers are frozen as separate real and imaginary arrays, because JSON h
 ## The floors this file holds
 
 - a complex-symmetric (``A = A^T``, not Hermitian) and a general non-Hermitian fixture;
-- a pinned fixture whose prescribed values carry an imaginary part, pinned through the real
-  `apply_dirichlet_triplets`;
+- a pinned fixture whose prescribed values carry an imaginary part, pinned through the native
+  `apply_dirichlet_triplets_complex` exit;
 - a badly scaled fixture solved by `solve_equilibrated`;
 - at least one fixture REFUSED by the singular guard.
 
@@ -25,12 +25,12 @@ import json
 import numpy as np
 import pytest
 import scipy.sparse as sp
+from numerics_lab._native import apply_dirichlet_triplets_complex
 from scipy.sparse.linalg import spsolve
 from tests.port_goldens import GOLDENS, load_golden, register
 
 from numerics_lab.linear import (
     LinearSolveError,
-    apply_dirichlet_triplets,
     native_direct,
     solve_equilibrated,
     solve_linear_system,
@@ -63,11 +63,16 @@ def _rhs(n):
 
 
 def _pinned(n=12):
-    """`_general` with two groups pinned to complex values through `apply_dirichlet_triplets`."""
+    """`_general` with two groups pinned to complex values through the native `apply_dirichlet_triplets_complex`."""
     a = sp.coo_matrix(_general(n))
-    rhs = _rhs(n)
-    row, col, val = apply_dirichlet_triplets(
-        a.row, a.col, a.data, rhs, {complex(1.5, -2.0): [0], complex(0.0, 0.5): [n - 1]}, 0.25
+    row, col, val, rhs = apply_dirichlet_triplets_complex(
+        a.row.astype(np.int64),
+        a.col.astype(np.int64),
+        a.data.astype(np.complex128),
+        _rhs(n),
+        np.array([complex(1.5, -2.0), complex(0.0, 0.5)]),
+        [np.array([0], dtype=np.int64), np.array([n - 1], dtype=np.int64)],
+        (0.25, 0.0),
     )
     return sp.coo_matrix((val, (row, col)), shape=(n, n)).tocsr(), rhs, [0, n - 1]
 
