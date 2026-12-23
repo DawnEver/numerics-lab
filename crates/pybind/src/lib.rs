@@ -8,7 +8,7 @@
 // PyO3 extracts every Python argument by value, so a borrowed signature is not available.
 #![allow(clippy::needless_pass_by_value)]
 mod amg;
-mod dirichlet;
+mod fixed_values;
 mod kernels;
 mod krylov;
 mod lbfgs;
@@ -374,7 +374,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(py_requires_symmetric, m)?)?;
     m.add_class::<PyDirectFactorization>()?;
     amg::register(m)?;
-    dirichlet::register(m)?;
+    fixed_values::register(m)?;
     kernels::register(m)?;
     kernels::register_lti(m)?;
     krylov::register(m)?;
