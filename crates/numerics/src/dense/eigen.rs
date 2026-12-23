@@ -24,6 +24,8 @@ pub enum EigenError {
     LeadingZero,
     /// The QR iteration did not converge.
     NotConverged,
+    /// An eigenvalue exceeds the finite range.
+    Magnitude,
 }
 
 impl fmt::Display for EigenError {
@@ -42,6 +44,10 @@ impl fmt::Display for EigenError {
             Self::LeadingZero => write!(
                 f,
                 "the leading coefficient is zero: drop it so the degree is the given one"
+            ),
+            Self::Magnitude => write!(
+                f,
+                "an eigenvalue exceeds the finite range; rescale the matrix"
             ),
             Self::NotConverged => write!(
                 f,
@@ -77,6 +83,22 @@ pub fn eigenvalues(a: &[f64], n: usize) -> Result<Vec<c64>, EigenError> {
     }
 }
 
+/// The largest eigenvalue magnitude of the row-major `n x n` real matrix `a`; `0` for an empty one.
+///
+/// # Errors
+/// As [`eigenvalues`]; [`EigenError::Magnitude`] when an eigenvalue's magnitude overflows.
+pub fn spectral_radius(a: &[f64], n: usize) -> Result<f64, EigenError> {
+    let radius = eigenvalues(a, n)?
+        .into_iter()
+        .map(|root| root.re.hypot(root.im))
+        .fold(0.0, f64::max);
+    if radius.is_finite() {
+        Ok(radius)
+    } else {
+        Err(EigenError::Magnitude)
+    }
+}
+
 /// Every root of `coefficients` (descending powers, `[1, -3, 2]` is `s^2 - 3 s + 2`), with multiplicity.
 ///
 /// # Errors
@@ -98,4 +120,97 @@ pub fn polynomial_roots(coefficients: &[f64]) -> Result<Vec<c64>, EigenError> {
         companion[i * n + i - 1] = 1.0;
     }
     eigenvalues(&companion, n)
+}
+
+/// Monic polynomial of a real spectrum in descending powers. The roots must
+/// have been produced in conjugate pairs (e.g. by `eigenvalues` or a map that
+/// preserves conjugacy). Apply one real quadratic per pair.
+///
+/// # Errors
+/// Unpaired roots or a non-finite coefficient.
+pub fn monic_polynomial(roots: &[c64]) -> Result<Vec<f64>, String> {
+    let mut coefficients = Vec::with_capacity(roots.len() + 1);
+    coefficients.push(1.0);
+    for &c64 {
+        re: real,
+        im: imaginary,
+    } in roots
+    {
+        if imaginary == 0.0 {
+            coefficients.push(0.0);
+            for i in (1..coefficients.len()).rev() {
+                coefficients[i] -= real * coefficients[i - 1];
+            }
+        } else if imaginary > 0.0 {
+            let linear = -2.0 * real;
+            let constant = real * real + imaginary * imaginary;
+            coefficients.extend([0.0, 0.0]);
+            for i in (2..coefficients.len()).rev() {
+                coefficients[i] += linear * coefficients[i - 1] + constant * coefficients[i - 2];
+            }
+            coefficients[1] += linear;
+        }
+    }
+    if coefficients.len() != roots.len() + 1 || coefficients.iter().any(|value| !value.is_finite())
+    {
+        return Err("real polynomial has invalid coefficients or unpaired roots".into());
+    }
+    Ok(coefficients)
+}
+
+/// Expand authored roots to a real polynomial, accepting only an imaginary
+/// coefficient defect within the declared absolute representation bound.
+///
+/// # Errors
+/// Non-finite roots, a bound that is not finite and nonnegative, a non-finite expansion, or a defect past the bound.
+pub fn authored_real_polynomial(roots: &[c64], imaginary_bound: f64) -> Result<Vec<f64>, String> {
+    if !imaginary_bound.is_finite()
+        || imaginary_bound < 0.0
+        || roots.iter().any(|root| !root.is_finite())
+    {
+        return Err("polynomial roots and their realness bound must be finite".into());
+    }
+    let mut pairing = std::collections::BTreeMap::new();
+    for &c64 {
+        re: real,
+        im: imaginary,
+    } in roots
+    {
+        if imaginary != 0.0 {
+            let key = (
+                (if real == 0.0 { 0.0 } else { real }).to_bits(),
+                imaginary.abs().to_bits(),
+            );
+            *pairing.entry(key).or_insert(0i64) += if imaginary > 0.0 { 1 } else { -1 };
+        }
+    }
+    if pairing.values().all(|&count| count == 0) {
+        return monic_polynomial(roots);
+    }
+    // An authored approximation can still meet the coefficient contract.
+    // Expand its actual values before projecting; do not average paired roots.
+    let mut coefficients = vec![c64::new(1.0, 0.0)];
+    for &root in roots {
+        coefficients.push(c64::new(0.0, 0.0));
+        for k in (1..coefficients.len()).rev() {
+            let next = coefficients[k] - coefficients[k - 1] * root;
+            coefficients[k] = next;
+        }
+    }
+    if coefficients
+        .iter()
+        .any(|value| !value.re.is_finite() || !value.im.is_finite())
+    {
+        return Err("polynomial root expansion is non-finite".into());
+    }
+    if coefficients
+        .iter()
+        .any(|value| value.im.abs() > imaginary_bound)
+    {
+        return Err(
+            "complex roots must come in conjugate pairs for a real-coefficient transfer function"
+                .into(),
+        );
+    }
+    Ok(coefficients.into_iter().map(|value| value.re).collect())
 }
