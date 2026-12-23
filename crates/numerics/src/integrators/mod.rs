@@ -73,7 +73,17 @@ pub enum IntegratorError {
     UnknownKind { kind: String, known: &'static str },
     /// Vectors of disagreeing length.
     ShapeMismatch { expected: usize, got: usize },
+    /// A variable-step BDF2 step ratio `r = dt/h` at or past [`BDF2_MAX_STEP_RATIO`].
+    StepRatioUnstable { ratio: f64, dt: f64, h: f64 },
 }
+
+/// The zero-stability bound `1 + sqrt(2)` on the variable-step BDF2 step ratio `r = dt/h`.
+///
+/// The parasitic root of the variable-spacing BDF2 recurrence is `r^2/(1+2r)`; its modulus is
+/// below 1 iff `r < 1 + sqrt(2)` and equals 1 at the bound (Lean theorem `parasitic_stable_iff`,
+/// the Lean proof `Bdf2Step.lean`; `ratio_three_counterexample` shows growth at
+/// `r = 3`). A ratio at or past it is refused, never stepped.
+pub const BDF2_MAX_STEP_RATIO: f64 = 1.0 + std::f64::consts::SQRT_2;
 
 impl fmt::Display for IntegratorError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -140,6 +150,13 @@ impl fmt::Display for IntegratorError {
             Self::ShapeMismatch { expected, got } => {
                 write!(f, "expected a vector of length {expected}; got {got}")
             }
+            Self::StepRatioUnstable { ratio, dt, h } => write!(
+                f,
+                "BDF2 step ratio r = dt/h = {dt}/{h} = {ratio} reaches the zero-stability bound \
+                 1+sqrt(2) = {BDF2_MAX_STEP_RATIO}; variable-step BDF2 is unstable there \
+                 (parasitic root r^2/(1+2r) has modulus >= 1). Shrink the step growth below \
+                 the bound or restart the history (a BDF1 bootstrap) before the larger step."
+            ),
         }
     }
 }
@@ -389,6 +406,10 @@ fn variable_spacing_bdf2(
             ratio,
             max_ratio: BDF2_MAX_STEP_RATIO,
         });
+    }
+    let ratio = dt / h;
+    if ratio >= BDF2_MAX_STEP_RATIO {
+        return Err(IntegratorError::StepRatioUnstable { ratio, dt, h });
     }
     let u_n = &state.us[state.us.len() - 1];
     let u_nm1 = &state.us[state.us.len() - 2];
