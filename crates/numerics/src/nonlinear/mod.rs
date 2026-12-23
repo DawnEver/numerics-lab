@@ -27,17 +27,25 @@ use std::fmt;
 mod budget;
 pub mod circle_root;
 mod convergence;
+mod dyadic;
+#[cfg(feature = "threaded")]
+pub mod finite_storage;
+pub mod forward_jacobian;
 mod gmin;
 pub mod illinois;
+pub mod lbfgs;
 #[cfg(feature = "dense_least_squares")]
 pub mod least_squares;
 pub mod levenberg_marquardt;
+pub mod line_search;
 mod local;
 mod newton;
 pub mod objective;
 mod picard;
 mod quasi;
 pub mod roots;
+pub mod secant;
+pub mod trust_region;
 
 pub use budget::{with_time_budget, TimeBudgetedSystem, BUDGETED_CALLS};
 pub use convergence::{
@@ -46,6 +54,8 @@ pub use convergence::{
 };
 pub use gmin::{GminAnchor, GminScale, GminSteppingStrategy, ShuntedUnknowns};
 pub use local::{local_change, newton_linear_tolerance, LocalFields};
+#[cfg(feature = "threaded")]
+pub use newton::solve_sparse_newton_tangent;
 pub use newton::{
     ContinuationStrategy, HeldFactorNewtonStrategy, ModifiedNewtonStrategy,
     NewtonDirectionalStrategy, NewtonKrylovStrategy, NewtonLineSearchStrategy, NewtonStrategy,
@@ -473,6 +483,19 @@ pub trait NonlinearSystem: Sized {
         matrix: &Self::Matrix,
         rhs: &[f64],
     ) -> Result<Vec<f64>, NonlinearError>;
+
+    /// Solve the exact tangent under `newton-krylov`. An equation exposing a sparse tangent can
+    /// opt into [`solve_sparse_newton_tangent`]; the default keeps its opaque solve unchanged.
+    ///
+    /// # Errors
+    /// As [`Self::solve_system`], or the selected Krylov solver or preconditioner can refuse.
+    fn solve_krylov_tangent(
+        &mut self,
+        matrix: &Self::Matrix,
+        rhs: &[f64],
+    ) -> Result<Vec<f64>, NonlinearError> {
+        self.solve_system(matrix, rhs)
+    }
 
     /// Factorize `matrix` once and return its solver `rhs -> matrix^{-1} rhs` -- the Python
     /// `FactorizableSystem.factorize`, same name and shape.

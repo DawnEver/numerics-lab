@@ -27,13 +27,13 @@ from __future__ import annotations
 import numpy as np
 import pytest
 import scipy.sparse as sp
+from numerics_lab._native import apply_dirichlet_triplets_real
 from tests.port_goldens import GOLDENS, load_golden, register
 
 from numerics_lab.linear import (
     LINEAR_SOLVER_REGISTRY,
     PRECONDITIONER_REGISTRY,
     LinearSolveError,
-    apply_dirichlet_triplets,
     requires_symmetric,
     solve_linear_system,
 )
@@ -64,15 +64,22 @@ def _nonsymmetric(n=24):
 
 
 def _dirichlet_system(n=12):
-    """An SPD system with two Dirichlet rows pinned through `apply_dirichlet_triplets`.
+    """An SPD system with two Dirichlet rows pinned through the native `apply_dirichlet_triplets_real`.
 
     This is the fixture that exercises the pinning path end to end: the triplets go through the
-    real function, the pinned rhs is what the solve is handed, and the frozen solution therefore
+    native exit, the pinned rhs is what the solve is handed, and the frozen solution therefore
     depends on the pinning being right.
     """
     a = sp.coo_matrix(_spd(n))
-    rhs = np.array([((i % 7) - 3.0) / 2.0 for i in range(n)])
-    row, col, val = apply_dirichlet_triplets(a.row, a.col, a.data, rhs, {1.5: [0], -0.5: [n - 1]}, 0.25)
+    row, col, val, rhs = apply_dirichlet_triplets_real(
+        a.row.astype(np.int64),
+        a.col.astype(np.int64),
+        a.data.astype(np.float64),
+        np.array([((i % 7) - 3.0) / 2.0 for i in range(n)]),
+        np.array([1.5, -0.5]),
+        [np.array([0], dtype=np.int64), np.array([n - 1], dtype=np.int64)],
+        0.25,
+    )
     pinned = sp.coo_matrix((val, (row, col)), shape=(n, n)).tocsr()
     return pinned, rhs, [0, n - 1]
 

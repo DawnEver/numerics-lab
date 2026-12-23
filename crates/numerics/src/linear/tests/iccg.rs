@@ -144,3 +144,75 @@ fn ic0_shifted_recovers_spd_non_m_matrix_where_strict_ic0_breaks_down_and_reject
     let (asym, _) = nonsymmetric_system(6);
     assert!(Preconditioner::build("ic0-shifted", &asym).is_err());
 }
+
+#[test]
+fn ic0_shifted_exposes_applied_shift_and_reports_shift_exhaustion_details() {
+    use crate::linear::PreconditionerError;
+
+    // 1. SPD M-matrix needs zero shift (`alpha == 0.0`).
+    let (m_mat, _) = spd_system(20);
+    let (m_precond, m_shift) = Preconditioner::ic0_shifted_with_shift(&m_mat).unwrap();
+    assert_eq!(m_shift.to_bits(), 0.0_f64.to_bits());
+    assert_eq!(m_precond.ic0_applied_shift(), Some(0.0));
+    assert_eq!(
+        Preconditioner::ic0(&m_mat).unwrap().ic0_applied_shift(),
+        Some(0.0)
+    );
+    assert_eq!(
+        Preconditioner::jacobi(&m_mat).unwrap().ic0_applied_shift(),
+        None
+    );
+
+    // 2. 4x4 SPD non-M-matrix breaks down at shift = 0 and succeeds with `alpha = 1e-3 * 2^k > 0`.
+    let mut coo = Coo::new(4, 4);
+    for (r, c, v) in [
+        (0, 0, 1.0),
+        (0, 1, 0.65),
+        (1, 0, 0.65),
+        (0, 2, -0.65),
+        (2, 0, -0.65),
+        (1, 1, 1.0),
+        (2, 2, 1.0),
+        (1, 3, 0.65),
+        (3, 1, 0.65),
+        (2, 3, 0.65),
+        (3, 2, 0.65),
+        (3, 3, 1.0),
+    ] {
+        coo.push(r, c, v).unwrap();
+    }
+    let non_m = coo.to_csr().unwrap();
+    let (shifted_precond, alpha) = Preconditioner::ic0_shifted_with_shift(&non_m).unwrap();
+    assert!(
+        alpha > 0.0,
+        "expected positive Manteuffel shift, got {alpha}"
+    );
+    assert_eq!(shifted_precond.ic0_applied_shift(), Some(alpha));
+
+    // 3. Positive-diagonal symmetric strongly indefinite 2x2 matrix exhausts all 32 shift doublings.
+    let mut indef_pos_diag = Coo::new(2, 2);
+    indef_pos_diag.push(0, 0, 1.0).unwrap();
+    indef_pos_diag.push(1, 1, 1.0).unwrap();
+    indef_pos_diag.push(0, 1, 1.0e10).unwrap();
+    indef_pos_diag.push(1, 0, 1.0e10).unwrap();
+    let err = Preconditioner::ic0_shifted(&indef_pos_diag.to_csr().unwrap())
+        .expect_err("32 shift doublings cannot rescue a 1e10 off-diagonal indefinite coupling");
+    match &err {
+        PreconditionerError::Ic0ShiftExhausted {
+            initial_shift,
+            doublings,
+            final_shift,
+            row,
+        } => {
+            assert_eq!(*initial_shift, 1.0e-3);
+            assert_eq!(*doublings, 32);
+            assert_eq!(*final_shift, 1.0e-3 * 2.0_f64.powi(31));
+            assert_eq!(*row, 1);
+        }
+        other => panic!("expected Ic0ShiftExhausted, got {other:?}"),
+    }
+    let msg = err.to_string();
+    assert!(msg.contains("32 shift doublings"), "{msg}");
+    assert!(msg.contains("1.000e-3"), "{msg}");
+    assert!(msg.contains("pivot row 1"), "{msg}");
+}

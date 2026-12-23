@@ -35,6 +35,14 @@ name = "amg"
 required-features = ["threaded"]
 
 [[test]]
+name = "assembly_gauge_jacobian"
+required-features = ["threaded"]
+
+[[test]]
+name = "bdf_high_order"
+required-features = ["threaded"]
+
+[[test]]
 name = "condense"
 required-features = ["threaded"]
 
@@ -51,6 +59,14 @@ name = "direct_threads_timing"
 required-features = ["threaded"]
 
 [[test]]
+name = "dop853"
+required-features = ["threaded"]
+
+[[test]]
+name = "finite_storage_right_state"
+required-features = ["threaded"]
+
+[[test]]
 name = "golden_complex_linear"
 required-features = ["threaded"]
 
@@ -64,6 +80,10 @@ required-features = ["threaded"]
 
 [[test]]
 name = "hht"
+required-features = ["threaded"]
+
+[[test]]
+name = "least_squares_gram_schur"
 required-features = ["threaded"]
 
 [[test]]
@@ -91,7 +111,23 @@ name = "minimum_norm_least_squares"
 required-features = ["threaded"]
 
 [[test]]
+name = "newton_krylov_ilu"
+required-features = ["threaded"]
+
+[[test]]
+name = "newton_krylov_reassembled"
+required-features = ["threaded"]
+
+[[test]]
 name = "nonsymmetric_eigen"
+required-features = ["threaded"]
+
+[[test]]
+name = "principal_log"
+required-features = ["threaded"]
+
+[[test]]
+name = "spectral_kernels"
 required-features = ["threaded"]
 
 [[test]]

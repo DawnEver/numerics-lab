@@ -5,7 +5,8 @@ positive, and scales by ``gamma = s.y / y.y`` of the newest pair. Its inverse ac
 recursion on ``gamma I``) and its compact direct form ``B = theta I - W M W^T`` (Byrd, Nocedal and
 Schnabel 1994, ``theta = 1 / gamma``) must be inverses of each other, and the compact form must equal
 the dense BFGS chain from ``theta I`` through the same pairs. The planted control perturbs one
-stored pair and the same comparison refuses it.
+stored pair and the same comparison refuses it. The memory is the Rust core's (``nonlinear::lbfgs``);
+these references are the textbook BFGS chain and ``numpy.linalg.inv``, never a Python twin.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from numerics_lab.quasi_newton import LbfgsMemory, SecantPair, SingularCompactModel
+from numerics_lab.quasi_newton import LbfgsMemory, SingularCompactModel
 
 _RNG = np.random.default_rng(11)
 _N = 6
@@ -57,7 +58,8 @@ def test_a_non_positive_curvature_pair_is_skipped_and_gamma_follows_the_newest_k
     assert memory.gamma == pytest.approx(float(newest.s @ newest.y) / float(newest.y @ newest.y))
     s = _RNG.standard_normal(_N)
     assert not memory.push(s, -s)
-    assert len(memory.pairs) == 2 and memory.pairs[-1] is newest
+    assert len(memory.pairs) == 2
+    assert np.array_equal(memory.pairs[-1].s, newest.s) and np.array_equal(memory.pairs[-1].y, newest.y)
     memory.clear()
     assert memory.pairs == () and memory.gamma == 1.0 and np.array_equal(memory.hessian(), np.eye(_N))
 
@@ -65,10 +67,9 @@ def test_a_non_positive_curvature_pair_is_skipped_and_gamma_follows_the_newest_k
 def test_planted_control_a_perturbed_pair_breaks_the_identity() -> None:
     memory = _filled(4, 5)
     compact = memory.hessian()
-    pair = memory.pairs[1]
     planted = LbfgsMemory(5)
-    for p in memory.pairs:
-        planted.push(p.s, p.y + (1e-3 * _RNG.standard_normal(_N) if p is pair else 0.0))
+    for k, p in enumerate(memory.pairs):
+        planted.push(p.s, p.y + (1e-3 * _RNG.standard_normal(_N) if k == 1 else 0.0))
     assert not np.allclose(compact, _dense_chain(planted), rtol=1e-10, atol=1e-10)
 
 
@@ -102,10 +103,29 @@ def test_a_pair_with_curvature_below_eps_of_its_y_norm_is_rejected_and_the_model
     assert np.allclose(hessian, reference, rtol=1e-12, atol=1e-12)
 
 
-def test_a_singular_middle_matrix_raises_the_named_error() -> None:
-    memory = _filled(2, 5)
-    newest = memory.pairs[-1]
-    memory.pairs = (*memory.pairs, SecantPair(np.zeros(_N), newest.y, newest.rho))  # a zero step: a null row
-    with pytest.raises(SingularCompactModel):
+def test_an_ill_conditioned_middle_matrix_raises_the_named_error() -> None:
+    """Two admissible pairs fourteen decades apart: the middle matrix's reciprocal condition is ~1e-28, below eps.
+
+    ``scipy.linalg.solve`` warns there (``LinAlgWarning``) and the memory refused it before the move; so does the
+    native one, naming the restart.
+    """
+    memory = LbfgsMemory(5)
+    u = np.eye(_N)[0]
+    v = (np.eye(_N)[0] + np.eye(_N)[1]) / np.sqrt(2.0)
+    assert memory.push(1e-7 * u, 1e-7 * u)
+    assert memory.push(1e7 * v, 1e7 * v)
+    with pytest.raises(SingularCompactModel, match='clear'):
         memory.compact_factors()
     assert issubclass(SingularCompactModel, np.linalg.LinAlgError)
+    memory.clear()
+    assert memory.compact_factors()[1].shape == (_N, 0)
+
+
+def test_a_vector_of_another_dimension_is_refused_by_name() -> None:
+    memory = _filled(2, 5)
+    with pytest.raises(ValueError, match='dimension'):
+        memory.push(np.ones(_N + 1), np.ones(_N + 1))
+    with pytest.raises(ValueError, match='dimension'):
+        memory.inverse_apply(np.ones(_N - 1))
+    with pytest.raises(ValueError, match='at least one secant pair'):
+        LbfgsMemory(0)

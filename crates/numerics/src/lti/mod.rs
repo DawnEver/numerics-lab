@@ -5,6 +5,7 @@
 //! * [`stability`]: the one Routh-Hurwitz table; Schur and Kharitonov certificates reduce to it.
 //! * [`mod@margins`]: gain and phase margins of a SISO loop.
 //! * [`participation`]: modal participation factors of a descriptor pencil.
+//! * [`resolvent`]: the transfer matrix of `(A, B, C, D)` at a complex point, with one widened correction.
 //! * [`identification`]: ARX, output-error and continuous transfer-function fits.
 //! * [`guard_scan`]: armed threshold arrivals of affine guard reads, tied to an instant `tie`, with `brentq`.
 //! * [`first_crossing`]: the first downward zero of affine rows, bracketed on a spectrum lattice and polished.
@@ -17,6 +18,8 @@ pub mod identification;
 pub mod margins;
 #[cfg(feature = "threaded")]
 pub mod participation;
+#[cfg(feature = "threaded")]
+pub mod resolvent;
 pub mod stability;
 #[cfg(feature = "threaded")]
 pub mod state_space;
@@ -30,6 +33,8 @@ pub use identification::{
 pub use margins::{margins, response, MarginError, Margins};
 #[cfg(feature = "threaded")]
 pub use participation::{modal_participation, participation_factors, ModalParticipation};
+#[cfg(feature = "threaded")]
+pub use resolvent::transfer_matrix;
 pub use stability::{
     is_hurwitz, is_kharitonov_hurwitz, is_schur, routh_hurwitz, RouthHurwitz, RouthHurwitzError,
 };

@@ -15,7 +15,9 @@
     clippy::float_cmp
 )]
 
-use super::{first_width, min_width, rms, Context, StiffError, StiffOptions, StiffProblem};
+use super::{
+    first_width, min_width, raw_first_width, rms, Context, StiffError, StiffOptions, StiffProblem,
+};
 use crate::dense::DenseLu;
 
 pub const MAX_ORDER: usize = 5;
@@ -120,6 +122,7 @@ pub(crate) fn run<P: StiffProblem>(
     let f0 = ctx.rhs(t, y0)?;
     let mut jac = ctx.jacobian(t, y0, &f0)?;
     let mut fresh = true;
+    let mut unclipped_width = raw_first_width(options, y0, &f0, &ctx.scale(y0));
     let mut width = first_width(options, y0, &f0, &ctx.scale(y0), (t_end - t0).abs());
     let mut d = vec![vec![0.0; n]; MAX_ORDER + 3];
     d[0] = y0.to_vec();
@@ -133,24 +136,35 @@ pub(crate) fn run<P: StiffProblem>(
                 steps: ctx.stats.accepted,
             });
         }
+        let had_prior_accepted = ctx.stats.accepted >= 1;
         if width > options.max_step {
             change_width(&mut d, order, options.max_step / width);
             width = options.max_step;
+            unclipped_width = options.max_step;
             equal_steps = 0;
             lu = None;
         }
+        let pre_clip_width = unclipped_width.min(options.max_step);
+        let mut rejected_here = false;
         // One accepted step.
-        let (new_t, y_new, step_d, error, safety) = loop {
+        let (new_t, y_new, step_d, error, safety, clipped_to_end) = loop {
             if width < min_width(t) || !width.is_finite() {
                 return Err(StiffError::StepTooSmall { time: t });
             }
             let mut new_t = t + direction * width;
-            if direction * (new_t - t_end) > 0.0 {
+            let clipped = if direction * (new_t - t_end) >= 0.0 {
+                let was_clipped = width > (t_end - t).abs() || pre_clip_width > (t_end - t).abs();
                 new_t = t_end;
-                change_width(&mut d, order, (new_t - t).abs() / width);
-                equal_steps = 0;
-                lu = None;
-            }
+                let ratio = (new_t - t).abs() / width;
+                if (ratio - 1.0).abs() > 0.0 {
+                    change_width(&mut d, order, ratio);
+                    equal_steps = 0;
+                    lu = None;
+                }
+                was_clipped
+            } else {
+                false
+            };
             let h = new_t - t;
             width = h.abs();
             let predict: Vec<f64> = (0..n).map(|k| (0..=order).map(|j| d[j][k]).sum()).collect();
@@ -175,8 +189,10 @@ pub(crate) fn run<P: StiffProblem>(
                 lu = None;
             };
             let Some((y_new, step_d, iterations)) = outcome else {
+                rejected_here = true;
                 ctx.stats.rejected += 1;
                 width *= 0.5;
+                unclipped_width = width;
                 change_width(&mut d, order, 0.5);
                 equal_steps = 0;
                 lu = None;
@@ -189,17 +205,22 @@ pub(crate) fn run<P: StiffProblem>(
             let err: Vec<f64> = step_d.iter().map(|v| co.error_const[order] * v).collect();
             let error = rms(&err, &scale);
             if error > 1.0 {
+                rejected_here = true;
                 ctx.stats.rejected += 1;
                 #[allow(clippy::cast_precision_loss)]
                 let factor = MIN_FACTOR.max(safety * error.powf(-1.0 / (order as f64 + 1.0)));
                 width *= factor;
+                unclipped_width = width;
                 change_width(&mut d, order, factor);
                 equal_steps = 0;
                 lu = None;
                 continue;
             }
-            break (new_t, y_new, step_d, error, safety);
+            break (new_t, y_new, step_d, error, safety, clipped);
         };
+        if !clipped_to_end {
+            unclipped_width = width.min(options.max_step);
+        }
         equal_steps += 1;
         t = new_t;
         fresh = false;
@@ -212,6 +233,23 @@ pub(crate) fn run<P: StiffProblem>(
             for k in 0..n {
                 d[i][k] += d[i + 1][k];
             }
+        }
+        if t == t_end {
+            #[allow(clippy::cast_precision_loss)]
+            let single_proposed = (width
+                * MAX_FACTOR.min(safety * error.max(1e-300).powf(-1.0 / (order as f64 + 1.0))))
+            .min(options.max_step);
+            ctx.suggested_next_step =
+                Some(if clipped_to_end && had_prior_accepted && !rejected_here {
+                    pre_clip_width
+                } else if clipped_to_end && !rejected_here {
+                    single_proposed.max(pre_clip_width).min(options.max_step)
+                } else if equal_steps < order + 1 {
+                    unclipped_width.min(options.max_step)
+                } else {
+                    single_proposed
+                });
+            break;
         }
         if equal_steps < order + 1 {
             continue;
@@ -247,6 +285,7 @@ pub(crate) fn run<P: StiffProblem>(
         order = order + best - 1;
         let factor = MAX_FACTOR.min(safety * top);
         width *= factor;
+        unclipped_width = width.min(options.max_step);
         change_width(&mut d, order, factor);
         equal_steps = 0;
         lu = None;

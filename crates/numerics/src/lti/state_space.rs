@@ -12,8 +12,8 @@
 //!   Loan's block exponential `expm([[A, B], [0, 0]] T) = [[Phi, Gamma], [0, I]]`: `x[k+1] = Phi x[k] + Gamma u[k]`.
 //! - Interconnection (`series`, `parallel`, `feedback`) is block-matrix algebra on the state union `[x1; x2]`;
 //!   feedback solves its algebraic loop `(I - s D1 D2)` once and refuses an ill-posed one.
-//! - The transfer matrix at a complex point `G(s) = C (s I - A)^-1 B + D` ([`StateSpace::transfer_at`]) solves the
-//!   real `2n` block `[[Re s I - A, -Im s I], [Im s I, Re s I - A]]`; `s = j w` is the continuous frequency
+//! - The transfer matrix at a complex point `G(s) = C (s I - A)^-1 B + D` ([`StateSpace::transfer_at`]) is
+//!   [`super::resolvent::transfer_matrix`]; `s = j w` is the continuous frequency
 //!   response, `z = e^(j w T)` the discrete one, `s = 0` / `z = 1` the DC gain. [`StateSpace::bode`] reads it on a
 //!   grid as magnitude (dB) and phase (degrees, unwrapped along the grid).
 
@@ -81,7 +81,7 @@ impl fmt::Display for StateSpaceError {
 
 impl std::error::Error for StateSpaceError {}
 
-fn finite(what: &'static str, v: &[f64]) -> Result<(), StateSpaceError> {
+pub(super) fn finite(what: &'static str, v: &[f64]) -> Result<(), StateSpaceError> {
     match v.iter().position(|x| !x.is_finite()) {
         Some(element) => Err(StateSpaceError::NonFinite {
             what,
@@ -92,7 +92,12 @@ fn finite(what: &'static str, v: &[f64]) -> Result<(), StateSpaceError> {
     }
 }
 
-fn sized(what: &'static str, v: &[f64], rows: usize, cols: usize) -> Result<(), StateSpaceError> {
+pub(super) fn sized(
+    what: &'static str,
+    v: &[f64],
+    rows: usize,
+    cols: usize,
+) -> Result<(), StateSpaceError> {
     let expected = rows
         .checked_mul(cols)
         .ok_or(StateSpaceError::MatrixShape { rows, cols })?;
@@ -565,44 +570,15 @@ impl StateSpace {
     ///
     /// # Errors
     /// `NonFinite` (`s`); `Singular` (`s` is a pole: `s I - A` exactly singular).
-    #[allow(
-        clippy::many_single_char_names,
-        reason = "transfer evaluation point s, dimensions n m p, and solve vector x"
-    )]
     pub fn transfer_at(&self, s: c64) -> Result<Vec<c64>, StateSpaceError> {
-        finite("transfer evaluation point", &[s.re, s.im])?;
-        let (n, m, p) = (self.n, self.m, self.p);
-        let w = 2 * n;
-        let mut big = vec![0.0; w * w];
-        for i in 0..n {
-            for j in 0..n {
-                let diag = if i == j { s.re } else { 0.0 };
-                big[i * w + j] = diag - self.a[i * n + j];
-                big[(n + i) * w + n + j] = diag - self.a[i * n + j];
-            }
-            big[i * w + n + i] = -s.im;
-            big[(n + i) * w + i] = s.im;
-        }
-        let mut rhs = vec![0.0; w * m];
-        rhs[..n * m].copy_from_slice(&self.b);
-        let singular = StateSpaceError::Singular {
-            what: "transfer evaluation (s I - A)",
-        };
-        let x = if n == 0 {
-            vec![]
-        } else {
-            DenseLu::factor(&big, w)
-                .ok_or_else(|| singular.clone())?
-                .solve_many(&rhs, m)
-        };
-        if x.iter().any(|v| !v.is_finite()) {
-            return Err(singular);
-        }
-        let re = matmul(&self.c, &x[..n * m], p, n, m);
-        let im = matmul(&self.c, &x[n * m..], p, n, m);
-        Ok((0..p * m)
-            .map(|k| c64::new(re[k] + self.d[k], im[k]))
-            .collect())
+        super::resolvent::transfer_matrix(
+            &self.a,
+            &self.b,
+            &self.c,
+            &self.d,
+            (self.n, self.m, self.p),
+            s,
+        )
     }
 
     /// Magnitude (dB) and unwrapped phase (degrees) of every transfer entry on the grid `omegas` (rad/s):

@@ -131,6 +131,51 @@ pub fn pseudo_inverse_diagonal(columns: &[Vec<f64>], index: usize) -> f64 {
         .sum()
 }
 
+/// The Moore-Penrose inverse of the row-major symmetric `matrix`, whose LOWER triangle defines the operator: every
+/// eigenvalue of magnitude at most `rcond` times the largest is dropped. The eigenpairs come from [`symmetric_eigen`]
+/// under `method`; the result is exactly symmetric.
+///
+/// # Errors
+/// A non-finite or negative `rcond`, and as [`symmetric_eigen`].
+pub fn symmetric_pseudoinverse(
+    matrix: &[f64],
+    n: usize,
+    rcond: f64,
+    method: SymmetricEigenMethod,
+) -> Result<Vec<f64>, String> {
+    if !rcond.is_finite() || rcond < 0.0 {
+        return Err("symmetric pseudoinverse needs a finite nonnegative relative cutoff".into());
+    }
+    let mut full = matrix.to_vec();
+    if n.checked_mul(n) == Some(full.len()) {
+        mirror_lower(&mut full, n);
+    }
+    let (values, vectors) = symmetric_eigen(&full, n, method)?;
+    let cutoff = rcond * values.iter().map(|v| v.abs()).fold(0.0, f64::max);
+    let mut out = vec![0.0; full.len()];
+    for (k, &value) in values.iter().enumerate() {
+        if value.abs() <= cutoff {
+            continue;
+        }
+        for i in 0..n {
+            for j in 0..=i {
+                out[i * n + j] += vectors[i * n + k] * vectors[j * n + k] / value;
+            }
+        }
+    }
+    mirror_lower(&mut out, n);
+    Ok(out)
+}
+
+/// Copy the lower triangle of a row-major `n x n` matrix onto its upper one.
+pub(crate) fn mirror_lower(matrix: &mut [f64], n: usize) {
+    for i in 0..n {
+        for j in 0..i {
+            matrix[j * n + i] = matrix[i * n + j];
+        }
+    }
+}
+
 /// Return eigenvalues and their orthonormal eigenvectors as columns of a row-major matrix. Input is a nonempty,
 /// exactly symmetric row-major square matrix. [`SymmetricEigenMethod::Jacobi`] follows its [`JacobiOptions`]; the
 /// rest of this paragraph is [`SymmetricEigenMethod::CyclicJacobi`]: eigenvalues ascending.

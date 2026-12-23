@@ -1,11 +1,9 @@
 """UNVERIFIED finite endpoint geometry and range-only exact slope fallback controls."""
 
-from fractions import Fraction
-
 import numpy as np
 import pytest
 
-from numerics_lab.line_search import TrialNotEvaluable, _directional_dot, directional_line_search
+from numerics_lab.line_search import TrialNotEvaluable, directional_line_search
 
 pytestmark = pytest.mark.unit
 
@@ -29,7 +27,6 @@ def test_extreme_endpoint_difference_retains_tiny_direction_after_large_terms_ca
 def test_mixed_finite_direction_keeps_the_original_tiny_but_meaningful_dot_component():
     direction = np.array([1e308, 1e-320])
     r0 = np.array([0.0, -1e308])
-    assert _directional_dot(r0, direction) == float(np.dot(r0, direction)) < 0.0
     calls = []
 
     def residual(point):
@@ -40,11 +37,7 @@ def test_mixed_finite_direction_keeps_the_original_tiny_but_meaningful_dot_compo
     assert len(calls) > 1 and result[0] <= 5e307
 
 
-def test_overflowed_products_cancel_without_erasing_the_small_slope():
-    maximum = np.finfo(float).max
-    direction, residual = np.array([maximum, maximum, 1.0]), np.array([maximum, -maximum, -1.0])
-    with np.errstate(over='raise', invalid='raise'):
-        assert _directional_dot(residual, direction) == Fraction(-1)
+# The exact slope arithmetic itself is the Rust core's: crates/numerics/src/nonlinear/dyadic.rs tests it.
 
 
 def test_nonfinite_norms_use_exact_comparison_without_changing_the_smooth_finish():

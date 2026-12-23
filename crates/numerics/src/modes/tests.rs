@@ -283,6 +283,9 @@ fn a_semidefinite_mass_has_only_its_finite_modes() {
     assert!((modes.values[0] - 3.0).abs() < 1e-13 && (modes.values[1] - 3.5).abs() < 1e-13);
     let x = &modes.vectors[1];
     assert!((x[1] + 0.5 * x[0]).abs() < 1e-13);
+    assert!((x[0].abs() - 1.0).abs() < 1e-13);
+    let interior = nearest_finite(&k, &m, 1, 3.45, &opts).unwrap();
+    assert!((interior.values[0] - 3.5).abs() < 1e-13);
     assert!(matches!(
         nearest_finite(&k, &diagonal(vec![1.0, -1.0, 3.0]), 1, 0.0, &opts),
         Err(ModesError::IndefiniteMass)
@@ -387,6 +390,12 @@ fn admission_refusals_and_the_dense_route() {
         .fold(0.0, f64::max);
     eprintln!("near-full dense route n={n}: worst eigenvalue error {worst:.3e}");
     assert!(worst < 1e-12);
+    let mut semidefinite = vec![1.0; n];
+    semidefinite[0] = 0.0;
+    assert!(matches!(
+        nearest(&pencil(&truth), &pencil(&semidefinite), 39, 17.0, &opts),
+        Err(ModesError::IndefiniteMass)
+    ));
 }
 
 #[test]
