@@ -1,5 +1,5 @@
 //! The principal real matrix logarithm `logm` by the Schur form with inverse scaling and squaring (Al-Mohy and
-//! Higham, SIAM J. Sci. Comput. 34 (2012), C153-C169, doi:10.1137/110852553).
+//! Higham, SIAM Journal on Scientific Computing 34 (2012), C153-C169, doi:10.1137/110852553).
 //!
 //! `log A = 2^s log(A^(1/2^s))`: square roots of the complex Schur triangle bring it within `||X - I||_1 <= 1/4`,
 //! where the odd series `log X = 2 atanh((X - I)(X + I)^-1)` replaces their adaptive Pade evaluation. The diagonal of
