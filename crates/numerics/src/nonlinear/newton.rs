@@ -1,8 +1,10 @@
 //! Newton-family, quasi-Newton and continuation iteration strategies.
 
+#[cfg(feature = "threaded")]
 use crate::linear::{
     solve_krylov_with_named_preconditioner, KrylovOutcome, Method, KRYLOV_ATOL, KRYLOV_RTOL,
 };
+#[cfg(feature = "threaded")]
 use crate::sparse::Csr;
 
 use super::{
@@ -729,6 +731,7 @@ impl<S: NonlinearSystem> IterationStrategy<S> for HeldFactorNewtonStrategy {
     }
 }
 
+#[cfg(feature = "threaded")]
 /// Solve one exact sparse Newton tangent by the existing GMRES and preconditioner registry.
 /// A requested preconditioner is built for the *current* values, never reused by pattern alone.
 /// The returned evidence includes the achieved true residual and the inner iteration count.

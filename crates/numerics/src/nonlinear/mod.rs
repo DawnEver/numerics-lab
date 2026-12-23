@@ -28,6 +28,7 @@ mod budget;
 pub mod circle_root;
 mod convergence;
 mod dyadic;
+#[cfg(feature = "threaded")]
 pub mod finite_storage;
 pub mod forward_jacobian;
 mod gmin;
@@ -53,10 +54,11 @@ pub use convergence::{
 };
 pub use gmin::{GminAnchor, GminScale, GminSteppingStrategy, ShuntedUnknowns};
 pub use local::{local_change, newton_linear_tolerance, LocalFields};
+#[cfg(feature = "threaded")]
+pub use newton::solve_sparse_newton_tangent;
 pub use newton::{
-    solve_sparse_newton_tangent, ContinuationStrategy, HeldFactorNewtonStrategy,
-    ModifiedNewtonStrategy, NewtonDirectionalStrategy, NewtonKrylovStrategy,
-    NewtonLineSearchStrategy, NewtonStrategy,
+    ContinuationStrategy, HeldFactorNewtonStrategy, ModifiedNewtonStrategy,
+    NewtonDirectionalStrategy, NewtonKrylovStrategy, NewtonLineSearchStrategy, NewtonStrategy,
 };
 pub use picard::{CoefficientDampedPicardStrategy, DampedPicardStrategy, PicardStrategy};
 pub use quasi::{AndersonStrategy, BfgsStrategy, BroydenStrategy, LbfgsStrategy};

@@ -1,5 +1,4 @@
 //! Analytic references for the dense and sparse spectral kernels.
-#![cfg(feature = "threaded")]
 #![allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)] // small systems indexed by hand
 
 use faer::c64;

@@ -1,5 +1,4 @@
 //! The principal logarithm near its cut, on defective blocks, on widely spread poles and under a dense similarity.
-#![cfg(feature = "threaded")]
 
 use numerics::dense::logm;
 
