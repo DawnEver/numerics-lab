@@ -1,4 +1,4 @@
-"""The one unconstrained minimizer: limited-memory BFGS on :class:`LbfgsMemory` and :func:`strong_wolfe`.
+"""The one unconstrained minimizer: limited-memory BFGS on an L-BFGS memory and a strong-Wolfe search, in Rust.
 
 ``minimize_lbfgs(fun_and_grad, x0)`` minimizes a smooth ``f`` with ``fun_and_grad(x) -> (f, grad)``.
 The direction is the two-loop recursion over the last ``memory`` secant pairs on ``H0 = gamma I``
@@ -9,6 +9,9 @@ It stops CONVERGED when ``|grad|_inf <= rtol |grad(x0)|_inf`` (reason ``'rtol'``
 (``'atol'``), both declared by the caller; otherwise on ``max_iter`` or when the line search fails
 (:class:`WolfeSearchFailed`), each named in ``reason`` and never reported as convergence. A step the
 search returns ``capped`` is taken like any other (it satisfies sufficient decrease).
+
+The descent runs in the Rust core (``crates/numerics/src/nonlinear/lbfgs.rs``), calling ``fun_and_grad`` back
+for every point; ``fun_and_grad`` returns the tuple ``(f, grad)`` and an exception it raises passes through.
 """
 
 from __future__ import annotations
@@ -19,8 +22,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
-from numerics_lab.line_search import WolfeSearchFailed, strong_wolfe
-from numerics_lab.quasi_newton import LbfgsMemory
+from numerics_lab import _native
 
 __all__ = ['MinimizeResult', 'minimize_lbfgs']
 
@@ -49,51 +51,9 @@ def minimize_lbfgs(
     atol: float = 0.0,
     max_iter: int = 1000,
 ) -> MinimizeResult:
-    """Minimize ``f`` from *x0*; see the module docstring for the stop rules."""
-    model = LbfgsMemory(memory)
-    if rtol < 0 or atol < 0 or (rtol == 0 and atol == 0):
-        msg = f'rtol and atol are >= 0 and at least one is > 0, got rtol={rtol!r} atol={atol!r}'
-        raise ValueError(msg)
-    x = np.asarray(x0, dtype=float).copy()
-    f, g = fun_and_grad(x)
-    f, g = float(f), np.asarray(g, dtype=float)
-    evaluations = 1
-    bar_relative = rtol * float(np.max(np.abs(g), initial=0.0))
+    """Minimize ``f`` from *x0*; see the module docstring for the stop rules.
 
-    def result(iterations: int, converged: bool, reason: str) -> MinimizeResult:
-        return MinimizeResult(x, f, g, iterations, evaluations, converged, reason)
-
-    for iteration in range(max_iter):
-        worst = float(np.max(np.abs(g), initial=0.0))
-        if worst <= bar_relative:
-            return result(iteration, True, 'rtol')
-        if worst <= atol:
-            return result(iteration, True, 'atol')
-        d = -model.inverse_apply(g)
-        slope = float(g @ d)
-        if not slope < 0:
-            model.clear()
-            d, slope = -g, -float(g @ g)
-        seen: dict[float, tuple[float, Vector]] = {}
-
-        def along(a: float, x=x, d=d, seen=seen) -> tuple[float, float]:
-            value, grad = fun_and_grad(x + a * d)
-            grad = np.asarray(grad, dtype=float)
-            seen[a] = (float(value), grad)
-            return float(value), float(grad @ d)
-
-        first = 1.0 if model.pairs else min(1.0, 1.0 / worst)
-        try:
-            step = strong_wolfe(along, f, slope, step=first)
-        except WolfeSearchFailed:
-            evaluations += len(seen)
-            return result(iteration, False, 'line search failed')
-        evaluations += len(seen)
-        f_new, g_new = seen[step.step]
-        s, y = step.step * d, g_new - g
-        model.push(s, y)
-        x, f, g = x + s, f_new, g_new
-    worst = float(np.max(np.abs(g), initial=0.0))
-    if worst <= max(bar_relative, atol):
-        return result(max_iter, True, 'rtol' if worst <= bar_relative else 'atol')
-    return result(max_iter, False, 'max_iter')
+    ``ValueError`` for ``memory < 1``, for tolerances that declare no bar, and for a gradient whose length is not
+    the point's.
+    """
+    return MinimizeResult(*_native.minimize_lbfgs(fun_and_grad, x0, memory, rtol, atol, max_iter))

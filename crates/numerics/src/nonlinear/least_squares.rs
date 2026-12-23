@@ -4,13 +4,15 @@
 //! * [`levenberg_marquardt_step`]: Levenberg's damped step over the spectrum; the damping falls by 3 on an accepted
 //!   step and rises by 4 on a rejected one.
 //! * [`gauss_newton_step`]: the minimum-norm Gauss-Newton step with Armijo backtracking (halving).
-//! * [`dogleg_step`]: Powell's dogleg in a trust region that grows by 3 on a good ratio and halves on a poor one.
+//! * [`dogleg_step`]: Powell's dogleg in a trust region that grows by 3 on a good ratio and halves on a poor one;
+//!   the path is the trust-region primitive [`super::trust_region::dogleg_point`].
 //!
 //! The interface is [`super::levenberg_marquardt`]'s: residuals `r(x)` and the Jacobian by COLUMNS (`columns[j]` is
 //! `dr/dx_j`), the cost `0.5 |r|^2`. A step takes the [`Linearization`] at the iterate and the cost function, so a
 //! caller with its own outer loop (a soft drag term, a staged solve) drives the steps itself; [`least_squares`] is the
 //! plain loop.
 
+use super::trust_region::dogleg_point;
 use crate::dense::svd::{Svd, SvdOptions};
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
@@ -132,48 +134,6 @@ pub fn gauss_newton_step(
         alpha *= 0.5;
     }
     None
-}
-
-/// The dogleg point within `region`: the Gauss-Newton step when it fits, the steepest-descent step to the boundary
-/// when the Cauchy point does not, else the boundary crossing of the leg from `cauchy` to `gauss_newton`.
-#[must_use]
-pub fn dogleg_point(
-    gauss_newton: &[f64],
-    cauchy: &[f64],
-    gradient: &[f64],
-    region: f64,
-) -> Vec<f64> {
-    if norm(gauss_newton) <= region {
-        return gauss_newton.to_vec();
-    }
-    let gradient_norm = norm(gradient);
-    if region <= 0.0 || gradient_norm == 0.0 {
-        // No room to move, or no descent direction outside the Gauss-Newton step: the zero step, which the caller
-        // reads as a stall.
-        return vec![0.0; gauss_newton.len()];
-    }
-    if norm(cauchy) >= region {
-        return gradient
-            .iter()
-            .map(|c| -region * c / gradient_norm)
-            .collect();
-    }
-    let leg: Vec<f64> = gauss_newton
-        .iter()
-        .zip(cauchy)
-        .map(|(gn, sd)| gn - sd)
-        .collect();
-    let (quadratic, linear, constant) = (
-        dot(&leg, &leg),
-        2.0 * dot(cauchy, &leg),
-        dot(cauchy, cauchy) - region * region,
-    );
-    let beta = (-linear
-        + (linear * linear - 4.0 * quadratic * constant)
-            .max(0.0)
-            .sqrt())
-        / (2.0 * quadratic);
-    added(cauchy, &leg, beta)
 }
 
 /// One Powell dogleg step; `region` carries between steps (the region grows to `3 |h|` on a ratio above 0.75 and
@@ -394,31 +354,5 @@ mod tests {
                 "{method:?}: {out:?}"
             );
         }
-    }
-
-    #[test]
-    fn dogleg_point_stays_on_the_region_boundary() {
-        let point = dogleg_point(&[3.0, 4.0], &[0.5, 0.0], &[-1.0, 0.0], 2.0);
-        assert!((norm(&point) - 2.0).abs() < 1e-14);
-        assert_eq!(
-            dogleg_point(&[0.3, 0.4], &[0.1, 0.0], &[-1.0, 0.0], 2.0),
-            vec![0.3, 0.4]
-        );
-        assert_eq!(
-            dogleg_point(&[3.0, 4.0], &[3.0, 0.0], &[-1.0, 0.0], 2.0),
-            vec![2.0, 0.0]
-        );
-    }
-
-    #[test]
-    fn dogleg_point_is_the_zero_step_without_a_region_or_a_gradient() {
-        assert_eq!(
-            dogleg_point(&[3.0, 4.0], &[0.0, 0.0], &[0.0, 0.0], 0.0),
-            vec![0.0, 0.0]
-        );
-        assert_eq!(
-            dogleg_point(&[3.0, 4.0], &[0.5, 0.0], &[-1.0, 0.0], -1.0),
-            vec![0.0, 0.0]
-        );
     }
 }

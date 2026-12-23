@@ -62,8 +62,8 @@ pub use krylov::{
     PreconditionSide, GMRES_RESTART, KRYLOV_ATOL, KRYLOV_MAXITER_FACTOR, KRYLOV_RTOL,
 };
 pub use precond::{
-    LinearPreconditioner, LowRankCorrectionPreconditioner, OperatorPreconditioner, Preconditioner,
-    PreconditionerError, KNOWN_PRECONDITIONERS, SSOR_OMEGA,
+    FsaiPreconditioner, LinearPreconditioner, LowRankCorrectionPreconditioner,
+    OperatorPreconditioner, Preconditioner, PreconditionerError, KNOWN_PRECONDITIONERS, SSOR_OMEGA,
 };
 
 /// Direct-solve singular guard: the largest relative residual a direct factorization may report.
@@ -136,12 +136,25 @@ impl std::fmt::Display for LinearSolveError {
                  against.)"
             ),
             Self::UnknownPreconditioner(e) => write!(f, "{e}"),
-            Self::Direct(e) => write!(
-                f,
-                "direct solver reports the matrix is (near-)singular ({e:?}); the linear system \
-                 is rank-deficient -- is a gauge/reference set, and is the (loop) basis full-rank \
-                 at this mesh resolution?"
-            ),
+            Self::Direct(e) => match e {
+                direct::DirectFailure::OutOfMemory { .. } => write!(
+                    f,
+                    "direct solver ran out of memory ({e}): the factor does not fit in the memory \
+                     this process can get, which says nothing about rank -- door: fewer unknowns \
+                     (a smaller rung or a coarser mesh), an iterative linear solver in place of \
+                     \"direct\" (\"iccg\" for a symmetric positive-definite operator, else \"gmres\" \
+                     with a preconditioner), or more memory"
+                ),
+                direct::DirectFailure::Singular { .. } => write!(
+                    f,
+                    "direct solver reports the matrix is (near-)singular ({e}); the linear system \
+                     is rank-deficient -- is a gauge/reference set, and is the (loop) basis \
+                     full-rank at this mesh resolution?"
+                ),
+                direct::DirectFailure::Shape(_)
+                | direct::DirectFailure::PatternChanged
+                | direct::DirectFailure::NotFactored => write!(f, "direct solver failed: {e}"),
+            },
             Self::Krylov { method, cause } => {
                 write!(f, "Krylov solver {method:?} failed: {cause:?}")
             }
@@ -362,15 +375,199 @@ pub fn solve_linear_system_with_tolerances(
             direct::solve(matrix, rhs).map_err(LinearSolveError::Direct)?
         }
         LinearSolver::Krylov(method) => {
-            let m = match preconditioner {
-                Some(name) => Some(
-                    Preconditioner::build(name, matrix)
-                        .map_err(LinearSolveError::UnknownPreconditioner)?,
-                ),
-                None => None,
-            };
+            return solve_krylov_with_named_preconditioner(
+                method,
+                matrix,
+                rhs,
+                preconditioner,
+                x0,
+                tolerances,
+            )
+            .map(|outcome| outcome.x);
+        }
+    };
+    check_finite(&x, backend.name())?;
+    if matches!(backend, LinearSolver::Direct) {
+        check_direct_residual(matrix, rhs, &x)?;
+    }
+    Ok(x)
+}
+
+fn validate_krylov_tolerances(tolerances: (f64, f64)) -> Result<(), LinearSolveError> {
+    if !tolerances.0.is_finite()
+        || tolerances.0 < 0.0
+        || !tolerances.1.is_finite()
+        || tolerances.1 < 0.0
+        || (tolerances.0 == 0.0 && tolerances.1 == 0.0)
+    {
+        return Err(LinearSolveError::Krylov {
+            method: "tolerance",
+            cause: KrylovFailure::InvalidTolerance,
+        });
+    }
+    Ok(())
+}
+
+fn is_pairwise_symmetric(matrix: &Csr) -> bool {
+    let (n, cols) = matrix.shape();
+    if n != cols {
+        return false;
+    }
+    for i in 0..n {
+        for p in matrix.indptr()[i] as usize..matrix.indptr()[i + 1] as usize {
+            let j = matrix.indices()[p] as usize;
+            let value = matrix.values()[p];
+            let lo = matrix.indptr()[j] as usize;
+            let hi = matrix.indptr()[j + 1] as usize;
+            let mirror = u32::try_from(i)
+                .ok()
+                .and_then(|idx| matrix.indices()[lo..hi].binary_search(&idx).ok())
+                .map_or(0.0, |k| matrix.values()[lo + k]);
+            let scale = value.abs().max(mirror.abs());
+            if !value.is_finite()
+                || !mirror.is_finite()
+                || (value - mirror).abs() > 64.0 * f64::EPSILON * scale
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Solve `matrix @ x = rhs` with an explicit [`LinearPreconditioner`] instance (`FsaiPreconditioner`,
+/// `LowRankCorrectionPreconditioner`, `OperatorPreconditioner`, or [`Preconditioner`]) at default
+/// Krylov tolerances.
+///
+/// # Errors
+/// As [`solve_linear_system_with_preconditioner_and_tolerances`].
+pub fn solve_linear_system_with_preconditioner(
+    matrix: &Csr,
+    rhs: &[f64],
+    linear_solver: Option<&str>,
+    preconditioner: Option<&dyn LinearPreconditioner<f64>>,
+    x0: Option<&[f64]>,
+) -> Result<Vec<f64>, LinearSolveError> {
+    solve_linear_system_with_preconditioner_and_tolerances(
+        matrix,
+        rhs,
+        linear_solver,
+        preconditioner,
+        x0,
+        (KRYLOV_RTOL, KRYLOV_ATOL),
+    )
+}
+
+/// Solve `matrix @ x = rhs` with an explicit [`LinearPreconditioner`] instance and `(rtol, atol)`
+/// Krylov tolerances.
+///
+/// - [`LinearSolver::Krylov`] forwards `preconditioner` directly to
+///   [`Method::solve_with_operator_and_tolerances`].
+/// - [`LinearSolver::Auto`] with `Some(pc)` attempts preconditioned CG on symmetric operators first
+///   and falls back to guarded `direct`; with `None` it delegates to [`solve_linear_system_with_tolerances`].
+/// - [`LinearSolver::Iccg`] refuses `Some(_)` custom preconditioner instances because `iccg` pins `IC(0)`.
+/// - [`LinearSolver::Direct`] validates `Some(pc)` against the system dimension (matching
+///   [`solve_linear_system`], which builds/validates a named preconditioner before solving directly
+///   so invalid preconditioners never pass silently) and then runs the guarded direct factorization.
+///
+/// # Errors
+/// [`LinearSolveError`] on invalid tolerances, unknown solver, refused or failing preconditioner,
+/// shape mismatch, non-convergence, non-finite solution, or direct residual failure.
+pub fn solve_linear_system_with_preconditioner_and_tolerances(
+    matrix: &Csr,
+    rhs: &[f64],
+    linear_solver: Option<&str>,
+    preconditioner: Option<&dyn LinearPreconditioner<f64>>,
+    x0: Option<&[f64]>,
+    tolerances: (f64, f64),
+) -> Result<Vec<f64>, LinearSolveError> {
+    validate_krylov_tolerances(tolerances)?;
+    let backend = LinearSolver::resolve(linear_solver)?;
+    let x = match backend {
+        LinearSolver::Auto => {
+            if let Some(pc) = preconditioner {
+                if is_pairwise_symmetric(matrix) {
+                    if let Ok(outcome) = Method::Cg.solve_with_operator_and_tolerances(
+                        matrix,
+                        rhs,
+                        x0,
+                        Some(pc),
+                        tolerances.0,
+                        tolerances.1,
+                    ) {
+                        if check_finite(&outcome.x, "auto").is_ok() {
+                            return Ok(outcome.x);
+                        }
+                    }
+                }
+                return solve_linear_system(matrix, rhs, Some("direct"), None, x0);
+            }
+            return solve_linear_system_with_tolerances(
+                matrix,
+                rhs,
+                Some("auto"),
+                None,
+                x0,
+                tolerances,
+            );
+        }
+        LinearSolver::Iccg => {
+            if preconditioner.is_some() {
+                return Err(LinearSolveError::UnknownPreconditioner(
+                    PreconditionerError::Unknown {
+                        name: "custom operator preconditioner (iccg pins ic0 / ic0-shifted)"
+                            .to_owned(),
+                    },
+                ));
+            }
+            return solve_linear_system_with_tolerances(
+                matrix,
+                rhs,
+                Some("iccg"),
+                None,
+                x0,
+                tolerances,
+            );
+        }
+        LinearSolver::Direct => {
+            if let Some(pc) = preconditioner {
+                let (n_rows, n_cols) = matrix.shape();
+                if n_rows != n_cols {
+                    return Err(LinearSolveError::Shape(SparseError::NotSquare {
+                        n_rows,
+                        n_cols,
+                    }));
+                }
+                if rhs.len() != n_rows {
+                    return Err(LinearSolveError::Shape(SparseError::ShapeMismatch {
+                        expected: n_rows,
+                        got: rhs.len(),
+                    }));
+                }
+                let probe = pc.apply(rhs).map_err(|msg| LinearSolveError::Krylov {
+                    method: "direct",
+                    cause: KrylovFailure::Preconditioner(msg),
+                })?;
+                if probe.len() != n_rows {
+                    return Err(LinearSolveError::Shape(SparseError::ShapeMismatch {
+                        expected: n_rows,
+                        got: probe.len(),
+                    }));
+                }
+                check_finite(&probe, "direct")?;
+            }
+            direct::solve(matrix, rhs).map_err(LinearSolveError::Direct)?
+        }
+        LinearSolver::Krylov(method) => {
             method
-                .solve_with_tolerances(matrix, rhs, x0, m.as_ref(), tolerances.0, tolerances.1)
+                .solve_with_operator_and_tolerances(
+                    matrix,
+                    rhs,
+                    x0,
+                    preconditioner,
+                    tolerances.0,
+                    tolerances.1,
+                )
                 .map_err(|cause| LinearSolveError::Krylov {
                     method: method.name(),
                     cause,
@@ -383,6 +580,36 @@ pub fn solve_linear_system_with_tolerances(
         check_direct_residual(matrix, rhs, &x)?;
     }
     Ok(x)
+}
+
+/// The named Krylov registry path, retaining the inner iteration and residual evidence.
+pub(crate) fn solve_krylov_with_named_preconditioner(
+    method: Method,
+    matrix: &Csr,
+    rhs: &[f64],
+    preconditioner: Option<&str>,
+    seed: Option<&[f64]>,
+    tolerances: (f64, f64),
+) -> Result<KrylovOutcome, LinearSolveError> {
+    let preconditioner = preconditioner
+        .map(|name| Preconditioner::build(name, matrix))
+        .transpose()
+        .map_err(LinearSolveError::UnknownPreconditioner)?;
+    let outcome = method
+        .solve_with_tolerances(
+            matrix,
+            rhs,
+            seed,
+            preconditioner.as_ref(),
+            tolerances.0,
+            tolerances.1,
+        )
+        .map_err(|cause| LinearSolveError::Krylov {
+            method: method.name(),
+            cause,
+        })?;
+    check_finite(&outcome.x, method.name())?;
+    Ok(outcome)
 }
 
 /// The finiteness half of the guard.

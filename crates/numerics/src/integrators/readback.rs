@@ -21,7 +21,7 @@ fn probe(engine: &impl TimeIntegrator, unit_states: Vec<Vec<f64>>) -> (f64, Vec<
         t: 0.0,
         v: None,
         a: None,
-        h: Some(1.0),
+        steps: vec![1.0],
     };
     let form = engine
         .prepare(&state, 1.0, 1.0)

@@ -36,7 +36,8 @@ fn a_pinned_row_becomes_the_identity_row_and_the_rhs_takes_the_value() {
             indices: vec![1],
         }],
         0.0,
-    );
+    )
+    .unwrap();
     let d = dense(&r, &c, &v, 3);
     assert_eq!(d[1], vec![0.0, 1.0, 0.0], "pinned row is not the identity");
     assert_eq!(rhs[1], 5.0);
@@ -58,7 +59,8 @@ fn the_bias_is_added_to_every_prescribed_value() {
             indices: vec![0, 2],
         }],
         0.5,
-    );
+    )
+    .unwrap();
     assert_eq!(rhs[0], 2.5);
     assert_eq!(rhs[2], 2.5);
 }
@@ -76,7 +78,8 @@ fn an_empty_index_group_is_a_no_op() {
             indices: vec![],
         }],
         0.0,
-    );
+    )
+    .unwrap();
     assert_eq!((r, c, v), (vec![0], vec![0], vec![1.0]));
     assert_eq!(rhs, vec![7.0], "an empty group wrote to the rhs");
 }
@@ -96,6 +99,95 @@ fn duplicate_indices_are_collapsed() {
             indices: vec![0, 0, 0],
         }],
         0.0,
-    );
+    )
+    .unwrap();
     assert_eq!(dense(&r, &c, &v, 2)[0], vec![1.0, 0.0]);
+}
+
+#[test]
+fn one_index_in_groups_of_one_value_is_pinned_once() {
+    // B83: a Newton step pins each node as its own group; a node named twice gets one unit diagonal.
+    let mut rhs = vec![0.0; 3];
+    let (r, c, v) = apply_dirichlet_triplets(
+        vec![0, 1, 2],
+        vec![0, 1, 2],
+        vec![4.0, 4.0, 4.0],
+        &mut rhs,
+        &[
+            DirichletGroup {
+                value: 0.0,
+                indices: vec![0],
+            },
+            DirichletGroup {
+                value: 0.0,
+                indices: vec![2, 0],
+            },
+        ],
+        0.0,
+    )
+    .unwrap();
+    let d = dense(&r, &c, &v, 3);
+    assert_eq!(d[0], vec![1.0, 0.0, 0.0]);
+    assert_eq!(d[2], vec![0.0, 0.0, 1.0]);
+    assert_eq!(d[1], vec![0.0, 4.0, 0.0]);
+    assert_eq!(
+        (r.len(), &r[3..]),
+        (5, &[0, 2][..]),
+        "unit diagonals follow group order, once each"
+    );
+}
+
+#[test]
+fn one_index_pinned_to_two_values_is_refused_by_name() {
+    let mut rhs = vec![9.0; 2];
+    let refused = apply_dirichlet_triplets(
+        vec![0],
+        vec![0],
+        vec![1.0],
+        &mut rhs,
+        &[
+            DirichletGroup {
+                value: 1.0,
+                indices: vec![1],
+            },
+            DirichletGroup {
+                value: 2.0,
+                indices: vec![1],
+            },
+        ],
+        0.0,
+    )
+    .unwrap_err();
+    assert_eq!(
+        refused,
+        crate::sparse::SparseError::ConflictingPin { index: 1 }
+    );
+    assert!(refused
+        .to_string()
+        .contains("index 1 is pinned to two different values"));
+    assert_eq!(rhs, vec![9.0, 9.0], "a refused pin wrote to the rhs");
+}
+
+#[test]
+fn an_index_outside_the_rhs_is_refused() {
+    let mut rhs = vec![0.0; 2];
+    let refused = apply_dirichlet_triplets(
+        vec![0],
+        vec![0],
+        vec![1.0],
+        &mut rhs,
+        &[DirichletGroup {
+            value: 1.0,
+            indices: vec![5],
+        }],
+        0.0,
+    )
+    .unwrap_err();
+    assert_eq!(
+        refused,
+        crate::sparse::SparseError::ShapeMismatch {
+            expected: 2,
+            got: 6
+        }
+    );
 }
