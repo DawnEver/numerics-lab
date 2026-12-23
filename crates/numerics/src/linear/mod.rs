@@ -49,6 +49,7 @@ pub mod nnls;
 pub mod precond;
 pub mod refine;
 pub mod resolution;
+pub mod reusable_direct;
 pub mod subspace_correction;
 
 #[cfg(test)]

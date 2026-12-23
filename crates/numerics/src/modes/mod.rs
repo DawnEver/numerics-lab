@@ -28,7 +28,7 @@ mod tests;
 
 pub use kernel::{constant_component_basis, floating_components};
 
-use crate::dense::{symmetric_eigen, SymmetricEigenMethod};
+use crate::dense::{mirror_lower, symmetric_eigen, SymmetricEigenMethod};
 use crate::linear::bordered_schur::BorderedSchur;
 use crate::linear::direct::{DirectFactorization, DirectFailure};
 use crate::sparse::{Coo, Csr, SparseError};
@@ -610,11 +610,7 @@ fn lower_eigen(
     n: usize,
     opts: &ModesOptions,
 ) -> Result<(Vec<f64>, Vec<f64>), ModesError> {
-    for i in 0..n {
-        for j in 0..i {
-            lower[j * n + i] = lower[i * n + j];
-        }
-    }
+    mirror_lower(&mut lower, n);
     symmetric_eigen(&lower, n, opts.projected).map_err(ModesError::Dense)
 }
 

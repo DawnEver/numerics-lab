@@ -4,6 +4,7 @@
 //! * [`expm`](fn@expm): `scipy.linalg.expm` (Al-Mohy & Higham 2009), bit-identical up to [`expm::MAX_N`], round-off past it.
 //! * [`cholesky`]: a reusable SPD factor with triangular and multi-right-hand-side solves.
 //! * [`eigen`]: eigenvalues of a nonsymmetric matrix (Hessenberg QR) and polynomial roots by the companion matrix.
+//! * [`equilibrated`]: a square solve with declared coordinate scales and row equilibration.
 //! * [`logm`](fn@logm): the principal real matrix logarithm by inverse scaling and squaring.
 //! * [`lapack`]: `np.linalg.solve` (`dgesv`, its reusable [`DenseLu`]) and `np.linalg.cond` (`dgesdd`, `n <= COND_MAX_N`).
 //! * [`least_squares`] (feature `threaded`): weighted/unweighted dense linear least squares (QR and thin SVD) and low-order surrogate correction fits.
@@ -14,6 +15,7 @@
 pub mod cholesky;
 #[cfg(feature = "threaded")]
 pub mod eigen;
+pub mod equilibrated;
 pub mod expm;
 pub mod lapack;
 #[cfg(feature = "threaded")]
@@ -40,7 +42,9 @@ pub use least_squares::{
 };
 #[cfg(feature = "threaded")]
 pub use logm::{logm, LogmError};
+#[cfg(feature = "threaded")]
+pub(crate) use symmetric_eigen::mirror_lower;
 pub use symmetric_eigen::{
-    pseudo_inverse_diagonal, symmetric_eigen, EigenOrder, JacobiCap, JacobiOptions, JacobiPivot,
-    JacobiReference, SymmetricEigenMethod,
+    pseudo_inverse_diagonal, symmetric_eigen, symmetric_pseudoinverse, EigenOrder, JacobiCap,
+    JacobiOptions, JacobiPivot, JacobiReference, SymmetricEigenMethod,
 };
