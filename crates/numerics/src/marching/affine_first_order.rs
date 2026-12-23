@@ -46,6 +46,7 @@ pub fn affine_cycle_shift(
         .map_err(|e| e.to_string())
 }
 
+#[allow(clippy::cast_possible_truncation)] // a row of a CSR matrix, whose indices are u32
 fn implicit_operator(stiffness: &Csr, mass: &Csr, rate_weight: f64) -> Result<Csr, String> {
     let n = stiffness.shape().0;
     let mut coo = Coo::with_capacity(n, n, stiffness.nnz() + mass.nnz());
@@ -240,6 +241,7 @@ pub fn march_bdf_on_grid(
             report(&state, width, &derivative, residual)?;
         }
         if let Some((period, sign, tick, moment, coarse)) = &mut cycle {
+            #[allow(clippy::cast_precision_loss)] // a cycle count far below 2^52
             let edge = times[0] + *tick as f64 * *period;
             let tolerance = *period * 1e-12;
             if (time - edge).abs() <= tolerance {

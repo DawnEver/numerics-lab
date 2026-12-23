@@ -40,6 +40,7 @@ pub mod condense;
 pub mod congruence;
 pub mod constrained;
 pub mod direct;
+pub mod edge_projection;
 pub mod gram;
 pub mod harmonic;
 pub mod hmatrix;

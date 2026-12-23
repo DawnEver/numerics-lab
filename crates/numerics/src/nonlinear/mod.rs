@@ -29,6 +29,7 @@ pub mod circle_root;
 mod convergence;
 mod dyadic;
 pub mod finite_storage;
+pub mod forward_jacobian;
 mod gmin;
 pub mod illinois;
 pub mod lbfgs;

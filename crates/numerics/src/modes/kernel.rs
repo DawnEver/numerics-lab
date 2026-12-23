@@ -1,14 +1,7 @@
 //! The declared kernel of a pencil: constants on the floating components of a cell incidence.
 
 use super::{ModesError, ModesOptions};
-
-fn root(parent: &mut [usize], mut node: usize) -> usize {
-    while parent[node] != node {
-        parent[node] = parent[parent[node]];
-        node = parent[node];
-    }
-    node
-}
+use crate::linear::constrained::floating_gauge::Components;
 
 /// The floating components of a cell incidence: `labels[i]` is the column of node `i`'s component, or `None` when
 /// a pinned node anchors that component; the count is the number of floating components.
@@ -32,14 +25,13 @@ pub fn floating_components(
     if cells.iter().chain(pins).any(|&i| i >= n) {
         return Err(ModesError::Invalid("a cell node or pin is outside 0..n"));
     }
-    let mut parent: Vec<usize> = (0..n).collect();
+    let mut components = Components::new(n);
     for cell in cells.chunks_exact(arity) {
         for &other in &cell[1..] {
-            let (a, b) = (root(&mut parent, cell[0]), root(&mut parent, other));
-            parent[a.max(b)] = a.min(b);
+            components.connect(cell[0], other);
         }
     }
-    let representative: Vec<usize> = (0..n).map(|i| root(&mut parent, i)).collect();
+    let representative = components.representatives();
     let mut anchored = vec![false; n];
     for &pin in pins {
         anchored[representative[pin]] = true;

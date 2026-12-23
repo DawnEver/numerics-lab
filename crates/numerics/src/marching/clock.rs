@@ -1,5 +1,7 @@
 //! Floating clock labels and their arithmetic resolution.
 
+#![allow(clippy::cast_precision_loss)] // tick counts are bounded by 2^52 before they become labels
+
 use crate::integrators::{Bdf1, Bdf2, IntegratorState, TimeIntegrator};
 
 /// Admit a caller's landed grid and restore the BDF integrator's history.
