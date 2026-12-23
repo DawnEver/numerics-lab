@@ -12,7 +12,7 @@
 //! * [`least_squares`] (feature `threaded`): weighted/unweighted dense linear least squares (QR and thin SVD) and low-order surrogate correction fits.
 //! * `svd` (feature `dense_least_squares`): the one-sided Jacobi SVD -- rank, null space, damped least-squares step.
 //!
-//! Moved here from a downstream consumer's `core_num` crate on 2026-11-19 (the family's one numerics engine).
+//! Moved here from a downstream consumer's numerics crate on 2026-11-19 (the family's one numerics engine).
 
 pub mod cholesky;
 #[cfg(feature = "threaded")]

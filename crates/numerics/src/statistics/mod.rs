@@ -7,7 +7,7 @@
 //! * [`settledness`]: per-cycle ripple and midpoint drift, block drift, midpoint shape, the sweep of
 //!   windows and its verdict -- has a periodic signal stopped carrying its startup transient?
 //! * [`steady`]: the errors of one record's last period against another's, phase-aligned on absolute time.
-//! * [`probe_window`]: one probe's `max|computed - reference| / max|reference|` over a time window (D301).
+//! * [`probe_window`]: one probe's `max|computed - reference| / max|reference|` over a time window.
 //! * [`reference_grid`]: one scattered `(key, abscissa)` grid resampled onto another, ladder-cell
 //!   reconciliation of two runs, and the rolling-median and k-nearest-neighbor outlier masks.
 //!

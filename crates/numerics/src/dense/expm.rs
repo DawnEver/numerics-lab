@@ -18,7 +18,7 @@
 //!
 //! Row-major `n x n` slices in and out; dimensionless (the caller has already multiplied `A` by its time step).
 //! `crates/numerics/tests/expm_is_scipy.rs` holds the identity against `SciPy`'s own outputs (the fixture
-//! a downstream consumer's `tests/unit/laplace/control/test_the_native_expm_is_scipys_bit_for_bit.py` writes and re-checks).
+//! a downstream consumer's `SciPy` golden test writes and re-checks).
 //!
 //! Every scalar exponential (`n == 1`, the diagonal, the triangular recompute inside the squaring loop) is
 //! [`crate::elementary::exp`], correctly rounded: a platform `libm` `exp` is up to one ulp off on some arguments

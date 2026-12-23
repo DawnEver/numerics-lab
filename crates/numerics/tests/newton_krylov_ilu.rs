@@ -1,4 +1,4 @@
-//! D24: optional, measured ILU for an exact sparse Newton tangent.
+//! Optional, measured ILU for an exact sparse Newton tangent.
 
 use std::cell::Cell;
 

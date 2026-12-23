@@ -1,6 +1,6 @@
 //! One probe's pointwise deviation over a window: `max |computed - reference| / max |reference|`.
 //!
-//! The ruled D301 pointwise statistic: both series share one time grid; only the samples with
+//! The pointwise statistic: both series share one time grid; only the samples with
 //! `start <= t <= end` are read. A zero reference peak has no scale and is refused, never a floor.
 
 use super::StatisticsError;
