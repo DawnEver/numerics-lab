@@ -700,7 +700,7 @@ fn secant_trial(lo: f64, glo: &Slope, hi: f64, ghi: Option<&Slope>) -> f64 {
 /// `residual` returns `None` for a trial it cannot evaluate (a non-finite residual counts as
 /// one): it is REJECTED like an overshoot, closing the bracket from above without a slope. Only a
 /// point that evaluated is ever returned; `Ok(None)` means no trial evaluated. Ordinary finite dot
-/// and norm arithmetic is float; an overflowing one is exact ([`super::dyadic`]).
+/// and norm arithmetic is float; an overflowing one is exact (`nonlinear::dyadic`).
 ///
 /// # Errors
 /// The residual's own hard error.

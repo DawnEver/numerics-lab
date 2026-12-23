@@ -1,9 +1,10 @@
 """Write crates/numerics/tests/fixtures/exp_correctly_rounded.jsonl: inputs x and the correctly rounded binary64 e^x.
 
-The reference is the standard library alone: ``decimal.Decimal.exp`` is correctly rounded at the context precision,
-and ``float(Decimal)`` rounds that decimal correctly to binary64 (nearest, ties to even, subnormals included). The two
-roundings agree with the exact value's rounding unless the 80-digit result lies within 10^-80 relative of a binary64
-rounding boundary; every row is therefore recomputed at 120 digits and must give the same bits, which rules that out.
+The reference is the standard library alone (numpy only draws the test points): ``decimal.Decimal.exp`` is correctly
+rounded at the context precision, and ``float(Decimal)`` rounds that decimal correctly to binary64 (nearest, ties to
+even, subnormals included). The two roundings agree with the exact value's rounding unless the 80-digit result lies
+within 10^-80 relative of a binary64 rounding boundary; every row is therefore recomputed at 120 digits and must give
+the same bits, which rules that out.
 
 Run: ``python scripts/exp_reference.py > crates/numerics/tests/fixtures/exp_correctly_rounded.jsonl``
 """
@@ -12,9 +13,10 @@ from __future__ import annotations
 
 import decimal
 import json
-import random
 import struct
 import sys
+
+import numpy as np
 
 
 def _hex(value: float) -> str:
@@ -32,11 +34,12 @@ def inputs() -> list[float]:
     # the hardest-to-round binary64 exp argument known (Lefevre-Muller), the overflow and subnormal edges, tiny |x|
     xs += [7.5417527749959590085206221e-10, 1.0, -1.0, 0.5, 709.78, 709.782712893384, -708.4, -720.0, -744.5]
     xs += [-745.13, 5e-324, -5e-324, 1e-300, -1e-17]
-    rng = random.Random(20261214)
-    xs += [rng.uniform(-745.2, 709.78) for _ in range(1500)]
-    xs += [rng.choice((-1.0, 1.0)) * 2.0 ** rng.uniform(-60.0, 9.0) for _ in range(1500)]
-    xs += [rng.uniform(-745.2, -708.0) for _ in range(300)]
-    xs += [rng.uniform(-1.0, 1.0) for _ in range(700)]
+    rng = np.random.default_rng(20261214)
+    xs += rng.uniform(-745.2, 709.78, 1500).tolist()
+    signs, exponents = rng.choice((-1.0, 1.0), 1500).tolist(), rng.uniform(-60.0, 9.0, 1500).tolist()
+    xs += [sign * 2.0**exponent for sign, exponent in zip(signs, exponents, strict=True)]
+    xs += rng.uniform(-745.2, -708.0, 300).tolist()
+    xs += rng.uniform(-1.0, 1.0, 700).tolist()
     return xs
 
 
