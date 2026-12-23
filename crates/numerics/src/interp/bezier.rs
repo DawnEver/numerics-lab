@@ -309,6 +309,23 @@ mod tests {
     }
 
     #[test]
+    fn the_poles_of_zero_support_functions_enter_no_piece() {
+        use crate::interp::BSplineBasis;
+        let far = [99.0, -99.0];
+        let live = [[0.0, 0.0], [1.0, 2.0], [3.0, 1.0], [4.0, -1.0]];
+        let plain = BSplineBasis::new(2, vec![0.0, 0.0, 0.0, 0.4, 1.0, 1.0, 1.0]).unwrap();
+        let padded =
+            BSplineBasis::new(2, vec![0.0, 0.0, 0.0, 0.0, 0.4, 1.0, 1.0, 1.0, 1.0]).unwrap();
+        let with_dead = [far, live[0], live[1], live[2], live[3], far].concat();
+        let want =
+            super::rational_bezier_spans(&plain, &live.concat(), 2, &[1.0, 0.5, 2.0, 1.5]).unwrap();
+        let got =
+            super::rational_bezier_spans(&padded, &with_dead, 2, &[7.0, 1.0, 0.5, 2.0, 1.5, 7.0])
+                .unwrap();
+        assert_eq!(got, want);
+    }
+
+    #[test]
     fn the_spans_of_a_rational_curve_keep_its_points_across_simple_and_full_breaks() {
         use crate::interp::BSplineBasis;
         for knots in [
