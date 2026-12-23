@@ -147,11 +147,7 @@ pub fn dogleg_point(full_step: &[f64], cauchy: &[f64], gradient: &[f64], region:
             .max(0.0)
             .sqrt())
         / (2.0 * quadratic);
-    cauchy
-        .iter()
-        .zip(&leg)
-        .map(|(c, l)| c + beta * l)
-        .collect()
+    cauchy.iter().zip(&leg).map(|(c, l)| c + beta * l).collect()
 }
 
 /// The dogleg step of a POSITIVE DEFINITE model: Newton inside the ball, else the path through the Cauchy point.

@@ -29,11 +29,11 @@ mod tests;
 pub use kernel::{constant_component_basis, floating_components};
 
 use crate::dense::{symmetric_eigen, SymmetricEigenMethod};
+use crate::linear::bordered_schur::BorderedSchur;
 use crate::linear::direct::{DirectFactorization, DirectFailure};
 use crate::sparse::{Coo, Csr, SparseError};
 use faer::sparse::{linalg::LltError, SparseColMat, Triplet};
 use faer::Mat;
-use kernel::BorderedSchur;
 use std::fmt;
 
 /// Every numerical choice of the modal extractor.
@@ -1155,7 +1155,8 @@ pub fn nearest_with_kernel(
         for i in 0..rank {
             lower_right[i * rank + i] = -shift.recip();
         }
-        let schur = BorderedSchur::new(f, rank, response, b, lower_right)?;
+        let schur =
+            BorderedSchur::new(f, rank, response, b, lower_right).map_err(ModesError::Schur)?;
         let zeros = vec![0.0; rank];
         let elastic = extract(
             k,
@@ -1177,7 +1178,7 @@ pub fn nearest_with_kernel(
                     .solve_in_place(&mut reduced, cols)
                     .map_err(|failure| ModesError::Shift { shift, failure })?;
                 for (section, output) in reduced.chunks_exact(f).zip(rhs.chunks_exact_mut(n)) {
-                    let recovered = schur.recover(section, &zeros)?;
+                    let recovered = schur.recover(section, &zeros).map_err(ModesError::Schur)?;
                     output.fill(0.0);
                     for (i, &global) in free.iter().enumerate() {
                         output[global] = recovered[i];

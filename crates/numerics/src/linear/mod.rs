@@ -40,16 +40,16 @@ pub mod condense;
 pub mod congruence;
 pub mod constrained;
 pub mod direct;
+pub mod gram;
 pub mod harmonic;
 pub mod hmatrix;
-pub mod gram;
 pub mod krylov;
 pub mod least_squares;
 pub mod nnls;
 pub mod precond;
 pub mod refine;
-pub mod subspace_correction;
 pub mod resolution;
+pub mod subspace_correction;
 
 #[cfg(test)]
 mod tests;

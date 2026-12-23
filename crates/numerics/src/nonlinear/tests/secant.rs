@@ -63,7 +63,10 @@ fn pair(k: usize) -> (Vec<f64>, Vec<f64>) {
 
 fn assert_close(got: &[f64], want: &[f64], tol: f64) {
     for (g, w) in got.iter().zip(want) {
-        assert!((g - w).abs() <= tol * w.abs().max(1.0), "{got:?} vs {want:?}");
+        assert!(
+            (g - w).abs() <= tol * w.abs().max(1.0),
+            "{got:?} vs {want:?}"
+        );
     }
 }
 
@@ -117,7 +120,9 @@ fn the_direct_and_inverse_bfgs_updates_are_inverses() {
     let (mut b, mut h) = (identity(1.0), identity(1.0));
     for k in 0..3 {
         let (s, y) = pair(k);
-        b = bfgs_update(&b, &s, &y, SECANT_FLOOR, None).unwrap().unwrap();
+        b = bfgs_update(&b, &s, &y, SECANT_FLOOR, None)
+            .unwrap()
+            .unwrap();
         h = bfgs_inverse_update(&h, &s, &y, SECANT_FLOOR)
             .unwrap()
             .unwrap();

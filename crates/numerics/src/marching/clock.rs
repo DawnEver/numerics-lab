@@ -47,7 +47,7 @@ pub fn start_bdf_on_grid(
             t: times[0],
             v: None,
             a: None,
-            h: Some(width),
+            steps: vec![width],
         }
     } else {
         scheme
@@ -368,6 +368,6 @@ mod tests {
             Some((vec![0.5], 0.5)),
         )
         .unwrap();
-        assert_eq!((state.us.len(), state.h), (2, Some(0.5)));
+        assert_eq!((state.us.len(), state.steps), (2, vec![0.5]));
     }
 }

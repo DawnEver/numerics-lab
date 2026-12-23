@@ -44,7 +44,11 @@ impl SecantPair {
     #[must_use]
     pub fn new(s: Vec<f64>, y: Vec<f64>, floor: f64) -> Option<Self> {
         let ys = dot(&y, &s);
-        (ys.abs() > floor).then(|| Self { s, y, rho: 1.0 / ys })
+        (ys.abs() > floor).then(|| Self {
+            s,
+            y,
+            rho: 1.0 / ys,
+        })
     }
 }
 

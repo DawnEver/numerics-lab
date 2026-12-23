@@ -509,7 +509,7 @@ fn bdf2_history(h: f64) -> IntegratorState {
         t: h,
         v: None,
         a: None,
-        h: Some(h),
+        steps: vec![h],
     }
 }
 
@@ -520,12 +520,15 @@ fn bdf2_refuses_a_step_ratio_at_or_past_the_zero_stability_bound() {
         let state = bdf2_history(1.0);
         let err = Bdf2.prepare(&state, r, 1.0 + r).unwrap_err();
         assert!(
-            matches!(err, IntegratorError::StepRatioUnstable { .. }),
+            matches!(err, IntegratorError::UnstableStepRatio { .. }),
             "r = {r}: {err:?}"
         );
         let text = err.to_string();
-        assert!(text.contains("zero-stability bound"), "{text}");
-        assert!(text.contains("restart the history"), "{text}");
+        assert!(text.contains("zero-stability limit"), "{text}");
+        assert!(
+            text.contains("restart with a single-step BDF1 bootstrap"),
+            "{text}"
+        );
     }
 }
 

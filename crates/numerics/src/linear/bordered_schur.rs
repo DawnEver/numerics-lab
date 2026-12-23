@@ -102,3 +102,26 @@ impl BorderedSchur {
 fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::BorderedSchur;
+
+    #[test]
+    fn a_nonsymmetric_border_recovers_a_manufactured_mixed_state() {
+        // J11 = diag(2, 5), J12 = [[2, 4], [15, 20]], J21 = [[1, 5], [-4, 1]], J22 = [[3, 0], [1, 4]]; the solution
+        // [3, -1, 2, -2] gives the field back-solve [1, -3] and the border load [4, -19].
+        let schur = BorderedSchur::new(
+            2,
+            2,
+            vec![1., 2., 3., 4.],
+            vec![1., 5., -4., 1.],
+            vec![3., 0., 1., 4.],
+        )
+        .unwrap();
+        let result = schur.recover(&[1., -3.], &[4., -19.]).unwrap();
+        for (x, want) in result.iter().zip([3., -1., 2., -2.]) {
+            assert!((x - want).abs() < 1e-12);
+        }
+    }
+}
