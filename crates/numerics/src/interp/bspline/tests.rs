@@ -232,10 +232,19 @@ fn common_spans_and_error_refusals() {
         Err(BSplineError::OutOfDomain(_))
     ));
     assert!(matches!(b.eval(-0.01), Err(BSplineError::OutOfDomain(_))));
-    assert!(matches!(
-        BSplineBasis::new(1, vec![0.0, 0.0, 0.5, 0.5, 0.5, 1.0, 1.0]),
-        Err(BSplineError::Invalid(_))
-    ));
+    // Mistakes, each refused: decreasing knots, too few of them, a non-finite one, a domain without width.
+    for (degree, knots) in [
+        (1, vec![0.0, 0.0, 0.5, 0.4, 1.0, 1.0]),
+        (2, vec![0.0, 0.0, 0.0, 1.0, 1.0]),
+        (1, vec![0.0, 0.0, f64::NAN, 1.0]),
+        (1, vec![0.0, 1.0, 1.0, 2.0]),
+        (1, vec![1.0; 6]),
+    ] {
+        assert!(matches!(
+            BSplineBasis::new(degree, knots),
+            Err(BSplineError::Invalid(_))
+        ));
+    }
     assert!(matches!(
         b.eval_rational_derivatives(0.5, &[1.0, 0.0, 1.0], 1),
         Err(BSplineError::Invalid(_))
@@ -248,4 +257,103 @@ fn common_spans_and_error_refusals() {
         clamped_err.to_string().contains("clamped endpoint"),
         "expected clamped endpoint explanation, got {clamped_err}"
     );
+}
+
+/// `(degree, knots with zero-support functions, the same knots without them, dead functions before the live ones)`.
+fn redundant() -> [(usize, Vec<f64>, Vec<f64>, usize); 3] {
+    [
+        // zero-width first and last domain spans
+        (
+            2,
+            vec![0.0, 0.0, 0.0, 0.0, 0.3, 0.5, 0.5, 1.0, 1.0, 1.0, 1.0],
+            vec![0.0, 0.0, 0.0, 0.3, 0.5, 0.5, 1.0, 1.0, 1.0],
+            1,
+        ),
+        // several of them at one end
+        (
+            1,
+            vec![0.0, 0.0, 0.0, 0.0, 0.0, 0.25, 1.0, 1.0],
+            vec![0.0, 0.0, 0.25, 1.0, 1.0],
+            3,
+        ),
+        // a floating end whose last domain span has zero width
+        (
+            1,
+            vec![0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 2.0],
+            vec![0.0, 0.0, 0.5, 1.0, 1.0],
+            0,
+        ),
+    ]
+}
+
+#[test]
+fn a_zero_support_function_is_never_live_and_changes_no_other() {
+    for (degree, knots, plain, dead) in redundant() {
+        let with = BSplineBasis::new(degree, knots).unwrap();
+        let without = BSplineBasis::new(degree, plain).unwrap();
+        assert_eq!(with.domain(), without.domain());
+        assert!(with.spans().eq(without.spans()));
+        for step in 0..=20 {
+            let u = f64::from(step) / 20.0;
+            let (first, got) = with.eval_derivatives(u, 2).unwrap();
+            let (plain_first, want) = without.eval_derivatives(u, 2).unwrap();
+            assert_eq!((first, got), (plain_first + dead, want), "u = {u}");
+            let (first, values) = with.eval(u).unwrap();
+            for (j, &value) in values.iter().enumerate() {
+                let support = [
+                    with.knots()[first + j],
+                    with.knots()[first + j + degree + 1],
+                ];
+                assert!(support[0] < support[1], "function {} is dead", first + j);
+                assert!(value.is_finite());
+            }
+            assert!((values.iter().sum::<f64>() - 1.0).abs() < 1e-15);
+        }
+    }
+}
+
+#[test]
+fn an_interior_break_past_full_multiplicity_takes_its_right_trace() {
+    // Degree 1 with 0.5 three times: function 2 = [0.5, 0.5, 0.5] is dead, function 3 starts at 0.5 with value 1.
+    let basis = BSplineBasis::new(1, vec![0.0, 0.0, 0.5, 0.5, 0.5, 1.0, 1.0]).unwrap();
+    assert_eq!(basis.eval(0.5).unwrap(), (3, vec![1.0, 0.0]));
+    assert_eq!(basis.eval(0.25).unwrap(), (0, vec![0.5, 0.5]));
+    assert_eq!(basis.eval(1.0).unwrap(), (3, vec![0.0, 1.0]));
+    // sum_i g_i N_i(u) = u holds with the dead function in the list.
+    let greville = basis.greville_abscissae();
+    for u in [0.0, 0.2, 0.5, 0.8, 1.0] {
+        let (first, values) = basis.eval(u).unwrap();
+        let sum: f64 = values
+            .iter()
+            .enumerate()
+            .map(|(j, v)| v * greville[first + j])
+            .sum();
+        assert!((sum - u).abs() < 1e-15);
+    }
+}
+
+#[test]
+fn knot_insertion_preserves_a_curve_with_zero_support_functions() {
+    for (degree, knots, _, _) in redundant() {
+        let basis = BSplineBasis::new(degree, knots).unwrap();
+        let controls: Vec<f64> = (0u32..)
+            .take(basis.count())
+            .map(|i| f64::from(i * i) - 1.5)
+            .collect();
+        let (refined, insertion) = basis.insert_knot(0.7).unwrap();
+        let moved = insertion.apply_scalars(&controls).unwrap();
+        let curve = |basis: &BSplineBasis, controls: &[f64], u: f64| -> f64 {
+            let (first, values) = basis.eval(u).unwrap();
+            values
+                .iter()
+                .enumerate()
+                .map(|(j, v)| v * controls[first + j])
+                .sum()
+        };
+        for step in 0..=20 {
+            let u = f64::from(step) / 20.0;
+            let (a, b) = (curve(&basis, &controls, u), curve(&refined, &moved, u));
+            assert!((a - b).abs() < 1e-13, "{a} {b} at {u}");
+        }
+    }
 }

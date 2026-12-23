@@ -44,6 +44,11 @@ pub enum KnotKind {
 /// A validated univariate non-uniform B-spline basis of polynomial degree `p`.
 ///
 /// The basis spans `[knots[p], knots[count]]` with `count = knots.len() - p - 1` basis functions.
+///
+/// A knot may repeat more than `p + 1` times, and the first or last domain span may have zero width. A function whose
+/// knots all coincide then has zero support: under the convention `0 / 0 := 0` of the Cox-de Boor recurrence it is
+/// zero everywhere, with every derivative, so it is never among the live functions of an evaluation, and the others
+/// keep summing to one. Every evaluation happens on a span of positive width, where no such quotient is formed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BSplineBasis {
     degree: usize,
@@ -139,8 +144,7 @@ impl BSplineBasis {
     ///
     /// # Errors
     /// [`BSplineError::Invalid`] when `knots` has fewer than `2 * (degree + 1)` entries, contains
-    /// non-finite or decreasing values, has a zero-width first or last domain span, or repeats a
-    /// knot more than `degree + 1` times.
+    /// non-finite or decreasing values, or spans a domain `[knots[degree], knots[count]]` of zero width.
     pub fn new(degree: usize, knots: Vec<f64>) -> Result<Self, BSplineError> {
         let min_knots = degree
             .checked_add(1)
@@ -155,19 +159,9 @@ impl BSplineBasis {
             ));
         }
         let count = knots.len() - degree - 1;
-        if knots[degree] >= knots[degree + 1] || knots[count - 1] >= knots[count] {
+        if knots[degree] >= knots[count] {
             return Err(BSplineError::Invalid(
-                "give positive-width first and last spline spans".into(),
-            ));
-        }
-        if knots
-            .iter()
-            .zip(knots.iter().skip(degree + 1))
-            .any(|(&a, &b)| a >= b)
-        {
-            return Err(BSplineError::Invalid(
-                "keep each knot multiplicity at most degree + 1 to avoid zero-support functions"
-                    .into(),
+                "give a spline domain [knots[degree], knots[count]] of positive width".into(),
             ));
         }
         Ok(Self { degree, knots })
@@ -349,7 +343,7 @@ impl BSplineBasis {
     }
 
     /// Locate the knot span `i` satisfying `knots[i] <= u < knots[i + 1]` (Piegl & Tiller A2.1),
-    /// clamping `u == knots[count]` to `count - 1`.
+    /// or, for `u == knots[count]`, the last span of positive width: the final endpoint takes its left trace.
     ///
     /// # Errors
     /// [`BSplineError::OutOfDomain`] if `u` is non-finite or outside [`BSplineBasis::domain`].
@@ -638,23 +632,15 @@ pub fn field_knots(
     Ok(out)
 }
 
-/// Binary search for the knot span `i` with `knots[i] <= u < knots[i + 1]` (Piegl & Tiller A2.1).
+/// Binary search for the knot span `i` with `knots[i] <= u < knots[i + 1]` (Piegl & Tiller A2.1), for `u` in the
+/// domain; the right endpoint takes the last span of positive width, which a domain of positive width has.
 fn find_span_unchecked(degree: usize, knots: &[f64], u: f64) -> usize {
-    let last = knots.len() - degree - 2;
-    if u >= knots[last + 1] {
-        return last;
+    let end = knots.len() - degree - 1;
+    if u >= knots[end] {
+        knots.partition_point(|&k| k < knots[end]) - 1
+    } else {
+        knots.partition_point(|&k| k <= u) - 1
     }
-    let (mut low, mut high) = (degree, last + 1);
-    let mut mid = low + (high - low) / 2;
-    while u < knots[mid] || u >= knots[mid + 1] {
-        if u < knots[mid] {
-            high = mid;
-        } else {
-            low = mid;
-        }
-        mid = low + (high - low) / 2;
-    }
-    mid
 }
 
 /// Convert a spline degree or derivative order (`usize`, always far below `2^53`) to `f64`.

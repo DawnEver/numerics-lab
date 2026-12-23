@@ -196,3 +196,22 @@ fn a_layout_counts_the_tensor_functions_or_refuses() {
     assert!(layout_count(&[(2, 3)]).is_err());
     assert!(layout_count(&[(usize::MAX, 0), (usize::MAX, 0)]).is_err());
 }
+
+#[test]
+fn a_tensor_axis_with_zero_support_functions_keeps_its_jets_and_their_columns() {
+    // The second axis has zero-width end spans: functions 0 and 3 of its 4 are dead.
+    let plain = BSplineBasis::new(1, vec![0.0, 0.0, 1.0, 1.0]).unwrap();
+    let padded = BSplineBasis::new(1, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]).unwrap();
+    let points = [0.2, 0.7, 0.5, 0.0, 1.0, 1.0];
+    let want = tensor_basis(&[&cubic(), &plain], &points, 2).unwrap();
+    let got = tensor_basis(&[&cubic(), &padded], &points, 2).unwrap();
+    assert_eq!(got.values, want.values);
+    assert_eq!(got.gradients, want.gradients);
+    assert_eq!(got.hessians, want.hessians);
+    assert_eq!((got.basis_count, want.basis_count), (28, 14));
+    assert!(got
+        .columns
+        .iter()
+        .zip(&want.columns)
+        .all(|(g, w)| *g == w + 7));
+}
