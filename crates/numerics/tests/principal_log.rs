@@ -110,3 +110,37 @@ fn the_exponential_of_the_principal_log_restores_the_matrix() {
         assert!((got - want).abs() <= 1e-13, "{back:?}");
     }
 }
+
+#[test]
+#[allow(clippy::cast_precision_loss, clippy::many_single_char_names)] // small counts; the reference's own names
+fn a_large_map_of_exactly_repeated_rotations_converges() {
+    // Q diag(R(theta), R(theta), ..) Q^T, Q = I - 2 v v^T a dense reflection: the logarithm is Q diag(theta J, ..) Q^T.
+    let (n, theta) = (100, 0.7_f64);
+    let (s, c) = theta.sin_cos();
+    let raw: Vec<f64> = (0..n).map(|i| 1.0 + (i % 7) as f64).collect();
+    let size = raw.iter().map(|x| x * x).sum::<f64>().sqrt();
+    let q = |i: usize, j: usize| f64::from(i == j) - 2.0 * raw[i] * raw[j] / (size * size);
+    let similar = |diagonal: f64, off: f64| -> Vec<f64> {
+        let entry = |i: usize, j: usize| {
+            (0..n)
+                .map(|k| {
+                    let mate = k ^ 1;
+                    let sign = if k % 2 == 0 { -1.0 } else { 1.0 };
+                    q(i, k) * (diagonal * q(j, k) + sign * off * q(j, mate))
+                })
+                .sum()
+        };
+        (0..n)
+            .flat_map(|i| (0..n).map(move |j| (i, j)))
+            .map(|(i, j)| entry(i, j))
+            .collect()
+    };
+    let log = logm(&similar(c, s), n).unwrap();
+    let exact = similar(0.0, theta);
+    let worst = log
+        .iter()
+        .zip(&exact)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0, f64::max);
+    assert!(worst < 1e-12, "{worst:e}");
+}

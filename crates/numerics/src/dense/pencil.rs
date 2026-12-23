@@ -11,6 +11,7 @@ use faer::dyn_stack::{MemBuffer, MemStack, StackReq};
 use faer::linalg::gevd::gen_hessenberg::{generalized_hessenberg, generalized_hessenberg_scratch};
 use faer::linalg::gevd::qz_cplx::{hessenberg_to_qz, hessenberg_to_qz_scratch};
 use faer::linalg::gevd::ComputeEigenvectors;
+use faer::linalg::gevd::GeneralizedSchurParams;
 use faer::{auto, c64, Mat, MatRef, Par};
 
 /// One paired mode, with complex components stored as `[real, imaginary]`.
@@ -129,11 +130,20 @@ fn unit(basis: MatRef<'_, c64>, schur: &[c64]) -> Vec<[f64; 2]> {
     mapped.into_iter().map(|c| packed(c / size)).collect()
 }
 
+/// faer 0.24's QZ with its multishift sweeps and aggressive early deflation held off: from its blocking threshold
+/// (n = 75) that path does not return on a regular pencil of exactly repeated eigenvalues (an isotropic rotor beam),
+/// where the single-shift QZ, bounded at `30 n` sweeps, converges.
+fn single_shift() -> GeneralizedSchurParams {
+    let mut params: GeneralizedSchurParams = auto!(c64);
+    params.blocking_threshold = usize::MAX;
+    params
+}
+
 /// Reduce `(A, E)` to generalized Schur form: QR of `E`, Hessenberg-triangular reduction, then QZ.
 fn schur(a: &[f64], e: &[f64], n: usize) -> Result<(Schur, Vec<(c64, c64)>), String> {
     let mut workspace = MemBuffer::try_new(StackReq::any_of(&[
         generalized_hessenberg_scratch::<c64>(n, auto!(c64)),
-        hessenberg_to_qz_scratch::<c64>(n, Par::Seq, auto!(c64)),
+        hessenberg_to_qz_scratch::<c64>(n, Par::Seq, single_shift()),
     ]))
     .map_err(|_| "QZ workspace allocation refused; use a smaller dense pencil or more memory")?;
     let mass = Mat::from_fn(n, n, |i, j| c64::new(e[i * n + j], 0.0)).qr();
@@ -171,12 +181,84 @@ fn schur(a: &[f64], e: &[f64], n: usize) -> Result<(Schur, Vec<(c64, c64)>), Str
         beta.col_mut(0),
         ComputeEigenvectors::Yes,
         Par::Seq,
-        auto!(c64),
+        single_shift(),
         MemStack::new(&mut workspace),
     );
     form.q = q;
     let pairs = (0..n).map(|k| (alpha[(k, 0)], beta[(k, 0)])).collect();
     Ok((form, pairs))
+}
+
+/// The generalized Schur form of a pencil admitted as finite, square and regular, with its eigenvalues; both empty for
+/// `n = 0`.
+fn regular_schur(a: &[f64], e: &[f64], n: usize) -> Result<(Schur, Vec<(c64, c64)>), String> {
+    if n.checked_mul(n) != Some(a.len())
+        || a.len() != e.len()
+        || a.iter().chain(e).any(|x| !x.is_finite())
+    {
+        return Err("QZ requires two finite square matrices of the same declared dimension".into());
+    }
+    if n == 0 {
+        let none = Mat::new;
+        return Ok((
+            Schur {
+                s: none(),
+                t: none(),
+                q: none(),
+                z: none(),
+            },
+            Vec::new(),
+        ));
+    }
+    let frobenius = |m: &[f64]| m.iter().map(|x| x * x).sum::<f64>().sqrt();
+    #[allow(clippy::cast_precision_loss)] // a dimension far below 2^52
+    let rounding = f64::EPSILON * n as f64;
+    let (a_level, e_level) = (rounding * frobenius(a), rounding * frobenius(e));
+    let (form, pairs) = schur(a, e, n)?;
+    if let Some(mode) = pairs
+        .iter()
+        .position(|pair| pair.0.norm() <= a_level && pair.1.norm() <= e_level)
+    {
+        return Err(format!(
+            "QZ mode {mode} is indeterminate (alpha and beta both at rounding level): the descriptor \
+             pencil is singular, det(sE - A) vanishes for every s; remove the redundant equation or \
+             variable so the pencil is regular"
+        ));
+    }
+    Ok((form, pairs))
+}
+
+/// One homogeneous eigenvalue `(alpha, beta)`, each `[real, imaginary]`; the eigenvalue is `alpha / beta`.
+pub type HomogeneousPair = ([f64; 2], [f64; 2]);
+
+/// The homogeneous eigenvalues of the row-major, real square matrices `A` and `E`, in QZ order, without the
+/// back-substitution of any vector: for a sweep that reads only the spectrum. The reduction and its refusals are those
+/// of [`generalized_modes`]; it still accumulates its transformations, because faer 0.24's reduction without them
+/// returns `alpha = beta = 0` on regular pencils it otherwise solves (a 64-dof rotor beam).
+///
+/// # Errors
+/// As [`generalized_modes`], vectors aside.
+pub fn generalized_eigenvalues(
+    a: &[f64],
+    e: &[f64],
+    n: usize,
+) -> Result<Vec<HomogeneousPair>, String> {
+    let (_, pairs) = regular_schur(a, e, n)?;
+    pairs
+        .into_iter()
+        .enumerate()
+        .map(|(mode, (alpha, beta))| {
+            if alpha.is_finite() && beta.is_finite() {
+                Ok((packed(alpha), packed(beta)))
+            } else {
+                Err(nonfinite(mode))
+            }
+        })
+        .collect()
+}
+
+fn nonfinite(mode: usize) -> String {
+    format!("QZ mode {mode} has nonfinite coefficients or vectors; rescale the descriptor pencil")
 }
 
 /// Compute paired left and right modes of row-major, real square matrices `A` and `E`.
@@ -189,39 +271,28 @@ fn schur(a: &[f64], e: &[f64], n: usize) -> Result<(Schur, Vec<(c64, c64)>), Str
 /// (`det(sE - A)` identically zero, seen as a mode with `alpha` and `beta` both at rounding level of
 /// `A` and `E`), or nonfinite coefficients or vectors.
 pub fn generalized_modes(a: &[f64], e: &[f64], n: usize) -> Result<Vec<PencilMode>, String> {
-    if n.checked_mul(n) != Some(a.len())
-        || a.len() != e.len()
-        || a.iter().chain(e).any(|x| !x.is_finite())
-    {
-        return Err("QZ requires two finite square matrices of the same declared dimension".into());
-    }
-    if n == 0 {
-        return Ok(Vec::new());
-    }
-    let frobenius = |m: &[f64]| m.iter().map(|x| x * x).sum::<f64>().sqrt();
-    #[allow(clippy::cast_precision_loss)] // a dimension far below 2^52
-    let rounding = f64::EPSILON * n as f64;
-    let (a_level, e_level) = (rounding * frobenius(a), rounding * frobenius(e));
-    let (form, pairs) = schur(a, e, n)?;
+    let (form, pairs) = regular_schur(a, e, n)?;
     pairs
         .into_iter()
         .enumerate()
         .map(|(mode, pair)| {
-            if pair.0.norm() <= a_level && pair.1.norm() <= e_level {
-                return Err(format!(
-                    "QZ mode {mode} is indeterminate (alpha and beta both at rounding level): the descriptor \
-                     pencil is singular, det(sE - A) vanishes for every s; remove the redundant equation or \
-                     variable so the pencil is regular"
-                ));
-            }
             let (alpha, beta) = (packed(pair.0), packed(pair.1));
             let (left, right) = (form.left(pair, mode), form.right(pair, mode));
-            if [alpha, beta].iter().chain(&left).chain(&right).flatten().any(|x| !x.is_finite()) {
-                return Err(format!(
-                    "QZ mode {mode} has nonfinite coefficients or vectors; rescale the descriptor pencil"
-                ));
+            if [alpha, beta]
+                .iter()
+                .chain(&left)
+                .chain(&right)
+                .flatten()
+                .any(|x| !x.is_finite())
+            {
+                return Err(nonfinite(mode));
             }
-            Ok(PencilMode { alpha, beta, left, right })
+            Ok(PencilMode {
+                alpha,
+                beta,
+                left,
+                right,
+            })
         })
         .collect()
 }

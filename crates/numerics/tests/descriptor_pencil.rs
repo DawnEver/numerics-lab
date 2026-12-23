@@ -1,5 +1,5 @@
 use faer::c64;
-use numerics::dense::pencil::{generalized_modes, PencilMode};
+use numerics::dense::pencil::{generalized_eigenvalues, generalized_modes, PencilMode};
 
 fn complex([re, im]: [f64; 2]) -> c64 {
     c64::new(re, im)
@@ -197,4 +197,188 @@ fn a_singular_pencil_is_refused_by_name() {
     let e = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
     let why = generalized_modes(&a, &e, 3).unwrap_err();
     assert!(why.contains("singular"), "{why}");
+}
+
+/// Two identical decoupled oscillators (an isotropic rotor's whirl pair): every eigenvalue is exactly double, which
+/// faer's triangular back-solve turns into nonfinite vectors; each double pair gets independent null vectors.
+#[test]
+fn an_exactly_repeated_eigenvalue_gets_independent_finite_vectors() {
+    let n = 4;
+    let (k, m) = (4.0e4, 4.0);
+    let mut a = vec![0.0; n * n];
+    let mut e = vec![0.0; n * n];
+    for i in 0..2 {
+        a[i * n + 2 + i] = 1.0;
+        a[(2 + i) * n + i] = -k;
+        e[i * n + i] = 1.0;
+        e[(2 + i) * n + 2 + i] = m;
+    }
+    let modes = generalized_modes(&a, &e, n).unwrap();
+    assert_eq!(modes.len(), 4);
+    let exact = (k / m).sqrt();
+    for mode in &modes {
+        let (alpha, beta) = (complex(mode.alpha), complex(mode.beta));
+        let s = alpha / beta;
+        assert!(
+            s.re.abs() <= 1e-9 * exact && (s.im.abs() - exact).abs() <= 1e-12 * exact,
+            "{s:?}"
+        );
+        for i in 0..n {
+            let (mut right, mut left) = (c64::new(0.0, 0.0), c64::new(0.0, 0.0));
+            for j in 0..n {
+                right += (beta * a[i * n + j] - alpha * e[i * n + j]) * complex(mode.right[j]);
+                left += complex(mode.left[j]).conj() * (beta * a[j * n + i] - alpha * e[j * n + i]);
+            }
+            assert!(
+                right.norm() < 1e-10 && left.norm() < 1e-10,
+                "residuals {right:?} {left:?}"
+            );
+        }
+    }
+    // The two modes at +j omega span a two-dimensional right eigenspace.
+    let upper: Vec<&PencilMode> = modes
+        .iter()
+        .filter(|mode| (complex(mode.alpha) / complex(mode.beta)).im > 0.0)
+        .collect();
+    assert_eq!(upper.len(), 2);
+    let overlap: c64 = (0..n)
+        .map(|i| complex(upper[0].right[i]).conj() * complex(upper[1].right[i]))
+        .sum();
+    let norms: f64 = upper
+        .iter()
+        .map(|mode| {
+            mode.right
+                .iter()
+                .map(|&v| complex(v).norm_sqr())
+                .sum::<f64>()
+                .sqrt()
+        })
+        .product();
+    assert!(
+        overlap.norm() <= 1e-10 * norms,
+        "dependent vectors: {overlap:?}"
+    );
+
+    // The spectrum alone is the same QZ reduction's.
+    let mut spectrum: Vec<f64> = generalized_eigenvalues(&a, &e, n)
+        .unwrap()
+        .into_iter()
+        .map(|(alpha, beta)| (complex(alpha) / complex(beta)).im)
+        .collect();
+    spectrum.sort_by(f64::total_cmp);
+    for (value, expected) in spectrum.iter().zip([-exact, -exact, exact, exact]) {
+        assert!((value - expected).abs() <= 1e-12 * exact, "{spectrum:?}");
+    }
+}
+
+/// A 5-inertia free-free torsional chain (stiffness `k`), each inertia tied to a carrier (`kc`), with one algebraic
+/// output `y = x_0` making `E` singular: one infinite mode (`beta = 0`) beside the five finite
+/// `omega^2 = 4 sin^2(m pi / 10) k / J + kc / J`, which the spectrum-only sweep reports without refusing.
+#[test]
+fn eigenvalues_report_an_infinite_mode_beside_the_exact_chain_spectrum() {
+    let (k, kc, inertia, n) = (3.0e4, 5.0e2, 0.2, 6);
+    let mut a = vec![0.0; n * n];
+    let mut e = vec![0.0; n * n];
+    for i in 0..5 {
+        let links = if i == 0 || i == 4 { 1.0 } else { 2.0 };
+        a[i * n + i] = links * k + kc;
+        if i + 1 < 5 {
+            a[i * n + i + 1] = -k;
+            a[(i + 1) * n + i] = -k;
+        }
+        e[i * n + i] = inertia;
+    }
+    a[5 * n + 5] = 1.0;
+    a[5 * n] = -1.0;
+    let pairs = generalized_eigenvalues(&a, &e, n).unwrap();
+    let infinite = pairs.iter().filter(|(_, beta)| beta == &[0.0, 0.0]).count();
+    assert_eq!(infinite, 1, "{pairs:?}");
+    let mut finite: Vec<f64> = pairs
+        .iter()
+        .filter(|(_, beta)| beta != &[0.0, 0.0])
+        .map(|&(alpha, beta)| {
+            let value = complex(alpha) / complex(beta);
+            assert!(value.im.abs() <= 1e-9 * value.norm(), "{value:?}");
+            value.re
+        })
+        .collect();
+    finite.sort_by(f64::total_cmp);
+    let exact: Vec<f64> = (0..5)
+        .map(|m| {
+            4.0 * (m as f64 * std::f64::consts::PI / 10.0).sin().powi(2) * k / inertia
+                + kc / inertia
+        })
+        .collect();
+    assert_eq!(finite.len(), 5);
+    for (value, expected) in finite.iter().zip(&exact) {
+        assert!(
+            (value - expected).abs() <= 1e-10 * exact[4],
+            "{finite:?} vs {exact:?}"
+        );
+    }
+}
+
+/// The first-order pencil of an isotropic Euler-Bernoulli rotor beam: `elements` equal elements in two identical
+/// lateral planes on end springs `k_bearing`, so every eigenvalue is exactly double. States `(q, q')`, row-major.
+fn rotor_beam(elements: usize, k_bearing: f64) -> (Vec<f64>, Vec<f64>, usize) {
+    let dofs = 2 * (elements + 1);
+    let (l, ei, rho_a) = (0.1_f64, 2.0e4, 15.0);
+    let k = [
+        [12.0, 6.0 * l, -12.0, 6.0 * l],
+        [6.0 * l, 4.0 * l * l, -6.0 * l, 2.0 * l * l],
+        [-12.0, -6.0 * l, 12.0, -6.0 * l],
+        [6.0 * l, 2.0 * l * l, -6.0 * l, 4.0 * l * l],
+    ];
+    let m = [
+        [156.0, 22.0 * l, 54.0, -13.0 * l],
+        [22.0 * l, 4.0 * l * l, 13.0 * l, -3.0 * l * l],
+        [54.0, 13.0 * l, 156.0, -22.0 * l],
+        [-13.0 * l, -3.0 * l * l, -22.0 * l, 4.0 * l * l],
+    ];
+    let half = 2 * dofs;
+    let n = 2 * half;
+    let (mut a, mut e) = (vec![0.0; n * n], vec![0.0; n * n]);
+    for i in 0..half {
+        a[i * n + half + i] = 1.0;
+        e[i * n + i] = 1.0;
+    }
+    for plane in 0..2 {
+        let at = plane * dofs;
+        for element in 0..elements {
+            for r in 0..4 {
+                for c in 0..4 {
+                    let (i, j) = (at + 2 * element + r, at + 2 * element + c);
+                    a[(half + i) * n + j] -= k[r][c] * ei / l.powi(3);
+                    e[(half + i) * n + half + j] += m[r][c] * rho_a * l / 420.0;
+                }
+            }
+        }
+        for end in [at, at + dofs - 2] {
+            a[(half + end) * n + end] -= k_bearing;
+        }
+    }
+    (a, e, n)
+}
+
+/// From n = 75 faer's default QZ runs multishift sweeps with aggressive early deflation, which do not return on such a
+/// pencil; the reduction holds them off.
+#[test]
+fn a_large_pencil_of_exactly_double_eigenvalues_converges() {
+    let (a, e, n) = rotor_beam(12, 1.0e6);
+    assert_eq!(n, 104);
+    let pairs = generalized_eigenvalues(&a, &e, n).unwrap();
+    let mut whirl: Vec<f64> = pairs
+        .iter()
+        .map(|&(alpha, beta)| (complex(alpha) / complex(beta)).im)
+        .filter(|w| *w > 0.0)
+        .collect();
+    whirl.sort_by(f64::total_cmp);
+    assert_eq!(whirl.len(), n / 2);
+    let largest = whirl[whirl.len() - 1];
+    for pair in whirl.chunks_exact(2) {
+        assert!((pair[1] - pair[0]).abs() <= 1e-9 * largest, "{pair:?}");
+    }
+    for mode in &generalized_modes(&a, &e, n).unwrap() {
+        check_residuals(mode, &a, &e);
+    }
 }
