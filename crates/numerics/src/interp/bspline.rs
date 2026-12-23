@@ -84,6 +84,29 @@ impl KnotInsertion {
             .collect())
     }
 
+    /// Apply this knot insertion to row-major control rows of `width` entries (homogeneous or not).
+    ///
+    /// # Errors
+    /// [`BSplineError::Invalid`] if `controls` is not one row per pre-insertion basis function.
+    pub fn apply_rows(&self, controls: &[f64], width: usize) -> Result<Vec<f64>, BSplineError> {
+        let expected = self.weights.len().saturating_sub(1);
+        if width == 0 || expected.checked_mul(width) != Some(controls.len()) {
+            return Err(BSplineError::Invalid(format!(
+                "knot insertion expects {expected} control rows of width {width}, got {} entries",
+                controls.len()
+            )));
+        }
+        Ok(self
+            .weights
+            .iter()
+            .flat_map(|&(left, right, alpha)| {
+                (0..width).map(move |d| {
+                    (1.0 - alpha) * controls[left * width + d] + alpha * controls[right * width + d]
+                })
+            })
+            .collect())
+    }
+
     /// Apply this knot insertion to fixed-dimension control points `[f64; D]`.
     ///
     /// # Errors
@@ -575,6 +598,44 @@ impl BSplineBasis {
             },
         ))
     }
+}
+
+/// The clamped knot vector of a field of `degree` on the breaks of a geometry's `source` knots of `source_degree`:
+/// every interior break keeps the geometry's continuity, its multiplicity raised or lowered with the degree and held
+/// within `1..=degree`.
+///
+/// # Errors
+/// [`BSplineError::Invalid`] for an empty, unordered or non-finite `source`, or one of zero length.
+#[allow(clippy::float_cmp)] // knot multiplicity is exact knot equality
+pub fn field_knots(
+    source: &[f64],
+    source_degree: usize,
+    degree: usize,
+) -> Result<Vec<f64>, BSplineError> {
+    let invalid = |why: &str| BSplineError::Invalid(why.into());
+    let (&lo, &hi) = source
+        .first()
+        .zip(source.last())
+        .ok_or_else(|| invalid("field knots need a source interval"))?;
+    if lo >= hi || source.iter().any(|x| !x.is_finite()) || source.windows(2).any(|w| w[0] > w[1]) {
+        return Err(invalid("field knots need a finite ordered source interval"));
+    }
+    let end = degree
+        .checked_add(1)
+        .ok_or_else(|| invalid("field degree is too large"))?;
+    let mut out = vec![lo; end];
+    for run in source.chunk_by(|a, b| a == b) {
+        if run[0] > lo && run[0] < hi {
+            let count = if degree >= source_degree {
+                run.len().saturating_add(degree - source_degree)
+            } else {
+                run.len().saturating_sub(source_degree - degree)
+            };
+            out.extend(std::iter::repeat_n(run[0], count.max(1).min(degree)));
+        }
+    }
+    out.extend(std::iter::repeat_n(hi, end));
+    Ok(out)
 }
 
 /// Binary search for the knot span `i` with `knots[i] <= u < knots[i + 1]` (Piegl & Tiller A2.1).
