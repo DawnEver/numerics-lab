@@ -34,13 +34,16 @@
 
 pub mod amg;
 pub mod arithmetic;
+pub mod bordered_schur;
 pub mod condense;
 pub mod congruence;
 pub mod constrained;
 pub mod direct;
 pub mod harmonic;
 pub mod hmatrix;
+pub mod gram;
 pub mod krylov;
+pub mod least_squares;
 pub mod nnls;
 pub mod precond;
 pub mod refine;
