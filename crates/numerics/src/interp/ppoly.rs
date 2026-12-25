@@ -3,8 +3,8 @@
 //!
 //! Interval `i` holds `p_i(x) = sum_k c[i][k] (x - x_i)^(order-1-k)` (highest power first, scipy's
 //! layout). Built from the ONE PCHIP slope rule ([`super::pchip_slopes`]) with scipy
-//! `CubicHermiteSpline`'s coefficient formula, or from straight segments. Pure numerics: no unit,
-//! no material.
+//! `CubicHermiteSpline`'s coefficient formula, from the natural cubic spline's curvatures, or from
+//! straight segments. Pure numerics: no unit, no material.
 
 use super::pchip_slopes;
 
@@ -26,6 +26,37 @@ impl PiecewisePoly {
                 let slope = (y[i + 1] - y[i]) / dx;
                 let t = (m[i] + m[i + 1] - 2.0 * slope) / dx;
                 vec![t / dx, (slope - m[i]) / dx - t, m[i], y[i]]
+            })
+            .collect();
+        Self { x: x.to_vec(), c }
+    }
+
+    /// The natural cubic spline through `(x, y)`: two continuous derivatives, zero curvature at both
+    /// ends, as scipy's `CubicSpline(x, y, bc_type="natural")`. It is no shape-preserving curve: it
+    /// may overshoot the samples ([`Self::pchip`] does not). Two samples give the straight segment.
+    #[must_use]
+    pub fn natural_cubic(x: &[f64], y: &[f64]) -> Self {
+        let n = x.len();
+        let step: Vec<f64> = x.windows(2).map(|p| p[1] - p[0]).collect();
+        let secant: Vec<f64> = (0..n - 1).map(|i| (y[i + 1] - y[i]) / step[i]).collect();
+        // Curvature m of the knots: h_{i-1} m_{i-1} + 2 (h_{i-1} + h_i) m_i + h_i m_{i+1} =
+        // 6 (s_i - s_{i-1}), m_0 = m_{n-1} = 0. Strictly diagonally dominant, so elimination
+        // without pivoting is stable.
+        let mut m = vec![0.0; n];
+        let mut upper = vec![0.0; n];
+        for i in 1..n - 1 {
+            let pivot = 2.0 * (step[i - 1] + step[i]) - step[i - 1] * upper[i - 1];
+            upper[i] = step[i] / pivot;
+            m[i] = (6.0 * (secant[i] - secant[i - 1]) - step[i - 1] * m[i - 1]) / pivot;
+        }
+        m[n - 1] = 0.0;
+        for i in (1..n - 1).rev() {
+            m[i] -= upper[i] * m[i + 1];
+        }
+        let c = (0..n - 1)
+            .map(|i| {
+                let slope = secant[i] - step[i] * (2.0 * m[i] + m[i + 1]) / 6.0;
+                vec![(m[i + 1] - m[i]) / (6.0 * step[i]), 0.5 * m[i], slope, y[i]]
             })
             .collect();
         Self { x: x.to_vec(), c }
@@ -154,5 +185,51 @@ mod tests {
         let l = PiecewisePoly::linear(&x, &y);
         assert_eq!(l.eval(2.0, 0), 2.25);
         assert_eq!(l.eval(2.0, 2), 0.0);
+    }
+
+    #[test]
+    fn the_natural_spline_is_scipys() {
+        // scipy 1.x: CubicSpline([0, 1, 1.5, 3, 4], [0, 2, 2.5, 7, 8], bc_type="natural")
+        let x = [0.0, 1.0, 1.5, 3.0, 4.0];
+        let y = [0.0, 2.0, 2.5, 7.0, 8.0];
+        let p = PiecewisePoly::natural_cubic(&x, &y);
+        let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-14 * b.abs().max(1.0), "{a} {b}");
+        near(p.eval(2.2, 0), 4.439_897_435_897_437);
+        near(p.eval(2.2, 1), 3.508_076_923_076_922_4);
+        near(p.antiderivative().eval(4.0, 0), 16.882_211_538_461_537);
+        for (xi, yi) in x.iter().zip(&y) {
+            near(p.eval(*xi, 0), *yi);
+        }
+    }
+
+    #[test]
+    fn the_natural_spline_has_two_continuous_derivatives_and_flat_ends() {
+        let x = [0.0, 0.3, 1.1, 1.4, 2.0];
+        let y = [1.0, -0.5, 0.7, 0.6, 2.0];
+        let p = PiecewisePoly::natural_cubic(&x, &y);
+        for i in 1..x.len() - 1 {
+            let (h, c) = (x[i] - x[i - 1], &p.c[i - 1]);
+            let from_left = [
+                (3.0 * c[0] * h + 2.0 * c[1]) * h + c[2],
+                6.0 * c[0] * h + 2.0 * c[1],
+            ];
+            for (nu, left) in from_left.into_iter().enumerate() {
+                assert!((p.eval(x[i], nu + 1) - left).abs() < 1e-12, "knot {i}");
+            }
+        }
+        assert_eq!(p.eval(0.0, 2), 0.0);
+        assert!(p.eval(2.0, 2).abs() < 1e-12);
+    }
+
+    #[test]
+    fn the_natural_spline_of_a_line_is_the_line_and_two_samples_are_a_segment() {
+        let x = [0.0, 0.7, 1.0, 4.0];
+        let y = x.map(|v| 3.0 * v - 1.0);
+        let line = PiecewisePoly::natural_cubic(&x, &y);
+        let pair = PiecewisePoly::natural_cubic(&[1.0, 3.0], &[2.0, 6.0]);
+        for q in [0.0, 0.35, 0.9, 2.5, 4.0] {
+            assert!((line.eval(q, 0) - (3.0 * q - 1.0)).abs() < 1e-14);
+            assert!((pair.eval(q, 0) - 2.0 * q).abs() < 1e-14);
+        }
     }
 }
