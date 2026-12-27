@@ -45,6 +45,7 @@ mod picard;
 mod quasi;
 pub mod roots;
 pub mod secant;
+mod stagnation;
 pub mod trust_region;
 
 pub use budget::{with_time_budget, TimeBudgetedSystem, BUDGETED_CALLS};
@@ -63,6 +64,7 @@ pub use newton::{
 };
 pub use picard::{CoefficientDampedPicardStrategy, DampedPicardStrategy, PicardStrategy};
 pub use quasi::{AndersonStrategy, BfgsStrategy, BroydenStrategy, LbfgsStrategy};
+pub use stagnation::{relative_residual, unmet_at_stagnation};
 
 // -- The damped-Picard parameters, moved verbatim from `mec/_sparse.py` -----------------------
 
