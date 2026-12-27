@@ -6,6 +6,10 @@
 //! homogeneous eigenvalue whose shifted diagonal vanishes exactly -- the two algebraic modes of an RC
 //! descriptor, or `A = 2I`, `E = I` -- comes back as `NaN` vectors. Here such a diagonal is replaced by the
 //! floor, as LAPACK `ztgevc` does.
+//!
+//! The reduction is backward stable against the whole matrices, not against each entry, so a pencil whose rows are in
+//! different units loses the small ones: the identity rows of `[[0, I], [-K, -C]]` beside a stiffness of 1e9. The pencil
+//! is therefore balanced first ([`Balance`]), as Lemonnier and Van Dooren (2006) do, and its unknown rescaled with it.
 
 use faer::dyn_stack::{MemBuffer, MemStack, StackReq};
 use faer::linalg::gevd::gen_hessenberg::{generalized_hessenberg, generalized_hessenberg_scratch};
@@ -60,7 +64,8 @@ fn keep_finite(vector: &mut [c64], component: usize) {
     }
 }
 
-/// The generalized Schur form `(S, T)` of a pencil, with `A = Q S Zᴴ` and `E = Q T Zᴴ`.
+/// The generalized Schur form `(S, T)` of a balanced pencil, `L A R = Q S Zᴴ` and `L E R = Q T Zᴴ`, its bases handed on
+/// as `L Q` and `R Z`, which carry a Schur vector to the pencil as given.
 struct Schur {
     s: Mat<c64>,
     t: Mat<c64>,
@@ -128,6 +133,83 @@ fn unit(basis: MatRef<'_, c64>, schur: &[c64]) -> Vec<[f64; 2]> {
         .collect();
     let size = mapped.iter().map(c64::norm_sqr).sum::<f64>().sqrt();
     mapped.into_iter().map(|c| packed(c / size)).collect()
+}
+
+/// The passes over rows, columns and the unknown that [`Balance::of`] makes at most.
+const BALANCE_PASSES: usize = 32;
+
+/// The diagonal scalings `L`, `R` and the unknown's unit `u` that make the rows and columns of `|L A R|^2 + |u L E R|^2`
+/// alike in size and its two terms too. All are powers of two, so scaling rounds nothing: the pencil `(L A R, u L E R)`
+/// has the eigenvalues over `u`, the right vectors `R^-1 x` and the left ones `L^-1 w`.
+struct Balance {
+    left: Vec<f64>,
+    right: Vec<f64>,
+    unit: f64,
+}
+
+impl Balance {
+    fn of(a: &[f64], e: &[f64], n: usize) -> Self {
+        let mut balance = Self {
+            left: vec![1.0; n],
+            right: vec![1.0; n],
+            unit: 1.0,
+        };
+        for _ in 0..BALANCE_PASSES {
+            let mut settled = true;
+            for by_row in [true, false] {
+                let mut sums = vec![0.0_f64; n];
+                let mut terms = [0.0_f64; 2];
+                for i in 0..n {
+                    for j in 0..n {
+                        let scale = balance.left[i] * balance.right[j];
+                        let of_a = (scale * a[i * n + j]).powi(2);
+                        let of_e = (scale * balance.unit * e[i * n + j]).powi(2);
+                        sums[if by_row { i } else { j }] += of_a + of_e;
+                        terms = [terms[0] + of_a, terms[1] + of_e];
+                    }
+                }
+                let scales = if by_row {
+                    &mut balance.left
+                } else {
+                    &mut balance.right
+                };
+                for (scale, sum) in scales.iter_mut().zip(sums) {
+                    settled &= rescale(scale, sum, 1.0);
+                }
+                settled &= rescale(&mut balance.unit, terms[1], terms[0]);
+            }
+            if settled {
+                break;
+            }
+        }
+        balance
+    }
+
+    /// `(L A R, u L E R)`.
+    fn apply(&self, a: &[f64], e: &[f64]) -> (Vec<f64>, Vec<f64>) {
+        let n = self.left.len();
+        let scaled = |m: &[f64], unit: f64| {
+            (m.iter().enumerate())
+                .map(|(at, value)| value * self.left[at / n] * self.right[at % n] * unit)
+                .collect()
+        };
+        (scaled(a, 1.0), scaled(e, self.unit))
+    }
+}
+
+/// Multiplies `scale` by the power of two nearest `sqrt(target / sum)`, unless either is zero or the change is within
+/// a factor of two; whether it was left alone.
+fn rescale(scale: &mut f64, sum: f64, target: f64) -> bool {
+    let factor = (0.5 * (target / sum).log2()).round();
+    if !factor.is_finite() || factor.abs() < 1.0 {
+        return true;
+    }
+    let next = *scale * factor.exp2();
+    if !next.is_normal() {
+        return true;
+    }
+    *scale = next;
+    false
 }
 
 /// faer 0.24's QZ with its multishift sweeps and aggressive early deflation held off: from its blocking threshold
@@ -210,11 +292,13 @@ fn regular_schur(a: &[f64], e: &[f64], n: usize) -> Result<(Schur, Vec<(c64, c64
             Vec::new(),
         ));
     }
+    let balance = Balance::of(a, e, n);
+    let (a, e) = &balance.apply(a, e);
     let frobenius = |m: &[f64]| m.iter().map(|x| x * x).sum::<f64>().sqrt();
     #[allow(clippy::cast_precision_loss)] // a dimension far below 2^52
     let rounding = f64::EPSILON * n as f64;
     let (a_level, e_level) = (rounding * frobenius(a), rounding * frobenius(e));
-    let (form, pairs) = schur(a, e, n)?;
+    let (mut form, mut pairs) = schur(a, e, n)?;
     if let Some(mode) = pairs
         .iter()
         .position(|pair| pair.0.norm() <= a_level && pair.1.norm() <= e_level)
@@ -224,6 +308,22 @@ fn regular_schur(a: &[f64], e: &[f64], n: usize) -> Result<(Schur, Vec<(c64, c64
              pencil is singular, det(sE - A) vanishes for every s; remove the redundant equation or \
              variable so the pencil is regular"
         ));
+    }
+    // Back to the pencil as given: `s = u s'`, and each basis mapped by its side's scaling.
+    for (_, beta) in &mut pairs {
+        *beta /= balance.unit;
+    }
+    for column in form.t.col_iter_mut() {
+        for value in column.iter_mut() {
+            *value /= balance.unit;
+        }
+    }
+    for (basis, scales) in [(&mut form.q, &balance.left), (&mut form.z, &balance.right)] {
+        for (i, scale) in scales.iter().enumerate() {
+            for value in basis.row_mut(i).iter_mut() {
+                *value *= *scale;
+            }
+        }
     }
     Ok((form, pairs))
 }
