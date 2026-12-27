@@ -386,6 +386,7 @@ fn a_large_pencil_of_exactly_double_eigenvalues_converges() {
 /// A steel shaft of 50 mm and 1 m between two pins, as `N` cubic beam elements with their consistent mass: the row-major
 /// stiffness and mass on its free unknowns, first the deflections of the inner nodes, then every node's slope. Its modes
 /// are `w = W sin(j phi)`, `slope = S cos(j phi)` with `phi = pi k / N`, so mode `k` solves a 2x2 pencil in `W` and `S`.
+#[allow(clippy::cast_precision_loss)] // node and mode numbers
 fn pinned_beam<const N: usize>() -> (Vec<f64>, Vec<f64>, usize, impl Fn(usize) -> f64) {
     let (bending, line_mass, l) = (6.4427e4, 15.41, 1.0 / N as f64);
     let (ks, ms) = (bending / l.powi(3), line_mass * l / 420.0);
