@@ -10,6 +10,7 @@ use crate::sparse::Csr;
 use super::{
     convergence::{Judge, Shown},
     energy_error_pct, increment_ratio, local_change, newton_linear_tolerance, norm,
+    stagnation::rounding_floor,
     DampedPicardStrategy, Ending, Factor, IterationResult, IterationStrategy, Judged,
     NonlinearError, NonlinearSystem, Reading, ResultOf, SolveOptions, StateOf, StopReference,
     StopRule,
@@ -359,6 +360,7 @@ impl NewtonStrategy {
                     value: r_norm,
                     bar: rtol / 100.0,
                 }),
+                floor: None,
             });
         }
         let mut last_energy = Some(state.total_energy);
@@ -454,6 +456,11 @@ impl NewtonStrategy {
                 local,
                 linear: system.is_linear(),
             });
+            if judge.may_rest_on_floor() {
+                if let Some(floor) = rounding_floor(system, &x, &next_state)? {
+                    judge.rest_on_floor(r_norm / reference, floor / reference);
+                }
+            }
             system.on_iteration(i, &state, start_err, lam, increment);
             state = next_state;
             start_err = err;
@@ -938,6 +945,7 @@ impl<S: NonlinearSystem> IterationStrategy<S> for ContinuationStrategy<S> {
             iterations: result.iterations,
             ending: result.ending,
             last: result.last,
+            floor: result.floor,
         })
     }
 }

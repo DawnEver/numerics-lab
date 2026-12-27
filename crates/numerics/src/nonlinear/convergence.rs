@@ -261,9 +261,14 @@ pub enum Ending {
     BarMet,
     /// The system is linear ([`super::NonlinearSystem::is_linear`]): one solve is its answer, whatever the bar reads.
     LinearSolve,
-    /// The energy has settled and the step no longer shrinks, above the bar ([`StagnationWatch`]). At a rounding floor
-    /// this is the best the arithmetic gives; a slow creep far from the solution looks the same from inside the loop.
-    /// Only the caller knows which: [`IterationResult::last`] says how far above the bar the solve stands.
+    /// The bar is not met and cannot be: the residual is no more than the rounding of the equation's own terms, so no
+    /// step brings it lower. Asked only of a step that missed its bar, and only where the equation states its
+    /// operator's norm ([`super::NonlinearSystem::operator_norm`]). The answer is a root, and its residual may stand
+    /// ABOVE the bar, by up to [`IterationResult::floor`] over the bar: [`IterationResult::last`] carries the residual.
+    RoundingFloor,
+    /// The energy has settled and the step no longer shrinks, above the bar ([`StagnationWatch`]): a slow creep, or the
+    /// rounding floor of an equation that states no operator norm or of a loop judged by its energy. Only the caller
+    /// knows which: [`IterationResult::last`] says how far above the bar the solve stands.
     Stagnated,
     /// [`super::SolveOptions::max_iter`] steps ran and none met the bar.
     StepLimit,
@@ -272,10 +277,11 @@ pub enum Ending {
 }
 
 impl Ending {
-    /// Whether the answer is a solution by the strategy's own rule: the bar met, or a linear system solved.
+    /// Whether the answer is a solution by the strategy's own rule: the bar met, a linear system solved, or a residual
+    /// at its rounding floor.
     #[must_use]
     pub fn converged(self) -> bool {
-        matches!(self, Self::BarMet | Self::LinearSolve)
+        matches!(self, Self::BarMet | Self::LinearSolve | Self::RoundingFloor)
     }
 
     /// Whether the loop ended by its own judgment, before its step limit.
@@ -290,6 +296,7 @@ impl fmt::Display for Ending {
         f.write_str(match self {
             Self::BarMet => "met its bar",
             Self::LinearSolve => "solved a linear system once",
+            Self::RoundingFloor => "reached its rounding floor",
             Self::Stagnated => "stagnated above its bar",
             Self::StepLimit => "ran into its step limit",
             Self::Unjudged => "judged no step",
@@ -389,6 +396,9 @@ pub(crate) struct Judge {
     watch: StagnationWatch,
     ending: Option<Ending>,
     last: Option<Reading>,
+    floor: Option<f64>,
+    /// Whether nothing but the bar held the last step back: its drift and its local fields had settled.
+    resting: bool,
 }
 
 impl Judge {
@@ -398,6 +408,8 @@ impl Judge {
             watch: StagnationWatch::new(rtol_energy_pct),
             ending: None,
             last: None,
+            floor: None,
+            resting: false,
         }
     }
 
@@ -440,6 +452,7 @@ impl Judge {
         // Beside the bar, never instead of it: the watch sees only the steps the bar refused.
         let still = settled && !met && self.watch.observe(shown.energy_pct, shown.increment);
         let local_met = local.as_ref().is_none_or(Reading::met);
+        self.resting = settled && local_met;
         self.ending = match (met && local_met, still && local_met) {
             (true, _) => Some(Ending::BarMet),
             _ if shown.linear => Some(Ending::LinearSolve),
@@ -451,6 +464,24 @@ impl Judge {
             .chain(rule)
             .chain(local)
             .max_by(|a, b| a.excess().total_cmp(&b.excess()));
+    }
+
+    /// Whether the last step's residual is worth asking for its rounding floor: the bar missed, all else at rest.
+    pub fn may_rest_on_floor(&self) -> bool {
+        self.resting && !self.ending.is_some_and(Ending::converged)
+    }
+
+    /// End the loop where the last step's relative `residual` is no more than its rounding `floor`, relative as well.
+    pub fn rest_on_floor(&mut self, residual: f64, floor: f64) {
+        if residual <= floor {
+            self.ending = Some(Ending::RoundingFloor);
+            self.floor = Some(floor);
+            self.last = Some(Reading {
+                judged: Judged::Residual,
+                value: residual,
+                bar: self.rtol_pct / 100.0,
+            });
+        }
     }
 
     /// The loop's result after `iterations` steps.
@@ -471,6 +502,7 @@ impl Judge {
             iterations,
             ending,
             last: self.last,
+            floor: self.floor,
         }
     }
 }

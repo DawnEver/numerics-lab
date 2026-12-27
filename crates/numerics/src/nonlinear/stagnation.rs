@@ -1,9 +1,10 @@
 //! Whether an answer whose loop stagnated is a root: its declared measure taken again, at the answer itself.
 //!
 //! A loop also ends where its energy and its steps have settled with the declared measure still above its bar
-//! ([`Ending::Stagnated`]). At the rounding floor that is the root; in a slow creep it is not, and the loop cannot tell
-//! which. [`unmet_at_stagnation`] can: it measures the residual ([`relative_residual`]) and the length of one more step
-//! at the answer, and it knows the floor wherever the equation states its operator's norm.
+//! ([`Ending::Stagnated`]). In a slow creep that is no root, and the loop cannot tell. [`unmet_at_stagnation`] can: it
+//! measures the residual ([`relative_residual`]) and the length of one more step at the answer. A loop judged by its
+//! residual has asked the rounding floor itself, after each step, and ended there by name ([`Ending::RoundingFloor`]);
+//! one judged by its energy has not, so [`unmet_at_stagnation`] asks it for that one.
 
 use super::{
     increment_ratio, norm, ConvergenceMeasure, Ending, Judged, NonlinearError, NonlinearSystem,
@@ -58,19 +59,23 @@ fn residual_at<S: NonlinearSystem>(system: &mut S, x: &[f64]) -> Result<f64, Non
     system.residual_norm(x, &state)
 }
 
-/// Whether the residual of `x` is no more than the rounding of its own terms; `false` where the equation states no
-/// operator norm, for then nobody knows.
-fn at_rounding_floor<S: NonlinearSystem>(
+/// The largest residual norm of `x` that the rounding of its own terms explains; `None` where the equation states no
+/// operator norm, or no finite one, for then nobody knows.
+///
+/// # Errors
+/// The equation's own refusal of a norm.
+pub(crate) fn rounding_floor<S: NonlinearSystem>(
     system: &mut S,
     x: &[f64],
     state: &StateOf<S>,
-) -> Result<bool, NonlinearError> {
+) -> Result<Option<f64>, NonlinearError> {
     let Some(operator) = system.operator_norm(state)? else {
-        return Ok(false);
+        return Ok(None);
     };
     let terms = operator * norm(x) + system.rhs_norm(state)?.unwrap_or(0.0);
-    let residual = system.residual_norm(x, state)?;
-    Ok(terms.is_finite() && residual <= ROUNDING_UNITS * f64::EPSILON * terms)
+    Ok(terms
+        .is_finite()
+        .then_some(ROUNDING_UNITS * f64::EPSILON * terms))
 }
 
 /// The declared measure that keeps a stagnated `result` from being a root, beside its bar; `None` where it is one, and
@@ -95,8 +100,10 @@ pub fn unmet_at_stagnation<S: NonlinearSystem>(
     let x = &result.x;
     let bar = options.rtol_energy_pct / 100.0;
     let state = system.assemble(x)?;
-    if at_rounding_floor(system, x, &state)? {
-        return Ok(None);
+    if let Some(floor) = rounding_floor(system, x, &state)? {
+        if system.residual_norm(x, &state)? <= floor {
+            return Ok(None);
+        }
     }
     let mut readings = Vec::with_capacity(2);
     if options.convergence != ConvergenceMeasure::SolutionChange {

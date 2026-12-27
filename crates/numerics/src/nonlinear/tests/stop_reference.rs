@@ -103,19 +103,49 @@ impl NonlinearSystem for ScaledSystem {
 }
 
 #[test]
-fn right_hand_side_is_the_default_and_never_queries_operator_norm() {
+fn right_hand_side_is_the_default_and_its_bar_holds_no_operator_norm() {
     assert_eq!(
         SolveOptions::default().stop_reference,
         StopReference::RightHandSide
     );
-    let mut sys = ScaledSystem::new(0.0, 1.0);
-    sys.rhs_scale = Some(1.0);
-    let res = NewtonStrategy::default()
-        .solve(&mut sys, &SolveOptions::for_strategy("newton", 40).unwrap())
-        .unwrap();
-    assert!(res.converged());
-    assert_eq!(sys.operator_norm_calls, 0);
-    assert_eq!(sys.rhs_norm_calls, 1);
+    // A stated operator norm is asked for the rounding floor alone: the bar, the steps and the answer are the same.
+    let solve = |op_scale| {
+        let mut sys = ScaledSystem::new(0.0, 1.0);
+        sys.rhs_scale = Some(1.0);
+        sys.op_scale = op_scale;
+        NewtonStrategy::default()
+            .solve(&mut sys, &SolveOptions::for_strategy("newton", 40).unwrap())
+            .unwrap()
+    };
+    let (blind, stated) = (solve(None), solve(Some(1e3)));
+    assert_eq!(blind.ending, Ending::BarMet);
+    assert_eq!(blind, stated);
+}
+
+#[test]
+fn a_slow_solve_is_not_taken_for_its_rounding_floor() {
+    // Each step takes a tenth off the error, so many steps pass far above both the bar and the floor.
+    let solve = |bar_pct: f64, max_iter: usize| {
+        let mut sys = ScaledSystem::new(0.0, 1.0);
+        sys.contraction = 0.9;
+        sys.rhs_scale = Some(1.0);
+        sys.op_scale = Some(1.0);
+        let options = SolveOptions {
+            rtol_energy_pct: bar_pct,
+            convergence: ConvergenceMeasure::Residual,
+            ..SolveOptions::new(max_iter)
+        };
+        NewtonStrategy::default().solve(&mut sys, &options).unwrap()
+    };
+    let cut = solve(1e-4, 50);
+    assert_eq!(cut.ending, Ending::StepLimit, "{}", cut.outcome());
+    let met = solve(1e-4, 1000);
+    assert_eq!(met.ending, Ending::BarMet, "{}", met.outcome());
+    assert!(met.iterations > 100, "{}", met.iterations);
+    // Below the floor it goes on until it stands on it.
+    let floor = solve(1e-298, 1000);
+    assert_eq!(floor.ending, Ending::RoundingFloor, "{}", floor.outcome());
+    assert!(floor.iterations > met.iterations && (floor.x[0] - 1.0).abs() < 1e-14);
 }
 
 #[test]
@@ -162,7 +192,8 @@ fn backward_error_unblocks_stiff_roundoff_floor_solve_that_stalls_under_right_ha
     // Modeled on a stiff magnetic solve with ||rhs|| = 0.02, ||K|| = 8e5, ||x*|| = 0.01
     // (||K|| * ||x*|| = 8e3) and an f64 roundoff residual floor of 2e-12 (~eps * ||K|| * ||x*||).
     // At rtol = 1e-12 (rtol_energy_pct = 1e-10) with max_iter = 10 (< STAGNATION_WINDOW = 25):
-    // - RightHandSide tests ||r|| / 0.02 = 1e-10 > 1e-12 -> STALLS (planted control).
+    // - RightHandSide tests ||r|| / 0.02 = 1e-10 > 1e-12 -> STALLS where no norm is stated (planted control), and ends
+    //   at the rounding floor where one is.
     // - BackwardError tests ||r|| / (8e5 * 0.01) = 2.5e-16 < 1e-12 -> CONVERGES.
     let make = || {
         let mut sys = ScaledSystem::new(0.0, 0.01);
@@ -178,10 +209,18 @@ fn backward_error_unblocks_stiff_roundoff_floor_solve_that_stalls_under_right_ha
 
     // Planted control: RightHandSide stalls on the residual floor.
     let mut ctrl = make();
+    ctrl.op_scale = None;
     let ctrl_res = NewtonStrategy::default().solve(&mut ctrl, &opts).unwrap();
     assert!(
         !ctrl_res.converged(),
         "PLANTED CONTROL: RightHandSide must stall at rtol=1e-12 when floor > rtol*||rhs||"
+    );
+    let floored = NewtonStrategy::default().solve(&mut make(), &opts).unwrap();
+    assert_eq!(
+        floored.ending,
+        Ending::RoundingFloor,
+        "{}",
+        floored.outcome()
     );
 
     // BackwardError converges cleanly across Newton, NewtonLineSearch, HeldFactor, and TimeBudgetedSystem.
