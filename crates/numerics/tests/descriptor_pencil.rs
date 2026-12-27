@@ -382,3 +382,98 @@ fn a_large_pencil_of_exactly_double_eigenvalues_converges() {
         check_residuals(mode, &a, &e);
     }
 }
+
+/// A steel shaft of 50 mm and 1 m between two pins, as `N` cubic beam elements with their consistent mass: the row-major
+/// stiffness and mass on its free unknowns, first the deflections of the inner nodes, then every node's slope. Its modes
+/// are `w = W sin(j phi)`, `slope = S cos(j phi)` with `phi = pi k / N`, so mode `k` solves a 2x2 pencil in `W` and `S`.
+fn pinned_beam<const N: usize>() -> (Vec<f64>, Vec<f64>, usize, impl Fn(usize) -> f64) {
+    let (bending, line_mass, l) = (6.4427e4, 15.41, 1.0 / N as f64);
+    let (ks, ms) = (bending / l.powi(3), line_mass * l / 420.0);
+    let ke = [
+        [12.0, 6.0 * l, -12.0, 6.0 * l],
+        [6.0 * l, 4.0 * l * l, -6.0 * l, 2.0 * l * l],
+        [-12.0, -6.0 * l, 12.0, -6.0 * l],
+        [6.0 * l, 2.0 * l * l, -6.0 * l, 4.0 * l * l],
+    ];
+    let me = [
+        [156.0, 22.0 * l, 54.0, -13.0 * l],
+        [22.0 * l, 4.0 * l * l, 13.0 * l, -3.0 * l * l],
+        [54.0, 13.0 * l, 156.0, -22.0 * l],
+        [-13.0 * l, -3.0 * l * l, -22.0 * l, 4.0 * l * l],
+    ];
+    let n = 2 * N;
+    let deflection = |node: usize| (1..N).contains(&node).then(|| node - 1);
+    let (mut k, mut m) = (vec![0.0; n * n], vec![0.0; n * n]);
+    for element in 0..N {
+        let free = [
+            deflection(element),
+            Some(N - 1 + element),
+            deflection(element + 1),
+            Some(N + element),
+        ];
+        for (p, row) in free.iter().enumerate() {
+            for (q, column) in free.iter().enumerate() {
+                if let (Some(row), Some(column)) = (row, column) {
+                    k[row * n + column] += ks * ke[p][q];
+                    m[row * n + column] += ms * me[p][q];
+                }
+            }
+        }
+    }
+    let slowest = move |mode: usize| {
+        let (sin, cos) = (std::f64::consts::PI * mode as f64 / N as f64).sin_cos();
+        // 1 - cos, and below det K = 48 l^2 (1 - cos)^2 and the smaller root, free of cancellation.
+        let versine = sin * sin / (1.0 + cos);
+        let k = [24.0 * versine, -12.0 * l * sin, l * l * (8.0 + 4.0 * cos)];
+        let m = [
+            312.0 + 108.0 * cos,
+            26.0 * l * sin,
+            l * l * (8.0 - 6.0 * cos),
+        ];
+        let determinant = |x: [f64; 3]| x[0] * x[2] - x[1] * x[1];
+        let stiff = 48.0 * l * l * versine * versine;
+        let half = 0.5 * (k[0] * m[2] + k[2] * m[0] - 2.0 * k[1] * m[1]);
+        let root = (half * half - stiff * determinant(m)).sqrt();
+        (stiff / (half + root) * ks / ms).sqrt()
+    };
+    (k, m, n, slowest)
+}
+
+/// The first-order pencil of that shaft in SI: identity rows beside stiffnesses of 1e10 N/m, deflections beside slopes.
+/// The reduction rounds against the largest entry, so unbalanced it moves the slowest mode in its eighth digit.
+#[test]
+fn a_pencil_in_mixed_units_keeps_its_slow_modes() {
+    let (k, m, n, frequency) = pinned_beam::<40>();
+    let s = 2 * n;
+    let (mut a, mut e) = (vec![0.0; s * s], vec![0.0; s * s]);
+    for i in 0..n {
+        a[i * s + n + i] = 1.0;
+        e[i * s + i] = 1.0;
+        for j in 0..n {
+            a[(n + i) * s + j] = -k[i * n + j];
+            e[(n + i) * s + n + j] = m[i * n + j];
+        }
+    }
+    let modes = generalized_modes(&a, &e, s).unwrap();
+    let value = |mode: &PencilMode| complex(mode.alpha) / complex(mode.beta);
+    let mut found: Vec<f64> = modes
+        .iter()
+        .map(|mode| value(mode).im)
+        .filter(|w| *w > 0.0)
+        .collect();
+    found.sort_by(f64::total_cmp);
+    assert_eq!(found.len(), n);
+    for (at, w) in found.iter().take(4).enumerate() {
+        let exact = frequency(at + 1);
+        eprintln!("mode {}: {w} for {exact}, {:e}", at + 1, w / exact - 1.0);
+        assert!((w / exact - 1.0).abs() < 1e-9);
+    }
+    // The vectors come back in the units given: the lower half of a right vector is the rate of its upper half.
+    for mode in &modes {
+        let shape = |i: usize| complex(mode.right[i]);
+        let largest = (n..s).map(|i| shape(i).norm()).fold(0.0, f64::max);
+        for i in 0..n {
+            assert!((value(mode) * shape(i) - shape(n + i)).norm() < 1e-9 * largest);
+        }
+    }
+}
