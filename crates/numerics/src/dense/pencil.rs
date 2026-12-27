@@ -9,7 +9,7 @@
 //!
 //! The reduction is backward stable against the whole matrices, not against each entry, so a pencil whose rows are in
 //! different units loses the small ones: the identity rows of `[[0, I], [-K, -C]]` beside a stiffness of 1e9. The pencil
-//! is therefore balanced first ([`Balance`]), as Lemonnier and Van Dooren (2006) do, and its unknown rescaled with it.
+//! is therefore balanced first, as Lemonnier and Van Dooren (2006) do, and its unknown rescaled with it.
 
 use faer::dyn_stack::{MemBuffer, MemStack, StackReq};
 use faer::linalg::gevd::gen_hessenberg::{generalized_hessenberg, generalized_hessenberg_scratch};
