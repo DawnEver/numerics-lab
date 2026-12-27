@@ -113,7 +113,7 @@ fn right_hand_side_is_the_default_and_never_queries_operator_norm() {
     let res = NewtonStrategy::default()
         .solve(&mut sys, &SolveOptions::for_strategy("newton", 40).unwrap())
         .unwrap();
-    assert!(res.converged);
+    assert!(res.converged());
     assert_eq!(sys.operator_norm_calls, 0);
     assert_eq!(sys.rhs_norm_calls, 1);
 }
@@ -146,8 +146,8 @@ fn initial_residual_ignores_rhs_norm_on_a_warm_start() {
     let r_init = NewtonStrategy::default()
         .solve(&mut init_sys, &opts_init)
         .unwrap();
-    assert!(r_rhs.converged);
-    assert!(r_init.converged);
+    assert!(r_rhs.converged());
+    assert!(r_init.converged());
     assert_eq!(r_rhs.iterations, 1);
     assert!(
         r_init.iterations >= 7,
@@ -180,7 +180,7 @@ fn backward_error_unblocks_stiff_roundoff_floor_solve_that_stalls_under_right_ha
     let mut ctrl = make();
     let ctrl_res = NewtonStrategy::default().solve(&mut ctrl, &opts).unwrap();
     assert!(
-        !ctrl_res.converged,
+        !ctrl_res.converged(),
         "PLANTED CONTROL: RightHandSide must stall at rtol=1e-12 when floor > rtol*||rhs||"
     );
 
@@ -191,35 +191,29 @@ fn backward_error_unblocks_stiff_roundoff_floor_solve_that_stalls_under_right_ha
         .solve(&mut sys_n, &opts_be)
         .unwrap();
     assert!(
-        res_n.converged,
+        res_n.converged(),
         "BackwardError must converge at the roundoff floor"
     );
     assert!(res_n.iterations <= 3);
     assert!(sys_n.operator_norm_calls >= 2);
 
     let mut sys_ls = make();
-    assert!(
-        NewtonLineSearchStrategy::default()
-            .solve(&mut sys_ls, &opts_be)
-            .unwrap()
-            .converged
-    );
+    assert!(NewtonLineSearchStrategy::default()
+        .solve(&mut sys_ls, &opts_be)
+        .unwrap()
+        .converged());
 
     let mut sys_hf = make();
-    assert!(
-        HeldFactorNewtonStrategy::default()
-            .solve(&mut sys_hf, &opts_be)
-            .unwrap()
-            .converged
-    );
+    assert!(HeldFactorNewtonStrategy::default()
+        .solve(&mut sys_hf, &opts_be)
+        .unwrap()
+        .converged());
 
     let mut budgeted = with_time_budget(make(), 60.0, || 0.0);
-    assert!(
-        NewtonStrategy::default()
-            .solve(&mut budgeted, &opts_be)
-            .unwrap()
-            .converged
-    );
+    assert!(NewtonStrategy::default()
+        .solve(&mut budgeted, &opts_be)
+        .unwrap()
+        .converged());
 }
 
 #[test]
@@ -235,7 +229,7 @@ fn backward_error_still_rejects_an_unconverged_residual_above_rtol_times_kx() {
     let mut opts = SolveOptions::new(10).with_stop_reference(StopReference::BackwardError);
     opts.rtol_energy_pct = 1e-10; // rtol = 1e-12
     let res = NewtonStrategy::default().solve(&mut sys, &opts).unwrap();
-    assert!(!res.converged);
+    assert!(!res.converged());
 }
 
 #[test]

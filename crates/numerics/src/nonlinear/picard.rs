@@ -8,9 +8,10 @@
 //! [`StagnationWatch`], `on_iteration` — is shared.
 
 use super::{
-    energy_error_pct, has_converged, increment_ratio, norm, state_settled, IncrementTrend,
-    IterationResult, IterationStrategy, NonlinearError, NonlinearSystem, RawState, ResultOf,
-    SolveOptions, StagnationWatch, StateOf, ALPHA_CALM_STEPS, ALPHA_GROW, ALPHA_MIN,
+    convergence::{Judge, Shown},
+    energy_error_pct, increment_ratio, norm, IncrementTrend, IterationStrategy, Judged,
+    NonlinearError, NonlinearSystem, RawState, ResultOf, SolveOptions, StateOf, ALPHA_CALM_STEPS,
+    ALPHA_GROW, ALPHA_MIN,
 };
 
 /// What the loop under-relaxes.
@@ -127,7 +128,7 @@ fn picard_loop<S: NonlinearSystem>(
     let rtol = opts.rtol_energy_pct;
     let mut schedule = AlphaSchedule::new(damped);
     let mut trend = IncrementTrend::new();
-    let mut watch = StagnationWatch::new(rtol);
+    let mut judge = Judge::new(rtol);
     let mut x = opts.start(system);
     // Last iteration's MIXED raw arrays (`Relax::Coefficients` only); `None` before the first pass.
     let mut prev_mixed: Option<(Vec<f64>, Vec<f64>)> = None;
@@ -136,7 +137,6 @@ fn picard_loop<S: NonlinearSystem>(
     let mut coefficient_lag = 0.0_f64;
     let mut state: Option<StateOf<S>> = None;
     let mut last_energy: Option<f64> = None;
-    let mut converged = false;
     let mut ran = 0;
     for i in 0..opts.max_iter {
         ran = i + 1;
@@ -166,7 +166,7 @@ fn picard_loop<S: NonlinearSystem>(
                 st
             }
         };
-        if converged {
+        if judge.stops() {
             state = Some(st);
             break;
         }
@@ -177,12 +177,17 @@ fn picard_loop<S: NonlinearSystem>(
         let increment = increment_ratio(&x, &x_solve);
         // The mixed coefficients must settle with the iterate: under a small alpha the iterate
         // creeps while they are still far from their fixed point.
-        let settled = coefficient_lag < rtol / 100.0 && state_settled(st.state_change, rtol);
-        if !settled {
-            watch.clear();
-        }
-        converged =
-            settled && (has_converged(err, &x, &x_solve, rtol) || watch.observe(err, increment));
+        judge.step(&Shown {
+            energy_pct: err,
+            increment,
+            residual: None,
+            drift: &[
+                (Judged::StateChange, st.state_change),
+                (Judged::CoefficientLag, coefficient_lag),
+            ],
+            local: None,
+            linear: system.is_linear(),
+        });
         last_energy = Some(st.total_energy);
         trend.observe(increment);
         x = if relax == Relax::X && damped {
@@ -193,18 +198,10 @@ fn picard_loop<S: NonlinearSystem>(
         } else {
             x_solve
         };
-        if system.is_linear() {
-            converged = true;
-        }
         system.on_iteration(i, &st, err, alpha, increment);
         state = Some(st);
     }
-    Ok(IterationResult {
-        x,
-        state,
-        iterations: ran,
-        converged,
-    })
+    Ok(judge.result(x, state, ran))
 }
 
 /// `||fresh - mixed|| / ||mixed||`; 0 when both vanish.

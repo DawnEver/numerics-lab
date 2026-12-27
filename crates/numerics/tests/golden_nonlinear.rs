@@ -420,7 +420,7 @@ fn every_strategy_walks_the_python_trajectory_on_every_fixture() {
                 "{where_}: iteration count -- the port took a different number of steps"
             );
             assert_eq!(
-                res.converged,
+                res.converged(),
                 want["converged"].as_bool().expect("converged"),
                 "{where_}: converged"
             );
@@ -494,7 +494,7 @@ fn the_saturating_fixture_walks_the_python_recovery() {
             "{where_}: iteration count"
         );
         assert_eq!(
-            res.converged,
+            res.converged(),
             want["converged"].as_bool().expect("converged"),
             "{where_}: converged"
         );
@@ -572,7 +572,10 @@ fn coefficient_damped_mixes_the_raw_arrays_the_way_the_python_does() {
         res.iterations,
         nu["iterations"].as_u64().expect("iterations") as usize
     );
-    assert_eq!(res.converged, nu["converged"].as_bool().expect("converged"));
+    assert_eq!(
+        res.converged(),
+        nu["converged"].as_bool().expect("converged")
+    );
 }
 
 #[test]
@@ -583,11 +586,12 @@ fn the_golden_covers_every_strategy_the_port_registers() {
     let generic = g["fixtures"]["contraction"]["strategies"]
         .as_object()
         .expect("the contraction fixture drives the generic strategies");
-    // `gmin-stepping` is native from its first line (no Python twin to golden against); its
-    // acceptance is analytic, in `nonlinear::tests::gmin`.
+    // `gmin-stepping` and the full-step names are native from their first line (no Python twin to golden against);
+    // their acceptance is in `nonlinear::tests::gmin` and `nonlinear::tests::endings`.
     for name in KNOWN_STRATEGIES {
-        let covered =
-            generic.contains_key(name) || name == "coefficient-damped" || name == "gmin-stepping";
+        let covered = generic.contains_key(name)
+            || ["coefficient-damped", "gmin-stepping"].contains(&name)
+            || name.ends_with("-full-step");
         assert!(
             covered,
             "the port registers {name} but the golden does not cover it -- regenerate on the \

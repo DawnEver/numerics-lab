@@ -162,18 +162,20 @@ fn the_energy_slope_reaches_an_overshooting_root_in_far_fewer_iterations_than_th
     let by_norm = solve("newton");
     let by_energy = solve("newton-directional");
     let root = c.clone();
-    assert!(by_energy.converged, "newton-directional did not converge");
+    assert!(by_energy.converged(), "newton-directional did not converge");
     for (x, r) in by_energy.x.iter().zip(&root) {
         assert!((x - r).abs() <= 1e-6 * r.abs(), "{x} vs root {r}");
     }
-    if by_norm.converged {
+    if by_norm.converged() {
         for (x, r) in by_norm.x.iter().zip(&root) {
             assert!((x - r).abs() <= 1e-6 * r.abs(), "newton {x} vs root {r}");
         }
     }
     println!(
         "newton: {} iterations (converged {}), newton-directional: {} iterations",
-        by_norm.iterations, by_norm.converged, by_energy.iterations
+        by_norm.iterations,
+        by_norm.converged(),
+        by_energy.iterations
     );
     assert!(
         4 * by_energy.iterations <= by_norm.iterations,

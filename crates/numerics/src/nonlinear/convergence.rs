@@ -2,8 +2,9 @@
 //! the two watches (stagnation, a rising increment) that end a run which is no longer converging.
 //! Split out of `mod.rs` on 2026-09-29, which crossed the 800-line band.
 
-use super::{STAGNATION_MAX_MIN_RATIO, STAGNATION_WINDOW};
+use super::{IterationResult, STAGNATION_MAX_MIN_RATIO, STAGNATION_WINDOW};
 use std::collections::VecDeque;
+use std::fmt;
 
 /// Euclidean norm.
 #[must_use]
@@ -247,6 +248,230 @@ impl StagnationWatch {
             .sum::<f64>()
             / half as f64;
         late <= early
+    }
+}
+
+/// How a strategy's loop ended ([`IterationResult::ending`]).
+///
+/// The loop stops for reasons that say opposite things about its answer, and one `converged` flag cannot carry them:
+/// a step under the bar, and a step that stands still ABOVE it, both ended the loop early and read the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ending {
+    /// The last step met the strategy's bar.
+    BarMet,
+    /// The system is linear ([`super::NonlinearSystem::is_linear`]): one solve is its answer, whatever the bar reads.
+    LinearSolve,
+    /// The energy has settled and the step no longer shrinks, above the bar ([`StagnationWatch`]). At a rounding floor
+    /// this is the best the arithmetic gives; a slow creep far from the solution looks the same from inside the loop.
+    /// Only the caller knows which: [`IterationResult::last`] says how far above the bar the solve stands.
+    Stagnated,
+    /// [`super::SolveOptions::max_iter`] steps ran and none met the bar.
+    StepLimit,
+    /// No step was judged: `max_iter = 0`, or a seed whose residual scale is not finite.
+    Unjudged,
+}
+
+impl Ending {
+    /// Whether the answer is a solution by the strategy's own rule: the bar met, or a linear system solved.
+    #[must_use]
+    pub fn converged(self) -> bool {
+        matches!(self, Self::BarMet | Self::LinearSolve)
+    }
+
+    /// Whether the loop ended by its own judgment, before its step limit.
+    #[must_use]
+    pub fn settled(self) -> bool {
+        self.converged() || self == Self::Stagnated
+    }
+}
+
+impl fmt::Display for Ending {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::BarMet => "met its bar",
+            Self::LinearSolve => "solved a linear system once",
+            Self::Stagnated => "stagnated above its bar",
+            Self::StepLimit => "ran into its step limit",
+            Self::Unjudged => "judged no step",
+        })
+    }
+}
+
+/// One quantity a step is judged by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Judged {
+    /// The energy change of [`energy_error_pct`], in percent as its bar.
+    EnergyChange,
+    /// The relative step of [`increment_ratio`].
+    SolutionChange,
+    /// The relative residual, against the solve's [`super::StopReference`].
+    Residual,
+    /// The equation's own [`super::AssembledState::state_change`].
+    StateChange,
+    /// The distance of relaxed coefficients to the ones the iterate implies (`coefficient-damped`).
+    CoefficientLag,
+    /// The change of the equation's local fields ([`super::NonlinearSystem::local_values`]).
+    LocalChange,
+}
+
+impl Judged {
+    /// The quantity in words.
+    #[must_use]
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::EnergyChange => "energy change (percent)",
+            Self::SolutionChange => "solution change",
+            Self::Residual => "relative residual",
+            Self::StateChange => "state change",
+            Self::CoefficientLag => "coefficient lag",
+            Self::LocalChange => "local field change",
+        }
+    }
+}
+
+/// A judged quantity beside its bar, both in the quantity's own unit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Reading {
+    pub judged: Judged,
+    pub value: f64,
+    pub bar: f64,
+}
+
+impl Reading {
+    /// Whether the value lies under its bar; a value that is no number does not.
+    #[must_use]
+    pub fn met(&self) -> bool {
+        self.value < self.bar
+    }
+
+    /// `value / bar`, infinite for a value that is no number.
+    fn excess(&self) -> f64 {
+        let ratio = self.value / self.bar;
+        if ratio.is_nan() {
+            f64::INFINITY
+        } else {
+            ratio
+        }
+    }
+}
+
+impl fmt::Display for Reading {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} {:.3e} against a bar of {:.3e}",
+            self.judged.word(),
+            self.value,
+            self.bar
+        )
+    }
+}
+
+/// What one step showed, for [`Judge::step`].
+pub(crate) struct Shown<'a> {
+    /// The energy change ([`energy_error_pct`]).
+    pub energy_pct: f64,
+    /// The relative step ([`increment_ratio`]).
+    pub increment: f64,
+    /// The measure and the relative residual of a residual-stopped strategy; `None` judges by the energy.
+    pub residual: Option<(ConvergenceMeasure, f64)>,
+    /// State the iterate does not carry, as fractions: while any of it moves the step is not judged settled.
+    pub drift: &'a [(Judged, f64)],
+    /// The change of the equation's local fields, `None` when it has none.
+    pub local: Option<f64>,
+    pub linear: bool,
+}
+
+/// The one judge of every strategy's loop: the bar, the stagnation watch beside it, and which of them ended it.
+#[derive(Debug, Clone)]
+pub(crate) struct Judge {
+    rtol_pct: f64,
+    watch: StagnationWatch,
+    ending: Option<Ending>,
+    last: Option<Reading>,
+}
+
+impl Judge {
+    pub fn new(rtol_energy_pct: f64) -> Self {
+        Self {
+            rtol_pct: rtol_energy_pct,
+            watch: StagnationWatch::new(rtol_energy_pct),
+            ending: None,
+            last: None,
+        }
+    }
+
+    /// Whether a step has ended the loop.
+    pub fn stops(&self) -> bool {
+        self.ending.is_some()
+    }
+
+    /// Judge one step.
+    pub fn step(&mut self, shown: &Shown<'_>) {
+        let bar = self.rtol_pct / 100.0;
+        let reading = |judged, value, bar| Reading { judged, value, bar };
+        let drift: Vec<Reading> = (shown.drift.iter())
+            .map(|&(judged, value)| reading(judged, value, bar))
+            .collect();
+        let step = reading(Judged::SolutionChange, shown.increment, bar);
+        let rule = match shown.residual {
+            None => vec![
+                reading(Judged::EnergyChange, shown.energy_pct, self.rtol_pct),
+                step,
+            ],
+            Some((measure, ratio)) => {
+                let residual = reading(Judged::Residual, ratio, bar);
+                match measure {
+                    ConvergenceMeasure::ResidualAndSolutionChange => vec![residual, step],
+                    ConvergenceMeasure::SolutionChange => vec![step],
+                    ConvergenceMeasure::Residual => vec![residual],
+                }
+            }
+        };
+        let local = shown
+            .local
+            .map(|value| reading(Judged::LocalChange, value, bar));
+
+        let settled = drift.iter().all(Reading::met);
+        if !settled {
+            self.watch.clear();
+        }
+        let met = settled && rule.iter().all(Reading::met);
+        // Beside the bar, never instead of it: the watch sees only the steps the bar refused.
+        let still = settled && !met && self.watch.observe(shown.energy_pct, shown.increment);
+        let local_met = local.as_ref().is_none_or(Reading::met);
+        self.ending = match (met && local_met, still && local_met) {
+            (true, _) => Some(Ending::BarMet),
+            _ if shown.linear => Some(Ending::LinearSolve),
+            (_, true) => Some(Ending::Stagnated),
+            _ => None,
+        };
+        self.last = drift
+            .into_iter()
+            .chain(rule)
+            .chain(local)
+            .max_by(|a, b| a.excess().total_cmp(&b.excess()));
+    }
+
+    /// The loop's result after `iterations` steps.
+    pub fn result<M, P>(
+        self,
+        x: Vec<f64>,
+        state: Option<super::AssembledState<M, P>>,
+        iterations: usize,
+    ) -> IterationResult<M, P> {
+        let ending = self.ending.unwrap_or(if iterations == 0 {
+            Ending::Unjudged
+        } else {
+            Ending::StepLimit
+        });
+        IterationResult {
+            x,
+            state,
+            iterations,
+            ending,
+            last: self.last,
+        }
     }
 }
 

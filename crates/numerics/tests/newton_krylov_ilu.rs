@@ -105,7 +105,7 @@ fn last_allowed_newton_step_returns_state_at_the_accepted_root() {
     let result = NewtonKrylovStrategy::default()
         .solve(&mut equation, &SolveOptions::new(1))
         .unwrap();
-    assert!(result.converged);
+    assert!(result.converged());
     check_root(&matrix(3.0), &result.x, [6., 8.]);
     assert!((result.state.unwrap().total_energy - 5.).abs() < 1e-12);
 }
@@ -124,7 +124,7 @@ fn optional_ilu_reduces_inner_steps_without_changing_the_newton_root() {
         let result = NewtonKrylovStrategy::default()
             .solve(&mut budgeted, &SolveOptions::new(2))
             .unwrap();
-        assert!(result.converged);
+        assert!(result.converged());
         assert_eq!(
             result.iterations, 2,
             "one Newton step plus the confirming assembly pass, as the Python reference counts"

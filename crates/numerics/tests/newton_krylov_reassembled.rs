@@ -80,7 +80,7 @@ fn changing_tangent_values_get_current_ilu_through_outer_newton() {
     let result = NewtonKrylovStrategy::default()
         .solve(&mut system, &options)
         .unwrap();
-    assert!(result.converged);
+    assert!(result.converged());
     assert!((result.x[0] - 1.0).abs() < 1e-10);
     assert!((result.x[1] - 2.0).abs() < 1e-10);
     assert!(system.observations.len() >= 3);
