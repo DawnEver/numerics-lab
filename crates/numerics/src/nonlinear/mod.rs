@@ -356,23 +356,30 @@ pub struct IterationResult<M, P> {
     pub iterations: usize,
     /// How the loop ended: a stagnated solve is not a converged one, and only its caller can admit it.
     pub ending: Ending,
-    /// Of the quantities the last step was judged by, the one furthest from its bar; `None` when none was judged.
+    /// Of the quantities the last step was judged by, the one furthest from its bar; `None` when none was judged. The
+    /// residual where the loop ended at its rounding floor.
     pub last: Option<Reading>,
+    /// Where the loop ended at its rounding floor ([`Ending::RoundingFloor`]), that floor on the scale of
+    /// [`Self::last`]: the largest relative residual the rounding of the equation's own terms explains.
+    pub floor: Option<f64>,
 }
 
 impl<M, P> IterationResult<M, P> {
-    /// Whether the bar was met, or a linear system solved ([`Ending::converged`]).
+    /// Whether the bar was met, a linear system solved or the rounding floor reached ([`Ending::converged`]).
     #[must_use]
     pub fn converged(&self) -> bool {
         self.ending.converged()
     }
 
-    /// The ending in words, with the last reading beside its bar.
+    /// The ending in words, with the last reading beside its bar and the rounding floor it was accepted at.
     #[must_use]
     pub fn outcome(&self) -> String {
         let (ending, steps) = (self.ending, self.iterations);
+        let floor = self
+            .floor
+            .map_or_else(String::new, |f| format!(", its rounding floor {f:.3e}"));
         match &self.last {
-            Some(reading) => format!("{ending} after {steps} iteration(s): {reading}"),
+            Some(reading) => format!("{ending} after {steps} iteration(s): {reading}{floor}"),
             None => format!("{ending} in {steps} iteration(s)"),
         }
     }
@@ -454,9 +461,11 @@ pub trait NonlinearSystem: Sized {
     }
 
     /// Norm `||K||` of the equation's system operator at `state`, consumed by
-    /// [`StopReference::BackwardError`] to form `max(||r(x_0)||, ||rhs||, ||K|| * ||x_k||)`.
+    /// [`StopReference::BackwardError`] to form `max(||r(x_0)||, ||rhs||, ||K|| * ||x_k||)`, and by every Newton loop
+    /// that misses its bar to know the rounding floor of its residual ([`Ending::RoundingFloor`]). So `K` is all that
+    /// multiplies `x`, a time step's storage term included.
     ///
-    /// `None` (the default) means the system does not report an operator norm; selecting
+    /// `None` (the default) means the system does not report an operator norm: no floor is known, and selecting
     /// [`StopReference::BackwardError`] then refuses with [`NonlinearError::UnsupportedSystem`].
     ///
     /// # Errors
