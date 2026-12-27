@@ -9,9 +9,9 @@ use super::secant::{
     broyden_apply, broyden_update, two_loop, BroydenUpdate, SecantPair, SECANT_FLOOR,
 };
 use super::{
-    energy_error_pct, has_converged, increment_ratio, state_settled, IterationResult,
-    IterationStrategy, NonlinearError, NonlinearSystem, ResultOf, SolveOptions, StagnationWatch,
-    StateOf, ALPHA_MIN,
+    convergence::{Judge, Shown},
+    energy_error_pct, increment_ratio, IterationStrategy, Judged, NonlinearError, NonlinearSystem,
+    ResultOf, SolveOptions, StateOf, ALPHA_MIN,
 };
 
 /// Anderson acceleration of the Picard fixed-point map.
@@ -63,9 +63,8 @@ impl<S: NonlinearSystem> IterationStrategy<S> for AndersonStrategy {
         let mut x = opts.start(system);
         let mut state: Option<StateOf<S>> = None;
         let mut last_energy: Option<f64> = None;
-        let mut converged = false;
         let mut ran = 0;
-        let mut watch = StagnationWatch::new(rtol);
+        let mut judge = Judge::new(rtol);
         let mut x_hist: Vec<Vec<f64>> = Vec::new(); // past g(x_k) images
         let mut f_hist: Vec<Vec<f64>> = Vec::new(); // past residuals f_k = g(x_k) - x_k
         let mut beta = self.beta;
@@ -75,7 +74,7 @@ impl<S: NonlinearSystem> IterationStrategy<S> for AndersonStrategy {
         for i in 0..opts.max_iter {
             ran = i + 1;
             let st = system.assemble(&x)?;
-            if converged {
+            if judge.stops() {
                 state = Some(st);
                 break;
             }
@@ -145,24 +144,18 @@ impl<S: NonlinearSystem> IterationStrategy<S> for AndersonStrategy {
             }
             // Judged on the fixed-point residual g(x_k) - x_k, not on the mixed step.
             let increment = increment_ratio(&x_prev, &gx);
-            let settled = state_settled(st.state_change, rtol);
-            if !settled {
-                watch.clear();
-            }
-            converged = settled
-                && (has_converged(err, &x_prev, &gx, rtol) || watch.observe(err, increment));
-            if system.is_linear() {
-                converged = true;
-            }
+            judge.step(&Shown {
+                energy_pct: err,
+                increment,
+                residual: None,
+                drift: &[(Judged::StateChange, st.state_change)],
+                local: None,
+                linear: system.is_linear(),
+            });
             system.on_iteration(i, &st, err, beta, increment);
             state = Some(st);
         }
-        Ok(IterationResult {
-            x,
-            state,
-            iterations: ran,
-            converged,
-        })
+        Ok(judge.result(x, state, ran))
     }
 }
 
@@ -266,15 +259,14 @@ impl<S: NonlinearSystem> IterationStrategy<S> for BroydenStrategy {
         let mut x = opts.start(system);
         let mut state: Option<StateOf<S>> = None;
         let mut last_energy: Option<f64> = None;
-        let mut converged = false;
         let mut ran = 0;
-        let mut watch = StagnationWatch::new(rtol);
+        let mut judge = Judge::new(rtol);
         let mut updates: Vec<BroydenUpdate> = Vec::new();
         let mut prev: Option<(Vec<f64>, Vec<f64>)> = None; // (r, dx) of the last step
         for i in 0..opts.max_iter {
             ran = i + 1;
             let st = system.assemble(&x)?;
-            if converged {
+            if judge.stops() {
                 state = Some(st);
                 break;
             }
@@ -296,24 +288,18 @@ impl<S: NonlinearSystem> IterationStrategy<S> for BroydenStrategy {
             x = axpy(&x, 1.0, &dx);
             prev = Some((r, dx));
             let increment = increment_ratio(&x_prev, &x);
-            let settled = state_settled(st.state_change, rtol);
-            if !settled {
-                watch.clear();
-            }
-            converged =
-                settled && (has_converged(err, &x_prev, &x, rtol) || watch.observe(err, increment));
-            if system.is_linear() {
-                converged = true;
-            }
+            judge.step(&Shown {
+                energy_pct: err,
+                increment,
+                residual: None,
+                drift: &[(Judged::StateChange, st.state_change)],
+                local: None,
+                linear: system.is_linear(),
+            });
             system.on_iteration(i, &st, err, 1.0, increment);
             state = Some(st);
         }
-        Ok(IterationResult {
-            x,
-            state,
-            iterations: ran,
-            converged,
-        })
+        Ok(judge.result(x, state, ran))
     }
 }
 
@@ -327,15 +313,14 @@ fn run_bfgs<S: NonlinearSystem>(
     let mut x = opts.start(system);
     let mut state: Option<StateOf<S>> = None;
     let mut last_energy: Option<f64> = None;
-    let mut converged = false;
     let mut ran = 0;
-    let mut watch = StagnationWatch::new(rtol);
+    let mut judge = Judge::new(rtol);
     let mut pairs: Vec<SecantPair> = Vec::new();
     let mut prev: Option<(Vec<f64>, Vec<f64>)> = None;
     for i in 0..opts.max_iter {
         ran = i + 1;
         let st = system.assemble(&x)?;
-        if converged {
+        if judge.stops() {
             state = Some(st);
             break;
         }
@@ -357,24 +342,18 @@ fn run_bfgs<S: NonlinearSystem>(
         x = axpy(&x, 1.0, &dx);
         prev = Some((r, dx));
         let increment = increment_ratio(&x_prev, &x);
-        let settled = state_settled(st.state_change, rtol);
-        if !settled {
-            watch.clear();
-        }
-        converged =
-            settled && (has_converged(err, &x_prev, &x, rtol) || watch.observe(err, increment));
-        if system.is_linear() {
-            converged = true;
-        }
+        judge.step(&Shown {
+            energy_pct: err,
+            increment,
+            residual: None,
+            drift: &[(Judged::StateChange, st.state_change)],
+            local: None,
+            linear: system.is_linear(),
+        });
         system.on_iteration(i, &st, err, 1.0, increment);
         state = Some(st);
     }
-    Ok(IterationResult {
-        x,
-        state,
-        iterations: ran,
-        converged,
-    })
+    Ok(judge.result(x, state, ran))
 }
 
 /// Quasi-Newton (full BFGS) — a SYMMETRIC low-rank inverse Jacobian from secant pairs.

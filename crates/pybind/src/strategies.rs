@@ -214,11 +214,12 @@ fn py_run_quasi_strategy<'py>(
         return Err(error);
     }
     let result = solved.map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
+    let converged = result.converged();
     Ok((
         result.x.into_pyarray(py),
         result.state.and_then(|state| state.payload),
         result.iterations,
-        result.converged,
+        converged,
     ))
 }
 

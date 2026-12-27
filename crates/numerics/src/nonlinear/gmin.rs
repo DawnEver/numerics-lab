@@ -111,16 +111,14 @@ fn invalid(option: &'static str, detail: String) -> NonlinearError {
     }
 }
 
-/// A sub-solve that did not converge, as the refusal's cause; any other error propagates.
+/// A sub-solve that ended in no answer, as the refusal's cause; any other error propagates. One that stagnated is
+/// passed on: under a shunt it only seeds the next step, and the last solve hands its own ending to the caller.
 fn step_outcome<M, P>(
     outcome: Result<IterationResult<M, P>, NonlinearError>,
 ) -> Result<Result<IterationResult<M, P>, String>, NonlinearError> {
     match outcome {
-        Ok(res) if res.converged => Ok(Ok(res)),
-        Ok(res) => Ok(Err(format!(
-            "Newton did not converge in {} iteration(s)",
-            res.iterations
-        ))),
+        Ok(res) if res.ending.settled() => Ok(Ok(res)),
+        Ok(res) => Ok(Err(format!("Newton {}", res.outcome()))),
         Err(e @ (NonlinearError::Equation(_) | NonlinearError::TrialNotEvaluable(_))) => {
             Ok(Err(e.to_string()))
         }

@@ -50,7 +50,8 @@ pub mod trust_region;
 pub use budget::{with_time_budget, TimeBudgetedSystem, BUDGETED_CALLS};
 pub use convergence::{
     energy_error_pct, has_converged, has_converged_residual, increment_ratio, norm, state_settled,
-    ConvergenceMeasure, IncrementTrend, StagnationWatch, INCREMENT_RISE_STEPS,
+    ConvergenceMeasure, Ending, IncrementTrend, Judged, Reading, StagnationWatch,
+    INCREMENT_RISE_STEPS,
 };
 pub use gmin::{GminAnchor, GminScale, GminSteppingStrategy, ShuntedUnknowns};
 pub use local::{local_change, newton_linear_tolerance, LocalFields};
@@ -166,16 +167,19 @@ pub const STAGNATION_MAX_MIN_RATIO: f64 = 2.0;
 pub const DEFAULT_SOLVE_BUDGET_S: f64 = 500.0;
 
 /// The registry's spellings, in one place so the resolver and its error cannot drift.
-pub const KNOWN_STRATEGIES: [&str; 15] = [
+pub const KNOWN_STRATEGIES: [&str; 18] = [
     "anderson",
     "bfgs",
     "continuation",
     "gmin-stepping",
     "l-bfgs",
     "modified-newton",
+    "modified-newton-full-step",
     "newton",
     "newton-directional",
+    "newton-full-step",
     "newton-held-factor",
+    "newton-held-factor-full-step",
     "newton-krylov",
     "newton-linesearch",
     "coefficient-damped",
@@ -192,8 +196,8 @@ pub enum NonlinearError {
     /// A nonlinear solve ran past the wall-clock it was given, and stopped ITSELF.
     ///
     /// FAILED RATHER THAN RETURNED, and the deciding fact is not a preference:
-    /// [`IterationResult`] already carries `converged`, and nothing downstream reads it. A solve
-    /// that returned `converged: false` here would be "a warning on an unchanged success return",
+    /// [`IterationResult`] already carries its [`Ending`], and nothing downstream reads it. A solve
+    /// that returned one more ending here would be "a warning on an unchanged success return",
     /// and the test of that shape is whether the CALLER can tell. It cannot.
     BudgetExceeded {
         budget_s: f64,
@@ -342,13 +346,34 @@ pub struct RawState {
     pub total_energy: f64,
 }
 
-/// What a strategy returns: the converged iterate, the final assembly, and run metadata.
+/// What a strategy returns: the last iterate, the final assembly, and how the loop ended.
 #[derive(Debug, Clone, PartialEq)]
 pub struct IterationResult<M, P> {
     pub x: Vec<f64>,
     pub state: Option<AssembledState<M, P>>,
     pub iterations: usize,
-    pub converged: bool,
+    /// How the loop ended: a stagnated solve is not a converged one, and only its caller can admit it.
+    pub ending: Ending,
+    /// Of the quantities the last step was judged by, the one furthest from its bar; `None` when none was judged.
+    pub last: Option<Reading>,
+}
+
+impl<M, P> IterationResult<M, P> {
+    /// Whether the bar was met, or a linear system solved ([`Ending::converged`]).
+    #[must_use]
+    pub fn converged(&self) -> bool {
+        self.ending.converged()
+    }
+
+    /// The ending in words, with the last reading beside its bar.
+    #[must_use]
+    pub fn outcome(&self) -> String {
+        let (ending, steps) = (self.ending, self.iterations);
+        match &self.last {
+            Some(reading) => format!("{ending} after {steps} iteration(s): {reading}"),
+            None => format!("{ending} in {steps} iteration(s)"),
+        }
+    }
 }
 
 /// A held factorization: `rhs -> matrix^{-1} rhs` ([`NonlinearSystem::factorize`]).
@@ -821,14 +846,22 @@ pub fn get_strategy<S: NonlinearSystem + 'static>(
         "coefficient-damped" => Box::new(CoefficientDampedPicardStrategy),
         "picard" => Box::new(PicardStrategy),
         "newton" => Box::new(NewtonStrategy::default()),
+        "newton-full-step" => Box::new(NewtonStrategy::default().full_step()),
         "anderson" => Box::new(AndersonStrategy::default()),
         "modified-newton" => Box::new(ModifiedNewtonStrategy::default()),
+        "modified-newton-full-step" => Box::new(ModifiedNewtonStrategy {
+            max_backtracks: 0,
+            ..ModifiedNewtonStrategy::default()
+        }),
         "quasi-newton" => Box::new(BroydenStrategy::default()),
         "bfgs" => Box::new(BfgsStrategy::default()),
         "l-bfgs" => Box::new(LbfgsStrategy::default()),
         "newton-linesearch" => Box::new(NewtonLineSearchStrategy::default()),
         "newton-directional" => Box::new(NewtonDirectionalStrategy::default()),
         "newton-held-factor" => Box::new(HeldFactorNewtonStrategy::default()),
+        "newton-held-factor-full-step" => Box::new(HeldFactorNewtonStrategy {
+            newton: HeldFactorNewtonStrategy::default().newton.full_step(),
+        }),
         "newton-krylov" => Box::new(NewtonKrylovStrategy::default()),
         "continuation" => Box::new(ContinuationStrategy::<S>::default()),
         "gmin-stepping" => Box::new(GminSteppingStrategy::default()),

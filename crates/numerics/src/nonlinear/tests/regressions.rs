@@ -208,7 +208,10 @@ fn newton_is_not_fooled_by_a_flat_energy_and_still_converges_at_the_root() {
             .unwrap()
             .solve(&mut sys, &opts(1))
             .unwrap();
-        assert!(!(res.converged && (res.x[0] - 10.0).abs() > 1e-3), "{name}");
+        assert!(
+            !(res.converged() && (res.x[0] - 10.0).abs() > 1e-3),
+            "{name}"
+        );
         let mut sys = plateau_system(0.0);
         sys.tangent_diag = Some(vec![0.5]);
         let res = get_strategy::<Synth>(Some(name))
@@ -216,7 +219,7 @@ fn newton_is_not_fooled_by_a_flat_energy_and_still_converges_at_the_root() {
             .solve(&mut sys, &opts(10))
             .unwrap();
         assert!(
-            res.converged,
+            res.converged(),
             "{name} did not converge on a linear residual"
         );
         assert!((res.x[0] - 10.0).abs() < 1e-9, "{name}: {}", res.x[0]);
@@ -233,7 +236,7 @@ fn a_constant_energy_is_not_reported_as_convergence() {
             .unwrap();
         let x = res.x[0];
         assert!(
-            !(res.converged && (x - 10.0).abs() > 1e-3),
+            !(res.converged() && (x - 10.0).abs() > 1e-3),
             "{name} reported converged at x={x}, {} from the fixed point -- it read a flat \
              total_energy as a solution",
             (x - 10.0).abs()
@@ -250,7 +253,10 @@ fn a_genuine_fixed_point_is_still_reported_as_converged() {
             .unwrap()
             .solve(&mut sys, &opts(10))
             .unwrap();
-        assert!(res.converged, "{name} did not converge AT its fixed point");
+        assert!(
+            res.converged(),
+            "{name} did not converge AT its fixed point"
+        );
         assert!((res.x[0] - 10.0).abs() < 1e-9, "{name}");
     }
 }
@@ -273,7 +279,7 @@ fn creeping_system(steps: Vec<f64>) -> Synth {
 const CREEP_DRIVABLE: [&str; 2] = ["picard", "picard-damped"];
 
 #[test]
-fn a_stationary_increment_under_a_passing_energy_converges_before_the_cap() {
+fn a_stationary_increment_under_a_passing_energy_ends_before_the_cap() {
     // The case_b newton shape: energy passes rtol from the second step and the increment pins at
     // 3.5e-4 -- 3.5x above the fast break's rtol/100 floor -- so without the stagnation break the
     // solve burns the whole 100-step cap: ~85 wasted iterations, ~123 s.
@@ -283,7 +289,8 @@ fn a_stationary_increment_under_a_passing_energy_converges_before_the_cap() {
             .unwrap()
             .solve(&mut sys, &opts(100))
             .unwrap();
-        assert!(res.converged, "{name} ran a stationary tail to the cap");
+        // It ends early and says why: this creep toward 0 has hardly left its start.
+        assert_eq!(res.ending, Ending::Stagnated, "{name}: {}", res.outcome());
         assert!(
             res.iterations <= STAGNATION_WINDOW + 2,
             "{name} took {} iterations; the window is {STAGNATION_WINDOW} plus the first \
@@ -306,7 +313,7 @@ fn a_wandering_increment_on_a_flat_energy_never_stagnation_breaks() {
             .solve(&mut sys, &opts(cap))
             .unwrap();
         assert!(
-            !res.converged,
+            !res.converged(),
             "{name} called a wandering plateau converged"
         );
         assert_eq!(res.iterations, cap, "{name}");
@@ -323,7 +330,7 @@ fn the_fast_break_still_fires_first() {
             .unwrap()
             .solve(&mut sys, &opts(100))
             .unwrap();
-        assert!(res.converged, "{name}");
+        assert!(res.converged(), "{name}");
         assert!(res.iterations <= 5, "{name} took {}", res.iterations);
     }
 }
@@ -487,7 +494,7 @@ fn a_system_with_no_budget_is_the_system_itself() {
     // no budget means no wrapper at all.
     let mut sys = Synth::affine(vec![0.5], vec![1.0]);
     let res = DampedPicardStrategy.solve(&mut sys, &opts(200)).unwrap();
-    assert!(res.converged);
+    assert!(res.converged());
 }
 
 // -- continuation ------------------------------------------------------------------------------
@@ -560,7 +567,7 @@ fn continuation_degrades_to_a_single_solve_when_the_source_cannot_be_scaled() {
     let res = ContinuationStrategy::<Synth>::default()
         .solve(&mut sys, &opts(200))
         .unwrap();
-    assert!(res.converged);
+    assert!(res.converged());
     assert!((res.x[0] - 8.0).abs() < 1e-3);
 }
 

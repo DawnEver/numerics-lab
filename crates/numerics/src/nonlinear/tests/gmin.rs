@@ -4,6 +4,13 @@
 
 use super::*;
 
+/// Whether the last solve ended by its own judgment. It starts at the root of the smallest shunt, so its reference, the
+/// residual there, is rounding already and the bar lies below what the arithmetic gives: these tests admit a stagnated
+/// end, and the root they compare with is the verdict.
+fn ended(res: &ResultOf<Dense>) -> bool {
+    res.ending.settled()
+}
+
 type Residual = Box<dyn Fn(&[f64]) -> Vec<f64>>;
 /// `x -> J(x)`, row-major.
 type Jacobian = Box<dyn Fn(&[f64]) -> Vec<f64>>;
@@ -190,7 +197,7 @@ fn plain_newton_refuses_the_singular_seed_and_gmin_stepping_reaches_the_root() {
         let res = strategy
             .solve(&mut averaged_inverter(), &tight(50))
             .unwrap();
-        assert!(res.converged, "{anchor:?}");
+        assert!(ended(&res), "{anchor:?}: {}", res.outcome());
         assert!(
             (res.x[0] - BUS).abs() < 1e-9 * BUS,
             "{anchor:?}: {:?}",
@@ -232,7 +239,7 @@ fn a_shunt_on_the_duty_alone_suffices_and_an_absolute_scale_clamps_the_diode() {
     let root = VT * (I_SOURCE / IS + 1.0).ln();
     let plain = NewtonStrategy::default().solve(&mut diode_clamp(), &tight(50));
     assert!(
-        !matches!(&plain, Ok(r) if r.converged && (r.x[0] - root).abs() < 1e-9),
+        !matches!(&plain, Ok(r) if r.converged() && (r.x[0] - root).abs() < 1e-9),
         "the planted control: plain Newton must not reach the clamp from 0 V, got {plain:?}"
     );
     let strategy = GminSteppingStrategy {
@@ -242,7 +249,7 @@ fn a_shunt_on_the_duty_alone_suffices_and_an_absolute_scale_clamps_the_diode() {
         ..GminSteppingStrategy::default()
     };
     let res = strategy.solve(&mut diode_clamp(), &tight(50)).unwrap();
-    assert!(res.converged);
+    assert!(ended(&res), "{}", res.outcome());
     assert!((res.x[0] - root).abs() < 1e-9, "{} vs {root}", res.x[0]);
 }
 
