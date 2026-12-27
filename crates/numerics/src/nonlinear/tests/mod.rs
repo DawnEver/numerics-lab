@@ -401,6 +401,7 @@ mod gmin;
 mod hooks;
 mod local;
 mod regressions;
+mod stagnation;
 mod stop_reference;
 
 // -- the convergence measure Newton's bar judges ----------------------------
