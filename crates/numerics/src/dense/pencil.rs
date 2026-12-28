@@ -1,7 +1,7 @@
 //! Dense real descriptor pencils, reduced by QZ without forming an inverse of the mass matrix.
 //!
-//! `faer` supplies the generalized Schur form `(S, T) = (Qᴴ A Z, Qᴴ E Z)`; the paired eigenvectors are
-//! back-substituted here. `faer` 0.24.4's own pass (`qz_to_gevd_cplx`, through `solve_shifted_1x1`) still
+//! `faer` supplies the Hessenberg-triangular form and [`super::qz`] the generalized Schur form `(S, T) = (Qᴴ A Z, Qᴴ E Z)`
+//! of it; the paired eigenvectors are back-substituted here. `faer` 0.24.4's own pass (`qz_to_gevd_cplx`, through `solve_shifted_1x1`) still
 //! divides by a shifted diagonal it has already found below the perturbation floor, so a repeated
 //! homogeneous eigenvalue whose shifted diagonal vanishes exactly -- the two algebraic modes of an RC
 //! descriptor, or `A = 2I`, `E = I` -- comes back as `NaN` vectors. Here such a diagonal is replaced by the
@@ -9,14 +9,16 @@
 //!
 //! The reduction is backward stable against the whole matrices, not against each entry, so a pencil whose rows are in
 //! different units loses the small ones: the identity rows of `[[0, I], [-K, -C]]` beside a stiffness of 1e9. The pencil
-//! is therefore balanced first, as Ward (1981) does, and its unknown rescaled with it.
+//! is therefore balanced first, and its unknown rescaled with it.
 
 use faer::dyn_stack::{MemBuffer, MemStack, StackReq};
 use faer::linalg::gevd::gen_hessenberg::{generalized_hessenberg, generalized_hessenberg_scratch};
-use faer::linalg::gevd::qz_cplx::{hessenberg_to_qz, hessenberg_to_qz_scratch};
-use faer::linalg::gevd::ComputeEigenvectors;
-use faer::linalg::gevd::GeneralizedSchurParams;
-use faer::{auto, c64, Mat, MatRef, Par};
+use faer::linalg::qr::no_pivoting::factor::{
+    qr_in_place, qr_in_place_scratch, recommended_block_size,
+};
+use faer::{auto, c64, Mat, MatRef, Par, Spec};
+
+use super::qz::Pair;
 
 /// One paired mode, with complex components stored as `[real, imaginary]`.
 ///
@@ -64,16 +66,9 @@ fn keep_finite(vector: &mut [c64], component: usize) {
     }
 }
 
-/// The generalized Schur form `(S, T)` of a balanced pencil, `L A R = Q S Zᴴ` and `L E R = Q T Zᴴ`, its bases handed on
-/// as `L Q` and `R Z`, which carry a Schur vector to the pencil as given.
-struct Schur {
-    s: Mat<c64>,
-    t: Mat<c64>,
-    q: Mat<c64>,
-    z: Mat<c64>,
-}
-
-impl Schur {
+/// Read as the generalized Schur form of a balanced pencil, `L A R = Q S Zᴴ` and `L E R = Q T Zᴴ`, its bases handed on as
+/// `L Q` and `R Z`, which carry a Schur vector to the pencil as given.
+impl Pair {
     /// Entry `(i, j)` of `beta S - alpha T`, singular at the diagonal of the mode `(alpha, beta)`.
     fn shifted(&self, (alpha, beta): (c64, c64), i: usize, j: usize) -> c64 {
         beta * self.s[(i, j)] - alpha * self.t[(i, j)]
@@ -136,20 +131,57 @@ fn unit(basis: MatRef<'_, c64>, schur: &[c64]) -> Vec<[f64; 2]> {
 }
 
 /// The passes over rows and columns that [`Balance::of`] makes at most; a few settle a pencil of hundreds.
-const BALANCE_PASSES: usize = 32;
+const BALANCE_PASSES: usize = 100;
 
-/// The diagonal scalings `L`, `R` and the unknown's unit `u` that bring the entries of `L A R` and `u L E R` nearest to
-/// one: the least squares of their binary logarithms over the nonzero entries (Ward 1981), each pass exact in the rows,
-/// then in the columns. All are powers of two, so scaling rounds nothing: the pencil `(L A R, u L E R)` has the
-/// eigenvalues over `u`, the right vectors `R^-1 x` and the left ones `L^-1 w`.
+/// The diagonal scalings `L`, `R` and the unknown's unit `u` that make the nonzero entries of every row and of every
+/// column of `L A R` and `u L E R` together, and those of `u L E R` alone, one in the root mean square; each pass is
+/// exact in the rows, then in the columns. All are powers of two, so scaling rounds nothing: the pencil
+/// `(L A R, u L E R)` has the eigenvalues over `u`, the right vectors `R^-1 x` and the left ones `L^-1 w`.
 ///
-/// The least squares is bounded for every pencil. Rows and columns of equal norm are not: where an entry lies on no
-/// permutation without a zero (an algebraic unknown no other equation reads), no such scaling exists, and the search for
-/// one runs off until the finite eigenvalues drown in the rounding of the rest.
+/// Such a scaling exists for every pencil: a scaling to given sums of squares of rows and columns does wherever some
+/// matrix of the same zeros has them (Menon 1968), and that of ones has these. Rows and columns of EQUAL norm do not
+/// always: where an entry lies on no permutation without a zero (an algebraic unknown no other equation reads), the
+/// search for them runs off until the finite eigenvalues drown in the rounding of the rest. The mean of the logarithms
+/// (Ward 1981) exists always too, but hardly sees one large entry (the inertia of a disk on a finely cut shaft), whose
+/// rounding then keeps the small modes from ending.
 struct Balance {
     left: Vec<f64>,
     right: Vec<f64>,
     unit: f64,
+}
+
+/// The root mean square of `count` values held by their binary logarithms: the largest, and the sum of squares over its.
+#[derive(Clone, Copy)]
+struct RootMeanSquare {
+    largest: f64,
+    squares: f64,
+    count: f64,
+}
+
+impl RootMeanSquare {
+    const NONE: Self = Self {
+        largest: f64::NEG_INFINITY,
+        squares: 0.0,
+        count: 0.0,
+    };
+
+    fn add(&mut self, log: f64) {
+        if log > self.largest {
+            self.squares *= (2.0 * (self.largest - log)).exp2();
+            self.largest = log;
+        }
+        self.squares += (2.0 * (log - self.largest)).exp2();
+        self.count += 1.0;
+    }
+
+    /// Its binary logarithm, zero for none.
+    fn log(self) -> f64 {
+        if self.count > 0.0 {
+            self.largest + 0.5 * (self.squares / self.count).log2()
+        } else {
+            0.0
+        }
+    }
 }
 
 impl Balance {
@@ -162,35 +194,33 @@ impl Balance {
                     .map(move |(at, value)| (at / n, at % n, value.abs().log2(), of_e))
             })
             .collect();
-        let mean = |(sum, count): (f64, f64)| if count > 0.0 { sum / count } else { 0.0 };
         let [mut left, mut right] = [vec![0.0_f64; n], vec![0.0_f64; n]];
         let mut unit = 0.0_f64;
         for _ in 0..BALANCE_PASSES {
             let mut moved = 0.0_f64;
             for by_row in [true, false] {
-                let mut sums = vec![(0.0_f64, 0.0_f64); n];
+                let mut sizes = vec![RootMeanSquare::NONE; n];
                 for &(i, j, size, of_e) in &entries {
                     let other = if by_row { right[j] } else { left[i] };
-                    let sum = &mut sums[if by_row { i } else { j }];
-                    sum.0 += size + other + if of_e { unit } else { 0.0 };
-                    sum.1 += 1.0;
+                    sizes[if by_row { i } else { j }]
+                        .add(size + other + if of_e { unit } else { 0.0 });
                 }
                 let scales = if by_row { &mut left } else { &mut right };
-                for (scale, sum) in scales.iter_mut().zip(sums) {
-                    let next = -mean(sum);
+                for (scale, size) in scales.iter_mut().zip(sizes) {
+                    let next = -size.log();
                     moved = moved.max((next - *scale).abs());
                     *scale = next;
                 }
-                let of_unit = (entries.iter().filter(|entry| entry.3))
-                    .fold((0.0, 0.0), |(sum, count), &(i, j, size, _)| {
-                        (sum + size + left[i] + right[j], count + 1.0)
-                    });
-                let next = -mean(of_unit);
+                let mut of_unit = RootMeanSquare::NONE;
+                for &(i, j, size, _) in entries.iter().filter(|entry| entry.3) {
+                    of_unit.add(size + left[i] + right[j]);
+                }
+                let next = -of_unit.log();
                 moved = moved.max((next - unit).abs());
                 unit = next;
             }
-            // Within a factor of `sqrt 2`: what the rounding to powers of two leaves anyway.
-            if moved < 0.5 {
+            // What the rounding to powers of two leaves anyway is a factor of `sqrt 2`.
+            if moved < 0.1 {
                 break;
             }
         }
@@ -214,90 +244,67 @@ impl Balance {
     }
 }
 
-/// faer 0.24's QZ with its multishift sweeps and aggressive early deflation held off: from its blocking threshold
-/// (n = 75) that path does not return on a regular pencil of exactly repeated eigenvalues (an isotropic rotor beam),
-/// where the single-shift QZ, bounded at `30 n` sweeps, converges.
-fn single_shift() -> GeneralizedSchurParams {
-    let mut params: GeneralizedSchurParams = auto!(c64);
-    params.blocking_threshold = usize::MAX;
-    params
-}
-
 /// Reduce `(A, E)` to generalized Schur form: QR of `E`, Hessenberg-triangular reduction, then QZ.
-fn schur(a: &[f64], e: &[f64], n: usize) -> Result<(Schur, Vec<(c64, c64)>), String> {
+fn schur(a: &[f64], e: &[f64], n: usize) -> Result<(Pair, Vec<(c64, c64)>), String> {
+    // The QR of `E` beside `A` and the identity leaves `Qᴴ A` and `Qᴴ` in their places. On one thread, as the sweeps are:
+    // faer's own `qr` takes every one of the machine, whose handing over of so small a block outlasts the rest by far.
+    let (rows, columns) = (n, 3 * n);
+    let block = recommended_block_size::<c64>(rows, columns);
     let mut workspace = MemBuffer::try_new(StackReq::any_of(&[
+        qr_in_place_scratch::<c64>(rows, columns, block, Par::Seq, Spec::default()),
         generalized_hessenberg_scratch::<c64>(n, auto!(c64)),
-        hessenberg_to_qz_scratch::<c64>(n, Par::Seq, single_shift()),
     ]))
     .map_err(|_| "QZ workspace allocation refused; use a smaller dense pencil or more memory")?;
-    let mass = Mat::from_fn(n, n, |i, j| c64::new(e[i * n + j], 0.0)).qr();
-    let triangle = mass.R();
-    let mut q = mass.compute_Q();
-    let mut form = Schur {
-        s: q.adjoint() * Mat::from_fn(n, n, |i, j| c64::new(a[i * n + j], 0.0)),
+    let mut beside = Mat::from_fn(rows, columns, |i, j| {
+        let value = match (j / n, j % n) {
+            (0, j) => e[i * n + j],
+            (1, j) => a[i * n + j],
+            (_, j) => f64::from(u8::from(i == j)),
+        };
+        c64::new(value, 0.0)
+    });
+    qr_in_place(
+        beside.as_mut(),
+        Mat::zeros(block, n).as_mut(),
+        Par::Seq,
+        MemStack::new(&mut workspace),
+        Spec::default(),
+    );
+
+    let mut form = Pair {
+        s: beside.submatrix(0, n, n, n).to_owned(),
         t: Mat::from_fn(n, n, |i, j| {
             if i <= j {
-                triangle[(i, j)]
+                beside[(i, j)]
             } else {
                 c64::new(0.0, 0.0)
             }
         }),
-        q: Mat::new(),
+        q: beside.submatrix(0, 2 * n, n, n).adjoint().to_owned(),
         z: Mat::identity(n, n),
     };
     generalized_hessenberg(
         form.s.as_mut(),
         form.t.as_mut(),
-        Some(q.as_mut()),
+        Some(form.q.as_mut()),
         Some(form.z.as_mut()),
         Par::Seq,
         MemStack::new(&mut workspace),
         auto!(c64),
     );
-    let mut alpha = Mat::<c64>::zeros(n, 1);
-    let mut beta = Mat::<c64>::zeros(n, 1);
-    loop {
-        hessenberg_to_qz(
-            form.s.as_mut(),
-            form.t.as_mut(),
-            Some(q.as_mut()),
-            Some(form.z.as_mut()),
-            alpha.col_mut(0),
-            beta.col_mut(0),
-            ComputeEigenvectors::Yes,
-            Par::Seq,
-            single_shift(),
-            MemStack::new(&mut workspace),
-        );
-        let coupled = |s: &Mat<c64>| (1..n).filter(|&k| s[(k, k - 1)].norm() > 0.0).count();
-        let left = coupled(&form.s);
-        if left == 0 {
-            break;
-        }
-        // faer ends a mode once its subdiagonal is within epsilon of the largest ENTRY, where the rounding of a long
-        // pencil stands above it: the sweeps run out and the pairs above it are never written. LAPACK's `zhgeqz` takes
-        // the Frobenius norm; so does this, and hands the pencil back.
-        let negligible = f64::EPSILON * form.s.norm_l2();
-        for k in 1..n {
-            if form.s[(k, k - 1)].norm() <= negligible {
-                form.s[(k, k - 1)] = c64::new(0.0, 0.0);
-            }
-        }
-        if coupled(&form.s) == left {
-            return Err(format!(
-                "the QZ iteration did not converge: {left} of {n} modes stay coupled after 30 sweeps a mode; rescale \
-                 the descriptor pencil"
-            ));
-        }
-    }
-    form.q = q;
-    let pairs = (0..n).map(|k| (alpha[(k, 0)], beta[(k, 0)])).collect();
+    form.reduce().map_err(|mode| {
+        format!(
+            "the QZ iteration did not converge: mode {mode} of {n} stays coupled after 30 sweeps a mode; rescale the \
+             descriptor pencil"
+        )
+    })?;
+    let pairs = (0..n).map(|k| (form.s[(k, k)], form.t[(k, k)])).collect();
     Ok((form, pairs))
 }
 
 /// The generalized Schur form of a pencil admitted as finite, square and regular, with its eigenvalues; both empty for
 /// `n = 0`.
-fn regular_schur(a: &[f64], e: &[f64], n: usize) -> Result<(Schur, Vec<(c64, c64)>), String> {
+fn regular_schur(a: &[f64], e: &[f64], n: usize) -> Result<(Pair, Vec<(c64, c64)>), String> {
     if n.checked_mul(n) != Some(a.len())
         || a.len() != e.len()
         || a.iter().chain(e).any(|x| !x.is_finite())
@@ -307,7 +314,7 @@ fn regular_schur(a: &[f64], e: &[f64], n: usize) -> Result<(Schur, Vec<(c64, c64
     if n == 0 {
         let none = Mat::new;
         return Ok((
-            Schur {
+            Pair {
                 s: none(),
                 t: none(),
                 q: none(),
@@ -357,8 +364,7 @@ pub type HomogeneousPair = ([f64; 2], [f64; 2]);
 
 /// The homogeneous eigenvalues of the row-major, real square matrices `A` and `E`, in QZ order, without the
 /// back-substitution of any vector: for a sweep that reads only the spectrum. The reduction and its refusals are those
-/// of [`generalized_modes`]; it still accumulates its transformations, because faer 0.24's reduction without them
-/// returns `alpha = beta = 0` on regular pencils it otherwise solves (a 64-dof rotor beam).
+/// of [`generalized_modes`].
 ///
 /// # Errors
 /// As [`generalized_modes`], vectors aside.
