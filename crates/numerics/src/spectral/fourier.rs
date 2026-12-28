@@ -79,7 +79,7 @@ fn sample_scale(samples: impl IntoIterator<Item = [f64; 2]>) -> Result<f64, DftE
     Ok(if scale == 0.0 { 1.0 } else { scale })
 }
 
-/// Positive root without a growing angle or an overflowing index product.
+/// The residues `j k mod N` of one bin `k`, without a growing angle or an overflowing index product.
 struct Phase {
     count: usize,
     bin: usize,
@@ -95,7 +95,7 @@ impl Phase {
         }
     }
 
-    fn next(&mut self) -> (f64, f64) {
+    fn next(&mut self) -> usize {
         let residue = self.residue;
         let wrap_at = self.count - self.bin;
         self.residue = if residue >= wrap_at {
@@ -103,25 +103,35 @@ impl Phase {
         } else {
             residue + self.bin
         };
-        // These exact grid roots need no trigonometric approximation. A tiny stray real or
-        // imaginary component is not harmless when rescaled by a large input amplitude.
-        if residue == 0 {
-            return (0.0, 1.0);
-        }
-        if self.count.is_multiple_of(2) && residue == self.count / 2 {
-            return (0.0, -1.0);
-        }
-        if self.count.is_multiple_of(4) {
-            let quarter = self.count / 4;
-            if residue == quarter {
-                return (1.0, 0.0);
-            }
-            if residue == self.count - quarter {
-                return (-1.0, 0.0);
-            }
-        }
-        (TAU * residue as f64 / self.count as f64).sin_cos()
+        residue
     }
+}
+
+/// `(sin, cos)` of `2 pi residue / count`.
+fn root(count: usize, residue: usize) -> (f64, f64) {
+    // These exact grid roots need no trigonometric approximation. A tiny stray real or
+    // imaginary component is not harmless when rescaled by a large input amplitude.
+    if residue == 0 {
+        return (0.0, 1.0);
+    }
+    if count.is_multiple_of(2) && residue == count / 2 {
+        return (0.0, -1.0);
+    }
+    if count.is_multiple_of(4) {
+        let quarter = count / 4;
+        if residue == quarter {
+            return (1.0, 0.0);
+        }
+        if residue == count - quarter {
+            return (-1.0, 0.0);
+        }
+    }
+    (TAU * residue as f64 / count as f64).sin_cos()
+}
+
+/// Every root of one count, for a transform that reads most of them again in each bin.
+pub(super) fn roots(count: usize) -> Vec<(f64, f64)> {
+    (0..count).map(|residue| root(count, residue)).collect()
 }
 
 fn rotate([real, imaginary]: [f64; 2], (sine, cosine): (f64, f64)) -> [f64; 2] {
@@ -144,11 +154,29 @@ pub(super) fn forward_bin(
     bin: usize,
     samples: impl IntoIterator<Item = [f64; 2]>,
 ) -> [f64; 2] {
+    projected(count, bin, samples, |residue| root(count, residue))
+}
+
+/// [`forward_bin`] with its roots read from the table [`roots`] made of the same count, bit for bit the same sum.
+pub(super) fn forward_bin_by(
+    table: &[(f64, f64)],
+    bin: usize,
+    samples: impl IntoIterator<Item = [f64; 2]>,
+) -> [f64; 2] {
+    projected(table.len(), bin, samples, |residue| table[residue])
+}
+
+fn projected(
+    count: usize,
+    bin: usize,
+    samples: impl IntoIterator<Item = [f64; 2]>,
+    root: impl Fn(usize) -> (f64, f64),
+) -> [f64; 2] {
     let mut phase = Phase::new(count, bin);
     let mut sum = [0.0_f64; 2];
     let mut correction = [0.0; 2];
     for sample in samples {
-        let (sine, cosine) = phase.next();
+        let (sine, cosine) = root(phase.next());
         accumulate(&mut sum, &mut correction, rotate(sample, (-sine, cosine)));
     }
     [sum[0] + correction[0], sum[1] + correction[1]]
@@ -397,7 +425,7 @@ fn synthesize_with_scale(
     for &(time_bin, space_bin, mode) in modes {
         let mut space_phase = Phase::new(space_count, space_bin);
         space_phases.clear();
-        space_phases.extend((0..space_count).map(|_| space_phase.next()));
+        space_phases.extend((0..space_count).map(|_| root(space_count, space_phase.next())));
         let mut time_phase = Phase::new(time_count, time_bin);
         let normalized = mode.map(|component| component / scale);
         // Reuse the spatial roots across all time samples: no sin_cos per mode per grid cell.
@@ -405,7 +433,7 @@ fn synthesize_with_scale(
             .chunks_exact_mut(space_count)
             .zip(corrections.chunks_exact_mut(space_count))
         {
-            let at_time = rotate(normalized, time_phase.next());
+            let at_time = rotate(normalized, root(time_count, time_phase.next()));
             for ((sample, correction), &phase) in row.iter_mut().zip(corrections).zip(&space_phases)
             {
                 accumulate(sample, correction, rotate(at_time, phase));

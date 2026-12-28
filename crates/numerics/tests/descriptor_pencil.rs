@@ -589,3 +589,61 @@ fn outputs_no_equation_reads_leave_the_finite_modes_exact() {
             .collect(),
     );
 }
+
+/// A steel shaft of 20 mm and 1 m between two pins with a disk of 10 kg at midspan, `N` elements in two like planes
+/// coupled by the disk's gyroscopic moment alone, at the spin `omega`: `[[0, I], [-K, -omega G]]` beside `diag(I, M)`.
+fn spinning_disk<const N: usize>(omega: f64) -> (Vec<f64>, Vec<f64>, usize) {
+    let (mut k, mut m, n, _) = pinned_beam::<N>();
+    // From the 50 mm shaft's to this one's: the bending goes with the fourth power of the side, the mass with the second.
+    k.iter_mut().for_each(|value| *value *= 0.0256);
+    m.iter_mut().for_each(|value| *value *= 0.16);
+    let (deflection, slope) = (N / 2 - 1, N - 1 + N / 2);
+    m[deflection * n + deflection] += 10.0;
+    m[slope * n + slope] += 0.05625;
+    let (half, s) = (2 * n, 4 * n);
+    let (mut a, mut e) = (vec![0.0; s * s], vec![0.0; s * s]);
+    for i in 0..half {
+        a[i * s + half + i] = 1.0;
+        e[i * s + i] = 1.0;
+    }
+    for plane in [0, n] {
+        for i in 0..n {
+            for j in 0..n {
+                a[(half + plane + i) * s + plane + j] = -k[i * n + j];
+                e[(half + plane + i) * s + half + plane + j] = m[i * n + j];
+            }
+        }
+    }
+    let polar = 0.1125 * omega;
+    a[(half + slope) * s + half + n + slope] = -polar;
+    a[(half + n + slope) * s + half + slope] = polar;
+    (a, e, s)
+}
+
+/// The planes are alike and the disk couples them weakly, so every mode has a near twin. A shift whose root cancels there
+/// is good to half the digits and leaves the last subdiagonal standing above rounding: two spins in three did not end.
+#[test]
+fn a_spinning_disk_s_shaft_converges_at_every_spin() {
+    for step in 0..=80 {
+        let omega = 25.0 * f64::from(step);
+        let (a, e, s) = spinning_disk::<20>(omega);
+        let pairs =
+            generalized_eigenvalues(&a, &e, s).unwrap_or_else(|why| panic!("{omega}: {why}"));
+        let values: Vec<c64> = pairs
+            .iter()
+            .map(|&(alpha, beta)| complex(alpha) / complex(beta))
+            .collect();
+        // Nothing damps the shaft: every whirl is undamped, and turns either way.
+        let fastest = values.iter().map(|value| value.im).fold(0.0, f64::max);
+        assert_eq!(values.iter().filter(|value| value.im > 0.0).count(), s / 2);
+        assert!(
+            values.iter().all(|value| value.re.abs() < 1e-9 * fastest),
+            "{omega}"
+        );
+        if step % 20 == 1 {
+            for mode in &generalized_modes(&a, &e, s).unwrap() {
+                check_residuals(mode, &a, &e);
+            }
+        }
+    }
+}

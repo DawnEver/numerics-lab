@@ -7,15 +7,15 @@
 
 mod fourier;
 
-use fourier::forward_bin;
 pub use fourier::{
     dft2_bins, dft_bins, synthesize_fourier_2d, synthesize_real_fourier_2d, DftError,
 };
+use fourier::{forward_bin, forward_bin_by, roots};
 
 /// `X_k = sum_j x_j e^{-i 2 pi j k / N}` for `k` in `bins`, as `[re, im]`.
 fn dft(series: &[f64], bins: std::ops::RangeInclusive<usize>) -> Vec<[f64; 2]> {
-    let count = series.len();
-    bins.map(|bin| forward_bin(count, bin, series.iter().map(|&sample| [sample, 0.0])))
+    let table = roots(series.len());
+    bins.map(|bin| forward_bin_by(&table, bin, series.iter().map(|&sample| [sample, 0.0])))
         .collect()
 }
 
@@ -212,12 +212,13 @@ fn resample_period(series: &[f64], grid: usize) -> Vec<f64> {
         nyquist[0] *= 0.5;
         nyquist[1] *= 0.5;
     }
+    let table = roots(grid);
     (0..grid)
         .map(|m| {
             // Each negative bin contributes the conjugate of its positive partner.
             // Visit only occupied bins, not the zeros of a grid-sized padded spectrum.
             let inverse_bin = if m == 0 { 0 } else { grid - m };
-            let positive = forward_bin(grid, inverse_bin, spectrum.iter().copied())[0];
+            let positive = forward_bin_by(&table, inverse_bin, spectrum.iter().copied())[0];
             (dc + 2.0 * positive) / count as f64
         })
         .collect()
@@ -322,6 +323,21 @@ mod tests {
         let mut expected = vec![0.0; 8];
         expected[2] = 1.2;
         assert_values_t(&spectrum, &expected);
+    }
+
+    /// The table of roots changes where a root is computed, never which: the coefficients are the same bits.
+    #[test]
+    fn every_bin_by_the_table_of_roots_is_the_bin_alone() {
+        for count in [1, 2, 7, 12, 360] {
+            let series = sampled(count, |t| {
+                0.4 + (3.0 * t + 0.2).sin() - 1e-9 * (t * t).cos()
+            });
+            let alone = |bin| forward_bin(count, bin, series.iter().map(|&sample| [sample, 0.0]));
+            let bits = |[re, im]: [f64; 2]| [re.to_bits(), im.to_bits()];
+            for (bin, coefficient) in dft(&series, 0..=count / 2).into_iter().enumerate() {
+                assert_eq!(bits(coefficient), bits(alone(bin)), "{count} {bin}");
+            }
+        }
     }
 
     #[test]

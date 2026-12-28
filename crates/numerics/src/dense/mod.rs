@@ -29,6 +29,8 @@ pub mod logm;
 pub mod matrix;
 #[cfg(feature = "threaded")]
 pub mod pencil;
+#[cfg(feature = "threaded")]
+mod qz;
 #[cfg(feature = "dense_least_squares")]
 pub mod svd;
 mod symmetric_eigen;
