@@ -540,3 +540,52 @@ fn a_long_regular_pencil_is_not_taken_for_a_singular_one() {
         }
     }
 }
+
+/// Four states whose rates are algebraic unknowns, and four outputs no equation reads. No scaling gives such a pencil
+/// rows and columns of equal norm: a balancing that sought one ran to 1e-14 and 1e14, and the roots were 0.2 % off
+/// without a refusal.
+#[test]
+fn outputs_no_equation_reads_leave_the_finite_modes_exact() {
+    // Decay rates 20, 100, 150 and 3000, mixed by a matrix of determinant one.
+    let mixed = [
+        [7960.0, -5190.0, -2720.0, 2690.0],
+        [25060.0, -16640.0, -8420.0, 8440.0],
+        [41420.0, -27680.0, -13840.0, 13980.0],
+        [76660.0, -51390.0, -25520.0, 25790.0],
+    ];
+    let n = 12;
+    let (mut a, mut e) = (vec![0.0; n * n], vec![0.0; n * n]);
+    for i in 0..4 {
+        e[i * n + i] = 1.0;
+        a[i * n + 4 + i] = 1.0;
+        a[(4 + i) * n + 4 + i] = 1.0;
+        a[(4 + i) * n..][..4].copy_from_slice(&mixed[i]);
+        a[(8 + i) * n + 8 + i] = 1.0;
+        a[(8 + i) * n + i] = -2.0;
+    }
+    let check = |mut rates: Vec<f64>| {
+        rates.sort_by(f64::total_cmp);
+        assert_eq!(rates.len(), 4, "{rates:?}");
+        for (rate, exact) in rates.iter().zip([20.0, 100.0, 150.0, 3000.0]) {
+            assert!((rate / exact - 1.0).abs() < 1e-10, "{rate}: {exact}");
+        }
+    };
+    let finite = |alpha: [f64; 2], beta: [f64; 2]| {
+        (complex(beta).norm() > 1e-12 * complex(alpha).norm())
+            .then(|| -(complex(alpha) / complex(beta)).re)
+    };
+    check(
+        generalized_eigenvalues(&a, &e, n)
+            .unwrap()
+            .into_iter()
+            .filter_map(|(alpha, beta)| finite(alpha, beta))
+            .collect(),
+    );
+    check(
+        generalized_modes(&a, &e, n)
+            .unwrap()
+            .iter()
+            .filter_map(|mode| finite(mode.alpha, mode.beta))
+            .collect(),
+    );
+}
