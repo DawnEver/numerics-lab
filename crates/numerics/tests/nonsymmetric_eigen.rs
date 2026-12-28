@@ -108,3 +108,33 @@ fn malformed_input_is_refused_by_name() {
         Err(EigenError::LeadingZero)
     );
 }
+
+#[test]
+fn roots_under_coefficients_of_unlike_size_keep_their_digits() {
+    // The loop modes of a current-controlled drive; the roots by mpmath at 50 digits.
+    let coefficients = [
+        1.5e-09,
+        9.325e-06,
+        0.016_071_996_000_000_005,
+        3.821_146_400_000_001,
+        276.150_000_000_000_03,
+        4500.0,
+    ];
+    let expected = [
+        (-22.817_270_949_099_186, 0.0),
+        (-101.387_909_011_033_37, 0.0),
+        (-142.371_820_457_185_5, 0.0),
+        (-2_975.044_833_124_674_4, -507.561_299_237_192_26),
+        (-2_975.044_833_124_674_4, 507.561_299_237_192_26),
+    ];
+    let mut roots = polynomial_roots(&coefficients).unwrap();
+    roots.sort_by(|a, b| {
+        a.re.abs()
+            .total_cmp(&b.re.abs())
+            .then(a.im.total_cmp(&b.im))
+    });
+    for (root, (re, im)) in roots.iter().zip(expected) {
+        let off = (root.re - re).hypot(root.im - im) / re.hypot(im);
+        assert!(off < 1e-13, "{root:?} is off {re} + {im}i by {off:e}");
+    }
+}
