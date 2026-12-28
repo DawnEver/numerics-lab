@@ -5,6 +5,7 @@
 //! * [`stability`]: the one Routh-Hurwitz table; Schur and Kharitonov certificates reduce to it.
 //! * [`mod@margins`]: gain and phase margins of a SISO loop.
 //! * [`participation`]: modal participation factors of a descriptor pencil.
+//! * `reduction` (feature `threaded`): balanced and moment-matching bases of a symmetric first-order system.
 //! * [`resolvent`]: the transfer matrix of `(A, B, C, D)` at a complex point, with one widened correction.
 //! * [`identification`]: ARX, output-error and continuous transfer-function fits.
 //! * [`guard_scan`]: armed threshold arrivals of affine guard reads, tied to an instant `tie`, with `brentq`.
@@ -18,6 +19,8 @@ pub mod identification;
 pub mod margins;
 #[cfg(feature = "threaded")]
 pub mod participation;
+#[cfg(feature = "threaded")]
+pub mod reduction;
 #[cfg(feature = "threaded")]
 pub mod resolvent;
 pub mod stability;
