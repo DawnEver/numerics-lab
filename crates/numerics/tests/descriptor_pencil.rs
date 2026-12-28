@@ -478,3 +478,65 @@ fn a_pencil_in_mixed_units_keeps_its_slow_modes() {
         }
     }
 }
+
+/// The stiffness (over the density) and consistent mass (over the bulk modulus) of a 1 m air duct with rigid walls: one
+/// column of `layers` square cells, two linear triangles each.
+fn rigid_duct(layers: usize, density: f64) -> (Vec<f64>, Vec<f64>, usize) {
+    let n = 2 * (layers + 1);
+    let sound_speed = 343.0;
+    let width = 1.0 / layers as f64;
+    let point = |node: usize| [(node % 2) as f64 * width, (node / 2) as f64 / layers as f64];
+    let (mut k, mut m) = (vec![0.0; n * n], vec![0.0; n * n]);
+    for i in 0..layers {
+        let (a, b, c, d) = (2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 3);
+        for cell in [[a, b, d], [a, d, c]] {
+            let p = cell.map(point);
+            let edge = [0, 1, 2].map(|v| {
+                let (q, r) = (p[(v + 1) % 3], p[(v + 2) % 3]);
+                [q[1] - r[1], r[0] - q[0]]
+            });
+            let twice = edge[0][0] * edge[1][1] - edge[0][1] * edge[1][0];
+            for r in 0..3 {
+                for s in 0..3 {
+                    let stiff = (edge[r][0] * edge[s][0] + edge[r][1] * edge[s][1]) / (2.0 * twice);
+                    let mass = twice / 24.0 * if r == s { 2.0 } else { 1.0 };
+                    k[cell[r] * n + cell[s]] += stiff / density;
+                    m[cell[r] * n + cell[s]] += mass / (density * sound_speed * sound_speed);
+                }
+            }
+        }
+    }
+    (k, m, n)
+}
+
+/// Whether faer's sweeps run out on this pencil hangs on its last digit, so four roundings of it are reduced. The first
+/// was refused as singular before the remaining coupling was judged by the norm of the pencil.
+#[test]
+fn a_long_regular_pencil_is_not_taken_for_a_singular_one() {
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut rounded = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        1.0 + ((seed % 5) as f64 - 2.0) * f64::EPSILON
+    };
+    let layers = 200;
+    for _ in 0..4 {
+        let (mut k, mut m, n) = rigid_duct(layers, 1.2);
+        for value in k.iter_mut().chain(m.iter_mut()) {
+            *value *= rounded();
+        }
+        let mut squares: Vec<f64> = generalized_eigenvalues(&k, &m, n)
+            .unwrap()
+            .iter()
+            .map(|(alpha, beta)| (complex(*alpha) / complex(*beta)).re)
+            .collect();
+        squares.sort_by(f64::total_cmp);
+        // The rigid mode, then the axial ones of a chain of linear elements to second order in the cell.
+        assert!(squares[0].abs() < 1e-9 * squares[1]);
+        for (at, square) in squares[1..4].iter().enumerate() {
+            let exact = (std::f64::consts::PI * (at + 1) as f64 * 343.0).powi(2);
+            assert!((square / exact - 1.0).abs() < 1e-3, "{at}: {square}");
+        }
+    }
+}

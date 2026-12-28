@@ -701,9 +701,11 @@ fn mass_orthogonal(candidates: &[Vector], opts: &ModesOptions) -> bool {
     })
 }
 
-/// A request whose Krylov basis would approach the order of the space.
+/// A request for every mode, or one whose Krylov basis would approach the order of the space.
 fn near_full(order: usize, count: usize, opts: &ModesOptions) -> bool {
-    order > opts.min_capacity && (count + opts.guard).saturating_mul(opts.capacity_factor) >= order
+    count == order
+        || order > opts.min_capacity
+            && (count + opts.guard).saturating_mul(opts.capacity_factor) >= order
 }
 
 /// The [`ModesError::Capacity`] of a near-full sparse request: the largest count the extractor bounds.
@@ -898,14 +900,14 @@ fn check_pencil(k: &Csr, m: &Csr, count: usize, shift: f64) -> Result<(), ModesE
     if k.shape() != (n, n)
         || m.shape() != (n, n)
         || count == 0
-        || count >= n
+        || count > n
         || !shift.is_finite()
         || k.values().iter().chain(m.values()).any(|v| !v.is_finite())
         || !k.is_symmetric(0.0)
         || !m.is_symmetric(0.0)
     {
         return Err(ModesError::Invalid(
-            "expected a matching finite symmetric pencil, 0 < count < order, and a finite shift",
+            "expected a matching finite symmetric pencil, 0 < count <= order, and a finite shift",
         ));
     }
     Ok(())

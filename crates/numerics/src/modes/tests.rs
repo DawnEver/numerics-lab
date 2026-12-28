@@ -66,6 +66,26 @@ fn a_fixed_fixed_chain_has_the_closed_form_spectrum() {
     assert!(orthogonality < 1e-12);
 }
 
+/// Every mode of a pencil, its rigid one included, of an order below the sparse basis and of one above it.
+#[test]
+fn a_request_for_every_mode_is_solved_densely() {
+    for n in [6, 90] {
+        // Free ends: the first mode is rigid, mode j has the eigenvalue 2 - 2 cos(pi j / n).
+        let (k, m) = (chain(n, 1.0, 1.0), diagonal(vec![1.0; n]));
+        let modes = nearest(&k, &m, n, 0.0, &ModesOptions::default()).unwrap();
+        assert_eq!((modes.values.len(), modes.vectors.len()), (n, n));
+        for (j, value) in modes.values.iter().enumerate() {
+            let half = (std::f64::consts::PI * j as f64 / (2 * n) as f64).sin();
+            assert!(
+                (value - 4.0 * half * half).abs() < 1e-13,
+                "{n} {j}: {value}"
+            );
+        }
+    }
+    let (k, m) = (chain(6, 1.0, 1.0), diagonal(vec![1.0; 6]));
+    assert!(nearest(&k, &m, 7, 0.0, &ModesOptions::default()).is_err());
+}
+
 #[test]
 fn a_free_free_chain_keeps_its_rigid_mode_through_the_declared_kernel() {
     // lambda_j = 4 k sin^2(j pi / (2 n)), j = 0..: j = 0 is the rigid translation.
