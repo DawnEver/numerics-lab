@@ -1,7 +1,7 @@
 //! Eigenvalues of a dense real NONSYMMETRIC matrix, and the roots of a real polynomial read as the eigenvalues of its
 //! companion matrix.
 //!
-//! [`eigenvalues`] reduces the matrix to upper Hessenberg form and iterates the Francis double-shift QR to the real
+//! [`eigenvalues`] balances the matrix, reduces it to upper Hessenberg form and iterates the Francis double-shift QR to the real
 //! Schur form (faer's `evd`); a complex eigenvalue comes with its conjugate, adjacent. [`polynomial_roots`] builds
 //! the companion of the monic normalization (first row `-c_k / c_0`, ones on the subdiagonal), whose characteristic
 //! polynomial is the given one, and returns its eigenvalues: the backward-stable root finder of `numpy.roots`.
@@ -65,7 +65,57 @@ fn finite(v: &[f64]) -> Result<(), EigenError> {
         .map_or(Ok(()), |index| Err(EigenError::NonFinite { index }))
 }
 
+/// What one scaling must take off the sum of a row's and its column's norm to be worth it (Parlett and Reinsch 1969).
+const WORTH: f64 = 0.95;
+
+/// `D^-1 A D` of the row-major `a`, `D` powers of two that bring each row and its column to one size (Parlett and
+/// Reinsch 1969, LAPACK's `gebal` without its permutation).
+///
+/// The QR iteration errs by rounding of the LARGEST entry. A companion holds its coefficients beside ones, so without
+/// this its roots lose as many digits as the coefficients span. A similarity by powers of two moves no eigenvalue.
+fn balanced(a: &[f64], n: usize) -> Vec<f64> {
+    let mut b = a.to_vec();
+    let mut settled = false;
+    while !settled {
+        settled = true;
+        for i in 0..n {
+            let off = |at: &dyn Fn(usize) -> usize, b: &[f64]| -> f64 {
+                (0..n).filter(|&j| j != i).map(|j| b[at(j)].abs()).sum()
+            };
+            let mut column = off(&|j| j * n + i, &b);
+            let row = off(&|j| i * n + j, &b);
+            // a row or column of zeros alone holds its own eigenvalue; a sum past the range is no measure
+            if column == 0.0 || row == 0.0 || !(column + row).is_finite() {
+                continue;
+            }
+            let before = column + row;
+            let mut scale = 1.0_f64;
+            while column < row / 2.0 {
+                scale *= 2.0;
+                column *= 4.0;
+            }
+            while column >= row * 2.0 {
+                scale /= 2.0;
+                column /= 4.0;
+            }
+            if (column + row) / scale < WORTH * before {
+                settled = false;
+                for j in 0..n {
+                    b[i * n + j] /= scale;
+                }
+                for j in 0..n {
+                    b[j * n + i] *= scale;
+                }
+            }
+        }
+    }
+    b
+}
+
 /// Every eigenvalue of the row-major `n x n` real matrix `a`, complex pairs adjacent, in Schur order.
+///
+/// The matrix is balanced first, so an eigenvalue far below the largest entry keeps its digits as far as its own
+/// condition allows.
 ///
 /// # Errors
 /// [`EigenError`]: a wrong size, a non-finite entry, or a QR iteration that does not converge.
@@ -77,9 +127,12 @@ pub fn eigenvalues(a: &[f64], n: usize) -> Result<Vec<c64>, EigenError> {
     match n {
         0 => Ok(Vec::new()),
         1 => Ok(vec![c64::new(a[0], 0.0)]),
-        _ => Mat::from_fn(n, n, |i, j| a[i * n + j])
-            .eigenvalues()
-            .map_err(|_| EigenError::NotConverged),
+        _ => {
+            let b = balanced(a, n);
+            Mat::from_fn(n, n, |i, j| b[i * n + j])
+                .eigenvalues()
+                .map_err(|_| EigenError::NotConverged)
+        }
     }
 }
 
