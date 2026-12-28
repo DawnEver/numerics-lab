@@ -9,7 +9,7 @@
 //!
 //! The reduction is backward stable against the whole matrices, not against each entry, so a pencil whose rows are in
 //! different units loses the small ones: the identity rows of `[[0, I], [-K, -C]]` beside a stiffness of 1e9. The pencil
-//! is therefore balanced first, as Lemonnier and Van Dooren (2006) do, and its unknown rescaled with it.
+//! is therefore balanced first, as Ward (1981) does, and its unknown rescaled with it.
 
 use faer::dyn_stack::{MemBuffer, MemStack, StackReq};
 use faer::linalg::gevd::gen_hessenberg::{generalized_hessenberg, generalized_hessenberg_scratch};
@@ -135,12 +135,17 @@ fn unit(basis: MatRef<'_, c64>, schur: &[c64]) -> Vec<[f64; 2]> {
     mapped.into_iter().map(|c| packed(c / size)).collect()
 }
 
-/// The passes over rows, columns and the unknown that [`Balance::of`] makes at most.
+/// The passes over rows and columns that [`Balance::of`] makes at most; a few settle a pencil of hundreds.
 const BALANCE_PASSES: usize = 32;
 
-/// The diagonal scalings `L`, `R` and the unknown's unit `u` that make the rows and columns of `|L A R|^2 + |u L E R|^2`
-/// alike in size and its two terms too. All are powers of two, so scaling rounds nothing: the pencil `(L A R, u L E R)`
-/// has the eigenvalues over `u`, the right vectors `R^-1 x` and the left ones `L^-1 w`.
+/// The diagonal scalings `L`, `R` and the unknown's unit `u` that bring the entries of `L A R` and `u L E R` nearest to
+/// one: the least squares of their binary logarithms over the nonzero entries (Ward 1981), each pass exact in the rows,
+/// then in the columns. All are powers of two, so scaling rounds nothing: the pencil `(L A R, u L E R)` has the
+/// eigenvalues over `u`, the right vectors `R^-1 x` and the left ones `L^-1 w`.
+///
+/// The least squares is bounded for every pencil. Rows and columns of equal norm are not: where an entry lies on no
+/// permutation without a zero (an algebraic unknown no other equation reads), no such scaling exists, and the search for
+/// one runs off until the finite eigenvalues drown in the rounding of the rest.
 struct Balance {
     left: Vec<f64>,
     right: Vec<f64>,
@@ -149,40 +154,52 @@ struct Balance {
 
 impl Balance {
     fn of(a: &[f64], e: &[f64], n: usize) -> Self {
-        let mut balance = Self {
-            left: vec![1.0; n],
-            right: vec![1.0; n],
-            unit: 1.0,
-        };
+        let entries: Vec<(usize, usize, f64, bool)> = [(a, false), (e, true)]
+            .into_iter()
+            .flat_map(|(term, of_e)| {
+                (term.iter().enumerate())
+                    .filter(|(_, value)| **value != 0.0)
+                    .map(move |(at, value)| (at / n, at % n, value.abs().log2(), of_e))
+            })
+            .collect();
+        let mean = |(sum, count): (f64, f64)| if count > 0.0 { sum / count } else { 0.0 };
+        let [mut left, mut right] = [vec![0.0_f64; n], vec![0.0_f64; n]];
+        let mut unit = 0.0_f64;
         for _ in 0..BALANCE_PASSES {
-            let mut settled = true;
+            let mut moved = 0.0_f64;
             for by_row in [true, false] {
-                let mut sums = vec![0.0_f64; n];
-                let mut terms = [0.0_f64; 2];
-                for i in 0..n {
-                    for j in 0..n {
-                        let scale = balance.left[i] * balance.right[j];
-                        let of_a = (scale * a[i * n + j]).powi(2);
-                        let of_e = (scale * balance.unit * e[i * n + j]).powi(2);
-                        sums[if by_row { i } else { j }] += of_a + of_e;
-                        terms = [terms[0] + of_a, terms[1] + of_e];
-                    }
+                let mut sums = vec![(0.0_f64, 0.0_f64); n];
+                for &(i, j, size, of_e) in &entries {
+                    let other = if by_row { right[j] } else { left[i] };
+                    let sum = &mut sums[if by_row { i } else { j }];
+                    sum.0 += size + other + if of_e { unit } else { 0.0 };
+                    sum.1 += 1.0;
                 }
-                let scales = if by_row {
-                    &mut balance.left
-                } else {
-                    &mut balance.right
-                };
+                let scales = if by_row { &mut left } else { &mut right };
                 for (scale, sum) in scales.iter_mut().zip(sums) {
-                    settled &= rescale(scale, sum, 1.0);
+                    let next = -mean(sum);
+                    moved = moved.max((next - *scale).abs());
+                    *scale = next;
                 }
-                settled &= rescale(&mut balance.unit, terms[1], terms[0]);
+                let of_unit = (entries.iter().filter(|entry| entry.3))
+                    .fold((0.0, 0.0), |(sum, count), &(i, j, size, _)| {
+                        (sum + size + left[i] + right[j], count + 1.0)
+                    });
+                let next = -mean(of_unit);
+                moved = moved.max((next - unit).abs());
+                unit = next;
             }
-            if settled {
+            // Within a factor of `sqrt 2`: what the rounding to powers of two leaves anyway.
+            if moved < 0.5 {
                 break;
             }
         }
-        balance
+        let power = |scale: f64| scale.round().exp2();
+        Self {
+            left: left.into_iter().map(power).collect(),
+            right: right.into_iter().map(power).collect(),
+            unit: power(unit),
+        }
     }
 
     /// `(L A R, u L E R)`.
@@ -195,21 +212,6 @@ impl Balance {
         };
         (scaled(a, 1.0), scaled(e, self.unit))
     }
-}
-
-/// Multiplies `scale` by the power of two nearest `sqrt(target / sum)`, unless either is zero or the change is within
-/// a factor of two; whether it was left alone.
-fn rescale(scale: &mut f64, sum: f64, target: f64) -> bool {
-    let factor = (0.5 * (target / sum).log2()).round();
-    if !factor.is_finite() || factor.abs() < 1.0 {
-        return true;
-    }
-    let next = *scale * factor.exp2();
-    if !next.is_normal() {
-        return true;
-    }
-    *scale = next;
-    false
 }
 
 /// faer 0.24's QZ with its multishift sweeps and aggressive early deflation held off: from its blocking threshold
