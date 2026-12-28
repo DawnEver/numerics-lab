@@ -254,18 +254,40 @@ fn schur(a: &[f64], e: &[f64], n: usize) -> Result<(Schur, Vec<(c64, c64)>), Str
     );
     let mut alpha = Mat::<c64>::zeros(n, 1);
     let mut beta = Mat::<c64>::zeros(n, 1);
-    hessenberg_to_qz(
-        form.s.as_mut(),
-        form.t.as_mut(),
-        Some(q.as_mut()),
-        Some(form.z.as_mut()),
-        alpha.col_mut(0),
-        beta.col_mut(0),
-        ComputeEigenvectors::Yes,
-        Par::Seq,
-        single_shift(),
-        MemStack::new(&mut workspace),
-    );
+    loop {
+        hessenberg_to_qz(
+            form.s.as_mut(),
+            form.t.as_mut(),
+            Some(q.as_mut()),
+            Some(form.z.as_mut()),
+            alpha.col_mut(0),
+            beta.col_mut(0),
+            ComputeEigenvectors::Yes,
+            Par::Seq,
+            single_shift(),
+            MemStack::new(&mut workspace),
+        );
+        let coupled = |s: &Mat<c64>| (1..n).filter(|&k| s[(k, k - 1)].norm() > 0.0).count();
+        let left = coupled(&form.s);
+        if left == 0 {
+            break;
+        }
+        // faer ends a mode once its subdiagonal is within epsilon of the largest ENTRY, where the rounding of a long
+        // pencil stands above it: the sweeps run out and the pairs above it are never written. LAPACK's `zhgeqz` takes
+        // the Frobenius norm; so does this, and hands the pencil back.
+        let negligible = f64::EPSILON * form.s.norm_l2();
+        for k in 1..n {
+            if form.s[(k, k - 1)].norm() <= negligible {
+                form.s[(k, k - 1)] = c64::new(0.0, 0.0);
+            }
+        }
+        if coupled(&form.s) == left {
+            return Err(format!(
+                "the QZ iteration did not converge: {left} of {n} modes stay coupled after 30 sweeps a mode; rescale \
+                 the descriptor pencil"
+            ));
+        }
+    }
     form.q = q;
     let pairs = (0..n).map(|k| (alpha[(k, 0)], beta[(k, 0)])).collect();
     Ok((form, pairs))
