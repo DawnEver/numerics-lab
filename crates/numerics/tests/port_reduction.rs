@@ -1,5 +1,7 @@
 //! Balanced truncation within its bound, and the moments a Krylov basis matches, on a resistor-capacitor ladder.
 
+#![allow(clippy::many_single_char_names)] // the system's own K, E, B, n and w
+
 use faer::c64;
 use numerics::dense::matrix::dot;
 use numerics::linear::solve_direct;
@@ -24,7 +26,7 @@ fn ladder(n: usize) -> System {
     let mut k = Vec::new();
     let mut e = Vec::new();
     for i in 0..n {
-        let x = i as f64;
+        let x = f64::from(u32::try_from(i).unwrap());
         let g = 2.0 + (0.7 * x).sin();
         k.push((i, i, g));
         if i + 1 < n {
