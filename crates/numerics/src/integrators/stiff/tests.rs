@@ -10,7 +10,7 @@ use super::radau::{Attempt, Radau};
 use super::{integrate, Context, StiffMethod, StiffOptions, StiffProblem, StiffStats};
 use crate::integrators::dormand_prince::{advance, Trial};
 
-const METHODS: [StiffMethod; 7] = [
+const METHODS: [StiffMethod; 8] = [
     StiffMethod::RadauIIA,
     StiffMethod::Bdf {
         max_order: 5,
@@ -22,6 +22,7 @@ const METHODS: [StiffMethod; 7] = [
     },
     StiffMethod::Rodas3,
     StiffMethod::Rodas4,
+    StiffMethod::Rosenbrock23,
     StiffMethod::Rosenbrock34,
     StiffMethod::Seulex,
 ];
@@ -108,9 +109,9 @@ fn stiffness_is_handled_with_a_bounded_evaluation_count() {
         eprintln!("{method:?} {s:?} vs Dormand-Prince {explicit} evaluations");
         match method {
             // Linearly implicit Rosenbrock methods evaluate the exact Jacobian once per accepted
-            // step (no frozen-Jacobian Newton loop). Rodas3 (order 3(2)) takes O(tol^-1/3) steps
-            // and still beats explicit by >30x; Rodas4 (order 4(3)) stays under 3000 rhs evals.
-            StiffMethod::Rodas3 => {
+            // step (no frozen-Jacobian Newton loop). The order 3(2) pairs take O(tol^-1/3) steps
+            // and still beat explicit by >30x; Rodas4 (order 4(3)) stays under 3000 rhs evals.
+            StiffMethod::Rodas3 | StiffMethod::Rosenbrock23 => {
                 assert!(
                     s.rhs_evals * 30 < explicit && s.jacobian_evals == s.accepted,
                     "{method:?} {s:?} vs explicit {explicit}"
@@ -137,7 +138,7 @@ fn stiffness_is_handled_with_a_bounded_evaluation_count() {
 }
 
 #[test]
-fn rodas3_and_rodas4_converge_at_their_classical_orders() {
+fn the_linearly_implicit_methods_converge_at_their_classical_orders() {
     // Smooth non-autonomous nonlinear ODE: y' = -y^2 + cos(t) on [0, 1], judged against a tight
     // RadauIIA reference, with fixed max_step halved from h to h/2 (so the step is pinned to h).
     struct Smooth;
@@ -162,14 +163,17 @@ fn rodas3_and_rodas4_converge_at_their_classical_orders() {
     .unwrap()
     .last()[0];
 
-    for (method, expected_order) in [
-        (StiffMethod::Rodas3, 3.0),
-        (StiffMethod::Rodas4, 4.0),
-        (StiffMethod::Rosenbrock34, 4.0),
-        (StiffMethod::EulerImplicit, 2.0),
+    // Rosenbrock12 and Rosenbrock23 need narrower steps before their leading error term rules.
+    for (method, expected_order, widest) in [
+        (StiffMethod::Rodas3, 3.0, 0.1),
+        (StiffMethod::Rodas4, 4.0, 0.1),
+        (StiffMethod::Rosenbrock12, 2.0, 0.0125),
+        (StiffMethod::Rosenbrock23, 3.0, 0.05),
+        (StiffMethod::Rosenbrock34, 4.0, 0.1),
+        (StiffMethod::EulerImplicit, 2.0, 0.1),
     ] {
         let mut errors = Vec::new();
-        for &h in &[0.1, 0.05, 0.025] {
+        for h in [widest, widest / 2.0, widest / 4.0] {
             let mut opts = StiffOptions::uniform(1, 1.0, 1.0);
             opts.first_step = Some(h);
             opts.max_step = h;
@@ -188,7 +192,7 @@ fn rodas3_and_rodas4_converge_at_their_classical_orders() {
 }
 
 #[test]
-fn rodas3_and_rodas4_damp_extreme_stiffness_in_one_step_l_stability() {
+fn the_l_stable_rosenbrock_methods_damp_extreme_stiffness_in_one_step() {
     // Dynamic L-stability: y' = -1e10 y, y(0) = 1, single step h = 1 must land at |y(1)| ~ 0
     // (autonomous flag skips df/dt). Also verify forced variant y' = -1e10 (y - 1), y(0) = 0 -> y(1) ~ 1.
     struct Decay;
@@ -217,7 +221,12 @@ fn rodas3_and_rodas4_damp_extreme_stiffness_in_one_step_l_stability() {
             true
         }
     }
-    for method in [StiffMethod::Rodas3, StiffMethod::Rodas4] {
+    for method in [
+        StiffMethod::Rodas3,
+        StiffMethod::Rodas4,
+        StiffMethod::Rosenbrock12,
+        StiffMethod::Rosenbrock23,
+    ] {
         let mut opts = StiffOptions::uniform(1, 1.0, 1.0);
         opts.first_step = Some(1.0);
         opts.max_step = 1.0;
@@ -465,6 +474,24 @@ fn every_bdf_order_cap_is_selectable_and_a_bad_cap_is_refused() {
 }
 
 #[test]
+fn rosenbrock12_tracks_the_forced_stiff_solution_within_its_low_order() {
+    let options = StiffOptions::uniform(1, 1e-5, 1e-8);
+    let run = integrate(
+        &mut ForcedStiff,
+        StiffMethod::Rosenbrock12,
+        0.0,
+        &[2.0],
+        2.0,
+        &options,
+    )
+    .unwrap();
+    for (&t, y) in run.times.iter().zip(&run.states) {
+        let exact = t.cos() + (-1e4 * t).exp();
+        assert!((y - exact).abs() < 1e-3, "t = {t}: {y} vs {exact}");
+    }
+}
+
+#[test]
 fn rosenbrock34_reuses_stage_three_so_one_autonomous_step_costs_three_rhs_evals() {
     struct AutoDecay;
     impl StiffProblem for AutoDecay {
@@ -582,6 +609,8 @@ fn clipped_final_step_preserves_unclipped_suggested_next_step_across_all_stiff_m
         },
         StiffMethod::Rodas3,
         StiffMethod::Rodas4,
+        StiffMethod::Rosenbrock12,
+        StiffMethod::Rosenbrock23,
         StiffMethod::Rosenbrock34,
         StiffMethod::Seulex,
         StiffMethod::EulerImplicit,

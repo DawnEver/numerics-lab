@@ -1,6 +1,6 @@
-//! Linearly implicit L-stable stiffly accurate Rosenbrock methods for stiff ODEs `y' = f(t, y)`.
+//! Linearly implicit Rosenbrock methods for stiff ODEs `y' = f(t, y)`.
 //!
-//! Three embedded pairs are provided:
+//! Five embedded pairs are provided:
 //!
 //! - **Rodas3** (Sandu et al., 1997): 4 stages, order 3(2), `gamma = 1/2`, exact rational
 //!   coefficients, L-stable (`R(inf) = 0`) for both the order-3 advance and the embedded order-2
@@ -8,6 +8,12 @@
 //! - **Rodas4** (Hairer & Wanner, *Solving ODEs II*, IV.7, Table 6.4): 6 stages, order 4(3),
 //!   `gamma = 1/4`, L-stable for both the order-4 advance and the embedded order-3 estimate, and
 //!   stiffly accurate.
+//! - **Rosenbrock12** (`ROS2`; Verwer, Spee, Blom and Hundsdorfer, *SIAM J. Sci. Comput.* 20,
+//!   1999): 2 stages, order 2(1), `gamma = 1 + 1/sqrt(2)`, L-stable for the advance
+//!   (`R_hat(inf) = 1 - 1/gamma`).
+//! - **Rosenbrock23** (`ROS3`; Sandu et al., *Atmos. Environ.* 31, 1997): 3 stages with stage
+//!   reuse between stages 2 and 3 (only 2 `rhs` evaluations per step), order 3(2), L-stable for
+//!   the advance (`R_hat(inf) = 1/2`).
 //! - **Rosenbrock34** (Shampine, *ACM TOMS* 8, 1982; Hairer & Wanner IV.7, Table 7.2): 4 stages
 //!   with stage reuse between stages 3 and 4 (only 3 `rhs` evaluations per step), order 4(3),
 //!   `gamma = 1/2`, A-stable with strong stiff damping (`R(inf) = 1/3`, `R_hat(inf) = -1/3`).
@@ -167,6 +173,43 @@ const fn rodas4_tableau() -> Tableau<6> {
         m: [a51, a52, a53, a54, 1.0, 1.0],
         e: [0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
         error_exponent: 0.25,
+    }
+}
+
+/// Verwer et al. (1999) `ROS2`: 2 stages, order 2(1), `gamma = 1 + 1/sqrt(2)`, L-stable; the
+/// embedded solution is the first stage alone, `y_n + k_1`.
+const fn rosenbrock12_tableau() -> Tableau<2> {
+    let gamma = 1.0 + std::f64::consts::FRAC_1_SQRT_2;
+    Tableau {
+        gamma,
+        alpha: [0.0, 1.0],
+        gamma_i: [gamma, -gamma],
+        a_tilde: [[0.0, 0.0], [1.0 / gamma, 0.0]],
+        c_mat: [[0.0, 0.0], [-2.0 / gamma, 0.0]],
+        m: [1.5 / gamma, 0.5 / gamma],
+        e: [0.5 / gamma, 0.5 / gamma],
+        error_exponent: 0.5,
+    }
+}
+
+/// Sandu et al. (1997) `ROS3`: 3 stages, order 3(2), L-stable, `gamma` the root of
+/// `x^3 - 3 x^2 + 3 x / 2 - 1 / 6` in `(1/3, 1/2)`, stage reuse between stages 2 and 3 (2 `rhs`
+/// calls per step).
+const fn rosenbrock23_tableau() -> Tableau<3> {
+    let gamma = 0.435_866_521_508_459;
+    Tableau {
+        gamma,
+        alpha: [0.0, gamma, gamma],
+        gamma_i: [gamma, 0.242_919_964_548_168_05, 2.185_138_002_766_406],
+        a_tilde: [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+        c_mat: [
+            [0.0, 0.0, 0.0],
+            [-1.015_617_108_387_770_3, 0.0, 0.0],
+            [4.075_995_645_253_77, 9.207_679_429_833_08, 0.0],
+        ],
+        m: [1.0, 6.169_794_704_382_824_5, -0.427_722_565_432_185_73],
+        e: [0.5, -2.907_955_871_680_547, 0.223_540_698_978_115_7],
+        error_exponent: 1.0 / 3.0,
     }
 }
 
@@ -425,6 +468,30 @@ pub(crate) fn run_rodas4<P: StiffProblem>(
     run_tableau(ctx, &tab, t0, y0, t_end, options)
 }
 
+/// Integrate with `Rosenbrock12` (Verwer et al. 1999, 2-stage, order 2(1), L-stable).
+pub(crate) fn run_rosenbrock12<P: StiffProblem>(
+    ctx: &mut Context<'_, P>,
+    t0: f64,
+    y0: &[f64],
+    t_end: f64,
+    options: &StiffOptions,
+) -> Result<(), StiffError<P::Error>> {
+    let tab = rosenbrock12_tableau();
+    run_tableau(ctx, &tab, t0, y0, t_end, options)
+}
+
+/// Integrate with `Rosenbrock23` (Sandu et al. 1997, 3-stage with stage reuse, order 3(2), L-stable).
+pub(crate) fn run_rosenbrock23<P: StiffProblem>(
+    ctx: &mut Context<'_, P>,
+    t0: f64,
+    y0: &[f64],
+    t_end: f64,
+    options: &StiffOptions,
+) -> Result<(), StiffError<P::Error>> {
+    let tab = rosenbrock23_tableau();
+    run_tableau(ctx, &tab, t0, y0, t_end, options)
+}
+
 /// Integrate with `Rosenbrock34` (Shampine 1982, 4-stage with stage reuse, order 4(3)).
 pub(crate) fn run_rosenbrock34<P: StiffProblem>(
     ctx: &mut Context<'_, P>,
@@ -501,13 +568,13 @@ mod tests {
         assert!((b.iter().sum::<f64>() - 1.0).abs() < 1e-13);
         let o2: f64 = (0..S).map(|i| b[i] * beta_row[i]).sum();
         assert!((o2 - 0.5).abs() < 1e-13);
-        // Order 3.
+        // Order 3 (when requested).
         let o3a: f64 = (0..S).map(|i| b[i] * tab.alpha[i].powi(2)).sum();
-        assert!((o3a - 1.0 / 3.0).abs() < 1e-13);
+        assert!(order < 3 || (o3a - 1.0 / 3.0).abs() < 1e-13);
         let o3b: f64 = (0..S)
             .map(|i| b[i] * (0..S).map(|j| beta[i][j] * beta_row[j]).sum::<f64>())
             .sum();
-        assert!((o3b - 1.0 / 6.0).abs() < 1e-13);
+        assert!(order < 3 || (o3b - 1.0 / 6.0).abs() < 1e-13);
         // Order 4 (when requested).
         if order >= 4 {
             let o4a: f64 = (0..S).map(|i| b[i] * tab.alpha[i].powi(3)).sum();
@@ -550,7 +617,7 @@ mod tests {
         // Embedded order (order - 1) conditions up to order 3.
         assert!((b_hat.iter().sum::<f64>() - 1.0).abs() < 1e-13);
         let o2_hat: f64 = (0..S).map(|i| b_hat[i] * beta_row[i]).sum();
-        assert!((o2_hat - 0.5).abs() < 1e-13);
+        assert!(order < 3 || (o2_hat - 0.5).abs() < 1e-13);
         if order >= 4 {
             let o3a_hat: f64 = (0..S).map(|i| b_hat[i] * tab.alpha[i].powi(2)).sum();
             assert!((o3a_hat - 1.0 / 3.0).abs() < 1e-13);
@@ -562,9 +629,12 @@ mod tests {
     }
 
     #[test]
-    fn rodas3_rodas4_and_rosenbrock34_tableaux_satisfy_order_and_stability_conditions() {
+    fn every_tableau_satisfies_its_order_and_stability_conditions() {
         verify_order_and_stability(&rodas3_tableau(), 3, 0.0, 0.0);
         verify_order_and_stability(&rodas4_tableau(), 4, 0.0, 0.0);
+        let gamma = 1.0 + std::f64::consts::FRAC_1_SQRT_2;
+        verify_order_and_stability(&rosenbrock12_tableau(), 2, 0.0, 1.0 - 1.0 / gamma);
+        verify_order_and_stability(&rosenbrock23_tableau(), 3, 0.0, 0.5);
         verify_order_and_stability(&rosenbrock34_tableau(), 4, 1.0 / 3.0, -1.0 / 3.0);
     }
 }

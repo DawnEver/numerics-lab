@@ -13,6 +13,10 @@
 //!   ([`rosenbrock`], Sandu et al. 1997).
 //! - [`StiffMethod::Rodas4`] -- 6-stage, order-4(3) L-stable stiffly accurate Rosenbrock method
 //!   ([`rosenbrock`], Hairer & Wanner IV.7).
+//! - [`StiffMethod::Rosenbrock12`] -- 2-stage, order-2(1) L-stable Rosenbrock method
+//!   ([`rosenbrock`], Verwer et al. 1999).
+//! - [`StiffMethod::Rosenbrock23`] -- 3-stage, order-3(2) L-stable Rosenbrock method with stage
+//!   reuse (2 function evaluations per step; [`rosenbrock`], Sandu et al. 1997).
 //! - [`StiffMethod::Rosenbrock34`] -- 4-stage, order-4(3) A-stable Rosenbrock method with stage
 //!   reuse (3 function evaluations per step; [`rosenbrock`], Shampine 1982).
 //! - [`StiffMethod::Seulex`] -- variable-order linearly implicit Euler extrapolation
@@ -21,8 +25,8 @@
 //!   extrapolation ([`euler_implicit`]).
 //!
 //! Nonlinear implicit methods (`RadauIIA`, `Bdf`) run a simplified Newton iteration on a frozen
-//! Jacobian, while linearly implicit methods (`Rodas3`, `Rodas4`, `Rosenbrock34`, `Seulex`,
-//! `EulerImplicit`) solve linear stage/substep systems directly.
+//! Jacobian, while linearly implicit methods (`Rodas3`, `Rodas4`, `Rosenbrock12`,
+//! `Rosenbrock23`, `Rosenbrock34`, `Seulex`, `EulerImplicit`) solve linear stage/substep systems directly.
 //!
 //! Tolerances are per channel: an error vector `e` passes when the RMS of
 //! `e_i / (absolute_i + relative_i * |y_i|)` is at most one.
@@ -79,6 +83,11 @@ pub enum StiffMethod {
     Rodas3,
     /// Linearly implicit Rosenbrock, 6 stages, order 4(3), L-stable, stiffly accurate.
     Rodas4,
+    /// Linearly implicit Rosenbrock, 2 stages, order 2(1), L-stable, Verwer et al. 1999.
+    Rosenbrock12,
+    /// Linearly implicit Rosenbrock, 3 stages (2 function evaluations), order 3(2), L-stable,
+    /// Sandu et al. 1997.
+    Rosenbrock23,
     /// Linearly implicit Rosenbrock, 4 stages (3 function evaluations), order 4(3), Shampine 1982.
     Rosenbrock34,
     /// Variable-order linearly implicit Euler extrapolation (`SEULEX`, Hairer & Wanner IV.9).
@@ -247,6 +256,12 @@ pub fn integrate<P: StiffProblem>(
         }
         StiffMethod::Rodas3 => rosenbrock::run_rodas3(&mut ctx, t0, y0, t_end, options)?,
         StiffMethod::Rodas4 => rosenbrock::run_rodas4(&mut ctx, t0, y0, t_end, options)?,
+        StiffMethod::Rosenbrock12 => {
+            rosenbrock::run_rosenbrock12(&mut ctx, t0, y0, t_end, options)?;
+        }
+        StiffMethod::Rosenbrock23 => {
+            rosenbrock::run_rosenbrock23(&mut ctx, t0, y0, t_end, options)?;
+        }
         StiffMethod::Rosenbrock34 => {
             rosenbrock::run_rosenbrock34(&mut ctx, t0, y0, t_end, options)?;
         }
