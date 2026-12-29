@@ -1,17 +1,29 @@
-//! Linearly implicit Euler extrapolation (`SEULEX`, Hairer & Wanner, *Solving Ordinary
-//! Differential Equations II*, IV.9).
+//! Extrapolated linearly implicit one-step rules for stiff ODEs `y' = f(t, y)`.
 //!
-//! Extrapolates the autonomized linearly implicit Euler discretization
+//! Two rules ([`Rule`]) are repeated over `n_j` substeps `h = H / n_j` of one macro step `H`, each on
+//! ONE factored matrix `(1 / h) I - J`:
 //!
-//! ```text
-//! ((1 / h) I - J) (y_{m+1} - y_m) = f(t + m h, y_m) + h df/dt,   m = 0, ..., n_j - 1
-//! ```
+//! - **Linearly implicit Euler** (`SEULEX`, Hairer & Wanner, *Solving Ordinary Differential
+//!   Equations II*, IV.9), whose error expands in powers of `h`:
 //!
-//! over the harmonic-like step-count sequence `n_seq = [2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128]`
-//! (`K_MAXX = 12`) in an Aitken-Neville table `T_{j,m} = T_{j,m-1} + (T_{j,m-1} - T_{j-1,m-1}) / (n_j / n_{j-m} - 1)`.
-//! Step width and extrapolation column adapt jointly by minimizing the predicted work per unit
-//! step `cost_j / H_j`, while the Jacobian `J` is reused across consecutive accepted steps
-//! whenever the first-substep contraction monitor `theta` stays at or below `jac_redo`.
+//!   ```text
+//!   ((1 / h) I - J) (y_{m+1} - y_m) = f(t + m h, y_m) + h df/dt,   m = 0, ..., n_j - 1
+//!   ```
+//!
+//! - **Semi-implicit midpoint** (`SIBS`; Bader & Deuflhard, *Numer. Math.* 41, 1983), whose error
+//!   expands in powers of `h^2`, so a column gains two orders. With `d_m = y_{m+1} - y_m` it starts by
+//!   the Euler substep above and ends with a smoothing one:
+//!
+//!   ```text
+//!   ((1 / h) I - J) (d_m - d_{m-1}) = 2 (f(t + m h, y_m) - d_{m-1} / h),   m = 1, ..., n_j - 1
+//!   ((1 / h) I - J) (y_end - y_n)   = f(t + H, y_n) - d_{n-1} / h
+//!   ```
+//!
+//! The results fill an Aitken-Neville table `T_{j,m} = T_{j,m-1} + (T_{j,m-1} - T_{j-1,m-1}) / ((n_j / n_{j-m})^p - 1)`,
+//! `p` the power the expansion proceeds by. Step width and extrapolation column adapt jointly by
+//! minimizing the predicted work per unit step `cost_j / H_j`, while the Jacobian `J` is reused
+//! across consecutive accepted steps whenever the first-substep contraction monitor `theta` stays
+//! at or below `jac_redo`.
 
 #![allow(
     clippy::many_single_char_names,
@@ -22,11 +34,36 @@
 use super::{min_width, raw_first_width, rms, Context, StiffError, StiffOptions, StiffProblem};
 use crate::dense::DenseLu;
 
-/// Maximum extrapolation order index (`12` extrapolations, sequence length `13`).
-pub const K_MAXX: usize = 12;
+/// Substep counts `n_j` of Hairer & Wanner `SEULEX`.
+pub const SEULEX_SUBSTEPS: [usize; 13] = [2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128];
 
-/// Substep counts `n_j` (`j = 0..=K_MAXX`) of Hairer & Wanner `SEULEX`.
-pub const N_SEQ: [usize; K_MAXX + 1] = [2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128];
+/// Substep counts `n_j` of Bader & Deuflhard: `n_j / 2` is odd and `n_j / n_{j+1} <= 5/7`, which
+/// keeps the extrapolated midpoint rule stable at large `|h J|`.
+pub const SIBS_SUBSTEPS: [usize; 8] = [2, 6, 10, 14, 22, 34, 50, 70];
+
+/// The rule an extrapolation repeats over its substeps.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Rule {
+    LinearlyImplicitEuler,
+    SemiImplicitMidpoint,
+}
+
+impl Rule {
+    fn substeps(self) -> &'static [usize] {
+        match self {
+            Self::LinearlyImplicitEuler => &SEULEX_SUBSTEPS,
+            Self::SemiImplicitMidpoint => &SIBS_SUBSTEPS,
+        }
+    }
+
+    /// The power of `h` its error expansion proceeds by, which is the order one column gains.
+    fn power(self) -> i32 {
+        match self {
+            Self::LinearlyImplicitEuler => 1,
+            Self::SemiImplicitMidpoint => 2,
+        }
+    }
+}
 
 const SAFE1: f64 = 0.93;
 const SAFE2: f64 = 0.65;
@@ -53,17 +90,18 @@ fn factor_substep<P: StiffProblem>(
     DenseLu::factor(&mat, n).ok_or(StiffError::Singular { time: t })
 }
 
-struct SeulOutcome {
+struct SubstepOutcome {
     state: Vec<f64>,
     theta: f64,
 }
 
-/// Execute `n_steps` linearly implicit Euler substeps across macro-step `H` (`h = H / n_steps`).
-/// Returns `Ok(Some(SeulOutcome))` on finite completion or `Ok(None)` if an intermediate iterate
+/// Execute `n_steps` substeps of `rule` across macro-step `H` (`h = H / n_steps`).
+/// Returns `Ok(Some(SubstepOutcome))` on finite completion or `Ok(None)` if an intermediate iterate
 /// overflows or explodes.
 #[allow(clippy::too_many_arguments, clippy::cast_precision_loss)]
-fn seul<P: StiffProblem>(
+fn substeps<P: StiffProblem>(
     ctx: &mut Context<'_, P>,
+    rule: Rule,
     t: f64,
     y: &[f64],
     f0: &[f64],
@@ -73,7 +111,7 @@ fn seul<P: StiffProblem>(
     n_steps: usize,
     base_scale: &[f64],
     measure_theta: bool,
-) -> Result<Option<SeulOutcome>, StiffError<P::Error>> {
+) -> Result<Option<SubstepOutcome>, StiffError<P::Error>> {
     let n = ctx.n;
     let h = macro_h / (n_steps as f64);
     let inv_h = 1.0 / h;
@@ -91,6 +129,7 @@ fn seul<P: StiffProblem>(
     let mut y_curr: Vec<f64> = (0..n).map(|k| y[k] + dy0[k]).collect();
     let dy0_norm = rms(&dy0, base_scale);
     let mut theta = 0.0_f64;
+    let mut last = dy0.clone();
 
     for m in 1..n_steps {
         let t_m = t + (m as f64) * h;
@@ -105,10 +144,21 @@ fn seul<P: StiffProblem>(
             let filtered = lu.solve(&defect);
             theta = rms(&filtered, base_scale) / dy0_norm;
         }
-        for k in 0..n {
-            rhs[k] = fm[k] + h * df_dt[k];
-        }
-        let dy = lu.solve(&rhs);
+        let dy = match rule {
+            Rule::LinearlyImplicitEuler => {
+                for k in 0..n {
+                    rhs[k] = fm[k] + h * df_dt[k];
+                }
+                lu.solve(&rhs)
+            }
+            Rule::SemiImplicitMidpoint => {
+                for k in 0..n {
+                    rhs[k] = fm[k] - inv_h * last[k];
+                }
+                let half = lu.solve(&rhs);
+                (0..n).map(|k| last[k] + 2.0 * half[k]).collect()
+            }
+        };
         if dy.iter().any(|v| !v.is_finite()) {
             return Ok(None);
         }
@@ -118,20 +168,30 @@ fn seul<P: StiffProblem>(
         for k in 0..n {
             y_curr[k] += dy[k];
         }
+        last = dy;
+    }
+    if rule == Rule::SemiImplicitMidpoint {
+        let f_end = ctx.rhs(t + macro_h, &y_curr)?;
+        for k in 0..n {
+            rhs[k] = f_end[k] - inv_h * last[k];
+        }
+        for (value, smoothing) in y_curr.iter_mut().zip(lu.solve(&rhs)) {
+            *value += smoothing;
+        }
     }
 
     if y_curr.iter().any(|v| !v.is_finite()) {
         return Ok(None);
     }
-    Ok(Some(SeulOutcome {
+    Ok(Some(SubstepOutcome {
         state: y_curr,
         theta,
     }))
 }
 
 #[allow(clippy::cast_precision_loss)]
-fn step_opt_and_work(current_mag: f64, err_j: f64, j: usize, cost_j: usize) -> (f64, f64) {
-    let exp_j = 1.0 / (j as f64 + 1.0);
+fn step_opt_and_work(current_mag: f64, err_j: f64, order: f64, cost_j: usize) -> (f64, f64) {
+    let exp_j = 1.0 / (order + 1.0);
     let ratio = SAFE2 / err_j.max(1.0e-15);
     let fac = (SAFE1 * ratio.powf(exp_j)).clamp(FAC_MIN, FAC_MAX);
     let h_opt = current_mag * fac;
@@ -139,7 +199,7 @@ fn step_opt_and_work(current_mag: f64, err_j: f64, j: usize, cost_j: usize) -> (
     (h_opt, work)
 }
 
-/// Integrate `(t0, y0)` to `t_end` using Hairer & Wanner's `SEULEX`.
+/// Integrate `(t0, y0)` to `t_end` by extrapolating `rule`.
 #[allow(clippy::too_many_lines, clippy::cast_precision_loss)]
 pub(crate) fn run<P: StiffProblem>(
     ctx: &mut Context<'_, P>,
@@ -147,15 +207,19 @@ pub(crate) fn run<P: StiffProblem>(
     y0: &[f64],
     t_end: f64,
     options: &StiffOptions,
+    rule: Rule,
 ) -> Result<(), StiffError<P::Error>> {
     let n = ctx.n;
+    let n_seq = rule.substeps();
+    let k_max = n_seq.len() - 1;
+    let power = f64::from(rule.power());
     let direction = (t_end - t0).signum();
 
-    // Cumulative substep + factorization work weights per column j = 0..=K_MAXX.
-    let mut cost = [0usize; K_MAXX + 1];
-    cost[0] = n + N_SEQ[0] + 1;
-    for j in 1..=K_MAXX {
-        cost[j] = cost[j - 1] + N_SEQ[j] + 1;
+    // Cumulative substep + factorization work weights per column j.
+    let mut cost = vec![0usize; n_seq.len()];
+    cost[0] = n + n_seq[0] + 1;
+    for j in 1..=k_max {
+        cost[j] = cost[j - 1] + n_seq[j] + 1;
     }
 
     let min_rtol = options
@@ -166,12 +230,12 @@ pub(crate) fn run<P: StiffProblem>(
         .fold(1.0e-3_f64, f64::min);
     let jac_redo = min_rtol.clamp(1.0e-4, 1.0e-2);
 
-    // Initial target extrapolation index in `2..=K_MAXX - 2` based on tolerance tightness.
+    // Initial target extrapolation index in `2..=k_max - 2` based on tolerance tightness.
     // Keeping `k_targ >= 2` ensures both `k_targ - 1 >= 1` and `k_targ` are evaluated so the
     // work-per-unit-step controller always has at least two columns to compare and can climb order.
     let log_tol = (-min_rtol.max(1.0e-15).log10()).clamp(1.0, 12.0);
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let mut k_targ = ((0.6 * log_tol + 1.0) as usize).clamp(2, K_MAXX - 2);
+    let mut k_targ = ((0.6 * log_tol / power + 1.0) as usize).clamp(2, k_max - 2);
 
     let mut t = t0;
     let mut y = y0.to_vec();
@@ -207,27 +271,28 @@ pub(crate) fn run<P: StiffProblem>(
             let df_dt = ctx.time_derivative(t, &y, &f0, macro_h)?;
             let base_scale = ctx.scale(&y);
 
-            let max_col = (k_targ + 1).min(K_MAXX);
+            let max_col = (k_targ + 1).min(k_max);
             let mut table: Vec<Vec<Vec<f64>>> = Vec::with_capacity(max_col + 1);
-            let mut h_opt = [current_mag; K_MAXX + 1];
-            let mut work = [f64::INFINITY; K_MAXX + 1];
+            let mut h_opt = vec![current_mag; n_seq.len()];
+            let mut work = vec![f64::INFINITY; n_seq.len()];
             let mut step_theta = 0.0_f64;
             let mut accepted_col: Option<usize> = None;
             let mut need_jac_refresh = false;
 
             for j in 0..=max_col {
-                let Some(SeulOutcome {
-                    state: y_seul,
+                let Some(SubstepOutcome {
+                    state: y_rule,
                     theta: theta_j,
-                }) = seul(
+                }) = substeps(
                     ctx,
+                    rule,
                     t,
                     &y,
                     &f0,
                     &jac,
                     &df_dt,
                     macro_h,
-                    N_SEQ[j],
+                    n_seq[j],
                     &base_scale,
                     j == 0,
                 )?
@@ -244,9 +309,10 @@ pub(crate) fn run<P: StiffProblem>(
                 }
 
                 let mut row = vec![vec![0.0; n]; j + 1];
-                row[0] = y_seul;
+                row[0] = y_rule;
                 for m in 1..=j {
-                    let ratio = (N_SEQ[j] as f64) / (N_SEQ[j - m] as f64) - 1.0;
+                    let ratio =
+                        ((n_seq[j] as f64) / (n_seq[j - m] as f64)).powi(rule.power()) - 1.0;
                     for idx in 0..n {
                         row[m][idx] =
                             row[m - 1][idx] + (row[m - 1][idx] - table[j - 1][m - 1][idx]) / ratio;
@@ -277,7 +343,7 @@ pub(crate) fn run<P: StiffProblem>(
                     need_jac_refresh = !fresh_jac;
                     break;
                 }
-                let (ho, wk) = step_opt_and_work(current_mag, err, j, cost[j]);
+                let (ho, wk) = step_opt_and_work(current_mag, err, power * j as f64, cost[j]);
                 h_opt[j] = ho;
                 work[j] = wk;
 
@@ -286,8 +352,8 @@ pub(crate) fn run<P: StiffProblem>(
                         accepted_col = Some(j);
                         break;
                     }
-                    let bound = ((N_SEQ[k_targ] * N_SEQ[max_col]) as f64
-                        / (N_SEQ[0] * N_SEQ[0]) as f64)
+                    let bound = ((n_seq[k_targ] * n_seq[max_col]) as f64
+                        / (n_seq[0] * n_seq[0]) as f64)
                         .powi(2);
                     if err > bound {
                         need_jac_refresh = !fresh_jac;
@@ -298,7 +364,7 @@ pub(crate) fn run<P: StiffProblem>(
                         accepted_col = Some(j);
                         break;
                     }
-                    let bound = ((N_SEQ[max_col] as f64) / (N_SEQ[0] as f64)).powi(2);
+                    let bound = ((n_seq[max_col] as f64) / (n_seq[0] as f64)).powi(2);
                     if err > bound {
                         need_jac_refresh = !fresh_jac;
                         break;
@@ -324,7 +390,7 @@ pub(crate) fn run<P: StiffProblem>(
                         k_next = col - 1;
                     } else if col == k_targ
                         && !rejected_here
-                        && col + 1 < K_MAXX
+                        && col + 1 < k_max
                         && work[col] < 0.95 * work[col - 1]
                     {
                         k_next = col + 1;
@@ -337,7 +403,7 @@ pub(crate) fn run<P: StiffProblem>(
                         k_next = col - 2;
                     }
                 }
-                k_next = k_next.clamp(2, K_MAXX - 1);
+                k_next = k_next.clamp(2, k_max - 1);
 
                 let mut proposed = if k_next <= col {
                     h_opt[k_next]
@@ -404,4 +470,66 @@ pub(crate) fn run<P: StiffProblem>(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::integrators::stiff::StiffStats;
+
+    /// `y' = -y^2` from `y(0) = 1`, whose solution is `y = 1 / (1 + t)`.
+    struct Riccati;
+    impl StiffProblem for Riccati {
+        type Error = ();
+        fn rhs(&mut self, _t: f64, y: &[f64]) -> Result<Vec<f64>, ()> {
+            Ok(vec![-y[0] * y[0]])
+        }
+    }
+
+    /// The error of one macro step over `[0, 0.5]` in `n_steps` substeps, with a Jacobian that is
+    /// `slack` off the exact `-2`: the expansion holds for any constant matrix.
+    fn error(rule: Rule, n_steps: usize, slack: f64) -> f64 {
+        let mut problem = Riccati;
+        let mut ctx = Context {
+            problem: &mut problem,
+            n: 1,
+            relative: &[1.0],
+            absolute: &[1.0],
+            stats: StiffStats::default(),
+            times: vec![],
+            states: vec![],
+            suggested_next_step: None,
+        };
+        let end = substeps(
+            &mut ctx,
+            rule,
+            0.0,
+            &[1.0],
+            &[-1.0],
+            &[-2.0 + slack],
+            &[0.0],
+            0.5,
+            n_steps,
+            &[1.0],
+            false,
+        )
+        .unwrap()
+        .unwrap()
+        .state[0];
+        (end - 1.0 / 1.5).abs()
+    }
+
+    #[test]
+    fn the_error_of_a_rule_expands_in_its_power_of_the_substep() {
+        for rule in [Rule::LinearlyImplicitEuler, Rule::SemiImplicitMidpoint] {
+            for slack in [0.0, 0.5] {
+                let order = (error(rule, 64, slack) / error(rule, 128, slack)).log2();
+                let expected = f64::from(rule.power());
+                assert!(
+                    (order - expected).abs() < 0.1,
+                    "{rule:?} slack {slack}: observed order {order}, expected {expected}"
+                );
+            }
+        }
+    }
 }

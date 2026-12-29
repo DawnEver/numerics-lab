@@ -10,7 +10,7 @@ use super::radau::{Attempt, Radau};
 use super::{integrate, Context, StiffMethod, StiffOptions, StiffProblem, StiffStats};
 use crate::integrators::dormand_prince::{advance, Trial};
 
-const METHODS: [StiffMethod; 8] = [
+const METHODS: [StiffMethod; 9] = [
     StiffMethod::RadauIIA,
     StiffMethod::Bdf {
         max_order: 5,
@@ -25,6 +25,7 @@ const METHODS: [StiffMethod; 8] = [
     StiffMethod::Rosenbrock23,
     StiffMethod::Rosenbrock34,
     StiffMethod::Seulex,
+    StiffMethod::Sibs,
 ];
 
 /// `y' = A y` with `A = P diag(-1, -1e4) P^-1`, `P = [[1, 1], [1, -1]]`; no Jacobian supplied,
@@ -526,7 +527,7 @@ fn rosenbrock34_reuses_stage_three_so_one_autonomous_step_costs_three_rhs_evals(
 }
 
 #[test]
-fn euler_implicit_and_seulex_honor_analytic_time_derivative_on_stiff_nonlinear_and_forced_decay() {
+fn the_linearly_implicit_methods_honor_a_supplied_time_derivative() {
     // Forced stiff nonlinear decay: y' = -1e3 (y - cos(t)) - sin(t) - 0.1 (y - cos(t))^3,
     // exact solution y(t) = cos(t) when y(0) = 1.
     struct ForcedNonlinear {
@@ -565,6 +566,7 @@ fn euler_implicit_and_seulex_honor_analytic_time_derivative_on_stiff_nonlinear_a
 
     for (method, rtol, atol, tol_check) in [
         (StiffMethod::Seulex, 1e-8, 1e-11, 1e-6),
+        (StiffMethod::Sibs, 1e-8, 1e-11, 1e-6),
         (StiffMethod::EulerImplicit, 1e-5, 1e-8, 5e-4),
         (StiffMethod::Rosenbrock34, 1e-7, 1e-10, 1e-5),
     ] {
@@ -613,6 +615,7 @@ fn clipped_final_step_preserves_unclipped_suggested_next_step_across_all_stiff_m
         StiffMethod::Rosenbrock23,
         StiffMethod::Rosenbrock34,
         StiffMethod::Seulex,
+        StiffMethod::Sibs,
         StiffMethod::EulerImplicit,
     ];
 

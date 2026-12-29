@@ -20,22 +20,24 @@
 //! - [`StiffMethod::Rosenbrock34`] -- 4-stage, order-4(3) A-stable Rosenbrock method with stage
 //!   reuse (3 function evaluations per step; [`rosenbrock`], Shampine 1982).
 //! - [`StiffMethod::Seulex`] -- variable-order linearly implicit Euler extrapolation
-//!   ([`seulex`], Hairer & Wanner IV.9).
+//!   ([`extrapolation`], Hairer & Wanner IV.9).
+//! - [`StiffMethod::Sibs`] -- variable-order semi-implicit midpoint extrapolation
+//!   ([`extrapolation`], Bader & Deuflhard 1983).
 //! - [`StiffMethod::EulerImplicit`] -- step-doubled linearly implicit Euler with Richardson
 //!   extrapolation ([`euler_implicit`]).
 //!
 //! Nonlinear implicit methods (`RadauIIA`, `Bdf`) run a simplified Newton iteration on a frozen
 //! Jacobian, while linearly implicit methods (`Rodas3`, `Rodas4`, `Rosenbrock12`,
-//! `Rosenbrock23`, `Rosenbrock34`, `Seulex`, `EulerImplicit`) solve linear stage/substep systems directly.
+//! `Rosenbrock23`, `Rosenbrock34`, `Seulex`, `Sibs`, `EulerImplicit`) solve linear stage/substep systems directly.
 //!
 //! Tolerances are per channel: an error vector `e` passes when the RMS of
 //! `e_i / (absolute_i + relative_i * |y_i|)` is at most one.
 
 pub mod bdf;
 pub mod euler_implicit;
+pub mod extrapolation;
 pub mod radau;
 pub mod rosenbrock;
-pub mod seulex;
 
 use std::fmt;
 
@@ -92,6 +94,8 @@ pub enum StiffMethod {
     Rosenbrock34,
     /// Variable-order linearly implicit Euler extrapolation (`SEULEX`, Hairer & Wanner IV.9).
     Seulex,
+    /// Variable-order semi-implicit midpoint extrapolation (`SIBS`, Bader & Deuflhard 1983).
+    Sibs,
     /// Step-doubled linearly implicit Euler (`EulerSI`) with Richardson local extrapolation.
     EulerImplicit,
 }
@@ -265,7 +269,22 @@ pub fn integrate<P: StiffProblem>(
         StiffMethod::Rosenbrock34 => {
             rosenbrock::run_rosenbrock34(&mut ctx, t0, y0, t_end, options)?;
         }
-        StiffMethod::Seulex => seulex::run(&mut ctx, t0, y0, t_end, options)?,
+        StiffMethod::Seulex => extrapolation::run(
+            &mut ctx,
+            t0,
+            y0,
+            t_end,
+            options,
+            extrapolation::Rule::LinearlyImplicitEuler,
+        )?,
+        StiffMethod::Sibs => extrapolation::run(
+            &mut ctx,
+            t0,
+            y0,
+            t_end,
+            options,
+            extrapolation::Rule::SemiImplicitMidpoint,
+        )?,
         StiffMethod::EulerImplicit => euler_implicit::run(&mut ctx, t0, y0, t_end, options)?,
     }
     Ok(Trajectory {
