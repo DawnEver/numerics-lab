@@ -144,12 +144,99 @@ pub enum ModesError {
     DependentKernel,
     /// The bordered Schur deflation refused.
     Schur(&'static str),
-    /// No set of `count` modes passed the certificate within the restart budget.
+    /// No set of `count` modes passed the certificate within the restart budget; `shortfall` names the checks that
+    /// refused and the worst value each reached over every attempt.
     Uncertified {
         count: usize,
         shift: f64,
-        worst: f64,
+        shortfall: Shortfall,
     },
+}
+
+/// The certificate checks a modal extraction failed, each with its worst value over every published attempt.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shortfall {
+    /// The fewest candidate modes an attempt had, when below the requested count.
+    pub fewest_candidates: Option<usize>,
+    /// The largest deviation of `X^T M X` from the identity on a set refused for it.
+    pub orthogonality: Option<f64>,
+    /// The [`ModesOptions::orthogonality_tol`] that deviation was held to.
+    pub orthogonality_tol: f64,
+    /// The largest residual/bound ratio of the original pencil on a set refused for it (non-finite as infinity).
+    pub residual: Option<f64>,
+}
+
+impl Shortfall {
+    fn new(opts: &ModesOptions) -> Self {
+        Self {
+            fewest_candidates: None,
+            orthogonality: None,
+            orthogonality_tol: opts.orthogonality_tol,
+            residual: None,
+        }
+    }
+
+    fn saw_candidates(&mut self, found: usize) {
+        self.fewest_candidates = Some(self.fewest_candidates.map_or(found, |f| f.min(found)));
+    }
+
+    fn saw_deviation(&mut self, deviation: f64) {
+        let deviation = if deviation.is_finite() {
+            deviation
+        } else {
+            f64::INFINITY
+        };
+        self.orthogonality = Some(self.orthogonality.map_or(deviation, |d| d.max(deviation)));
+    }
+
+    fn saw_residual(&mut self, ratio: f64) {
+        let ratio = if ratio.is_finite() {
+            ratio
+        } else {
+            f64::INFINITY
+        };
+        self.residual = Some(self.residual.map_or(ratio, |r| r.max(ratio)));
+    }
+
+    /// Refuse a candidate set by its count or its mass-orthogonality; `true` when it passes both.
+    fn admits(&mut self, candidates: &[Vector], count: usize, opts: &ModesOptions) -> bool {
+        if candidates.len() != count {
+            self.saw_candidates(candidates.len());
+            return false;
+        }
+        let deviation = mass_deviation(candidates);
+        if !(deviation <= opts.orthogonality_tol) {
+            self.saw_deviation(deviation);
+            return false;
+        }
+        true
+    }
+}
+
+impl fmt::Display for Shortfall {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut checks = Vec::new();
+        if let Some(found) = self.fewest_candidates {
+            checks.push(format!(
+                "only {found} candidate modes (raise the basis capacity or max_restarts)"
+            ));
+        }
+        if let Some(deviation) = self.orthogonality {
+            checks.push(format!(
+                "mass-orthogonality deviation {deviation:.3e} > orthogonality_tol {:.3e}",
+                self.orthogonality_tol
+            ));
+        }
+        if let Some(ratio) = self.residual {
+            checks.push(format!(
+                "residual/bound {ratio:.3e} > 1 (residual_rtol, roundoff_factor; raise max_restarts or move the shift)"
+            ));
+        }
+        if checks.is_empty() {
+            return write!(f, "no candidate set was published");
+        }
+        write!(f, "{}", checks.join("; "))
+    }
 }
 
 impl fmt::Display for ModesError {
@@ -220,10 +307,9 @@ impl fmt::Display for ModesError {
                 "the declared kernel vectors are dependent in the mass metric or have no independent section"
             ),
             Self::Schur(what) => write!(f, "kernel deflation: {what}"),
-            Self::Uncertified { count, shift, worst } => write!(
+            Self::Uncertified { count, shift, shortfall } => write!(
                 f,
-                "could not certify {count} modes nearest shift {shift}; worst residual/bound = {worst:.3e} -- raise \
-                 max_restarts or the basis capacity, or move the shift"
+                "could not certify {count} modes nearest shift {shift}; worst over every attempt: {shortfall}"
             ),
         }
     }
@@ -396,15 +482,15 @@ pub fn constrained_nearest(
             }
             Ok(())
         },
-        |modes, worst| {
-            if modes.len() != count || !mass_orthogonal(modes, opts) {
-                *worst = f64::INFINITY;
+        |modes, shortfall: &mut Shortfall| {
+            if !shortfall.admits(modes, count, opts) {
                 return Ok(None);
             }
             let rhs: Vec<_> = modes.iter().flat_map(|q| q.mx.iter().copied()).collect();
             let work = solve(&rhs, count)?;
             let mut ordered = Vec::with_capacity(count);
-            *worst = 0.0;
+            let mut worst = 0.0_f64;
+            let mut refused = false;
             for (mode, solved) in modes.iter().zip(work.chunks_exact(unit)) {
                 let kx = k.matvec(&mode.x)?;
                 let cx = c.matvec(&mode.x)?;
@@ -424,9 +510,13 @@ pub fn constrained_nearest(
                     * (norm(&kx) + norm(&reaction) + value.abs() * norm(&mode.mx))
                     + opts.roundoff_factor * f64::EPSILON * k_scale * x_norm;
                 let constraint_bound = opts.residual_rtol * c_scale * x_norm;
-                *worst = (*worst)
-                    .max(norm(&residual) / force_bound)
-                    .max(norm(&cx) / constraint_bound);
+                for ratio in [norm(&residual) / force_bound, norm(&cx) / constraint_bound] {
+                    worst = worst.max(if ratio.is_finite() {
+                        ratio
+                    } else {
+                        f64::INFINITY
+                    });
+                }
                 if !value.is_finite()
                     || !force_bound.is_finite()
                     || !constraint_bound.is_finite()
@@ -438,9 +528,14 @@ pub fn constrained_nearest(
                         .iter()
                         .any(|c| !c.is_finite() || c.abs() > constraint_bound)
                 {
-                    return Ok(None);
+                    refused = true;
+                    continue;
                 }
                 ordered.push((value, mode.x.clone(), multiplier));
+            }
+            if refused {
+                shortfall.saw_residual(worst);
+                return Ok(None);
             }
             ordered.sort_by(|(a, _, _), (b, _, _)| a.total_cmp(b));
             let mut values = Vec::with_capacity(count);
@@ -664,14 +759,14 @@ fn certify(
     row_scale: f64,
     candidates: &[Vector],
     count: usize,
-    worst: &mut f64,
+    shortfall: &mut Shortfall,
     opts: &ModesOptions,
 ) -> Result<Option<Modes>, ModesError> {
-    if candidates.len() != count || !mass_orthogonal(candidates, opts) {
-        *worst = f64::INFINITY;
+    if !shortfall.admits(candidates, count, opts) {
         return Ok(None);
     }
-    *worst = 0.0;
+    let mut worst = 0.0_f64;
+    let mut refused = false;
     let mut pairs = Vec::with_capacity(count);
     for mode in candidates {
         let kx = k.matvec(&mode.x)?;
@@ -680,29 +775,46 @@ fn certify(
         axpy(&mut residual, -value, &mode.mx);
         let allowance = opts.residual_rtol * (norm(&kx) + value.abs() * norm(&mode.mx))
             + opts.roundoff_factor * f64::EPSILON * row_scale * norm(&mode.x);
-        *worst = (*worst).max(norm(&residual) / allowance);
+        let ratio = norm(&residual) / allowance;
+        worst = worst.max(if ratio.is_finite() {
+            ratio
+        } else {
+            f64::INFINITY
+        });
         if !value.is_finite()
             || !allowance.is_finite()
             || residual
                 .iter()
                 .any(|r| !r.is_finite() || r.abs() > allowance)
         {
-            return Ok(None);
+            refused = true;
+            continue;
         }
         pairs.push((value, mode.x.clone()));
+    }
+    if refused {
+        shortfall.saw_residual(worst);
+        return Ok(None);
     }
     pairs.sort_by(|(a, _), (b, _)| a.total_cmp(b));
     let (values, vectors) = pairs.into_iter().unzip();
     Ok(Some(Modes { values, vectors }))
 }
 
-fn mass_orthogonal(candidates: &[Vector], opts: &ModesOptions) -> bool {
-    candidates.iter().enumerate().all(|(i, mode)| {
-        candidates[..=i].iter().enumerate().all(|(j, other)| {
-            (dot(&other.x, &mode.mx) - if i == j { 1.0 } else { 0.0 }).abs()
-                <= opts.orthogonality_tol
-        })
-    })
+/// The largest entry of `|X^T M X - I|` (non-finite as infinity).
+fn mass_deviation(candidates: &[Vector]) -> f64 {
+    let mut deviation = 0.0_f64;
+    for (i, mode) in candidates.iter().enumerate() {
+        for (j, other) in candidates[..=i].iter().enumerate() {
+            let entry = (dot(&other.x, &mode.mx) - if i == j { 1.0 } else { 0.0 }).abs();
+            deviation = deviation.max(if entry.is_finite() {
+                entry
+            } else {
+                f64::INFINITY
+            });
+        }
+    }
+    deviation
 }
 
 /// A request whose Krylov basis would approach the order of the space.
@@ -769,7 +881,7 @@ pub fn nearest(
                 .solve_in_place(rhs, cols)
                 .map_err(|failure| ModesError::Shift { shift, failure })
         },
-        |q, worst| certify(k, scale, q, count, worst, opts),
+        |q, shortfall| certify(k, scale, q, count, shortfall, opts),
     )
 }
 
@@ -817,7 +929,7 @@ pub fn nearest_finite(
                 .solve_in_place(rhs, cols)
                 .map_err(|failure| ModesError::Shift { shift, failure })
         },
-        |q, worst| certify(k, scale, q, count, worst, opts),
+        |q, shortfall| certify(k, scale, q, count, shortfall, opts),
     )
 }
 
@@ -996,11 +1108,11 @@ fn dense_nearest(
     let modes = (0..count)
         .map(|j| Vector::new((0..n).map(|i| modes[(i, j)]).collect(), m))
         .collect::<Result<Vec<_>, _>>()?;
-    let mut worst = f64::INFINITY;
-    certify(k, row_scale(k), &modes, count, &mut worst, opts)?.ok_or(ModesError::Uncertified {
+    let mut shortfall = Shortfall::new(opts);
+    certify(k, row_scale(k), &modes, count, &mut shortfall, opts)?.ok_or(ModesError::Uncertified {
         count,
         shift,
-        worst,
+        shortfall,
     })
 }
 
@@ -1189,17 +1301,17 @@ pub fn nearest_with_kernel(
                 }
                 Ok(())
             },
-            |q, worst| certify(k, scale, q, elastic_count, worst, opts),
+            |q, shortfall| certify(k, scale, q, elastic_count, shortfall, opts),
         )?;
         for q in elastic.vectors {
             selected.push(Vector::new(q, m)?);
         }
     }
-    let mut worst = f64::INFINITY;
-    certify(k, scale, &selected, count, &mut worst, opts)?.ok_or(ModesError::Uncertified {
+    let mut shortfall = Shortfall::new(opts);
+    certify(k, scale, &selected, count, &mut shortfall, opts)?.ok_or(ModesError::Uncertified {
         count,
         shift,
-        worst,
+        shortfall,
     })
 }
 
@@ -1213,7 +1325,7 @@ enum StartSpace<'a> {
 }
 
 /// Block shift-invert Rayleigh-Ritz with restarts: `inverse` applies `(K - sigma M)^-1` to column-major columns in
-/// place; `publish` certifies a candidate set and records its worst residual ratio.
+/// place; `publish` certifies a candidate set and records in the [`Shortfall`] the worst value of each check it fails.
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)] // the one extraction loop every route shares
 fn extract<R>(
     k: &Csr,
@@ -1223,7 +1335,7 @@ fn extract<R>(
     start_space: StartSpace<'_>,
     opts: &ModesOptions,
     inverse: impl Fn(&mut [f64], usize) -> Result<(), ModesError>,
-    publish: impl Fn(&[Vector], &mut f64) -> Result<Option<R>, ModesError>,
+    publish: impl Fn(&[Vector], &mut Shortfall) -> Result<Option<R>, ModesError>,
 ) -> Result<R, ModesError> {
     let n = k.shape().0;
     let dimension = n - match start_space {
@@ -1236,7 +1348,7 @@ fn extract<R>(
     let retain = capacity.min(2 * block);
     let mut seed = opts.seed;
     let mut basis = Vec::with_capacity(capacity);
-    let mut worst = f64::INFINITY;
+    let mut shortfall = Shortfall::new(opts);
     let mut start_vector = || {
         let mut q = Vector::new(probe(&mut seed, n), m)?;
         match start_space {
@@ -1281,6 +1393,7 @@ fn extract<R>(
         }
         let width = basis.len();
         if width < count {
+            shortfall.saw_candidates(width);
             break;
         }
         let mut projected = vec![0.0; width * width];
@@ -1301,7 +1414,7 @@ fn extract<R>(
             .map(|&j| combination(&basis, &coefficients, j))
             .collect();
         let physical = physical_ritz(k, m, &candidates, count, shift, opts)?;
-        if let Some(modes) = publish(&physical, &mut worst)? {
+        if let Some(modes) = publish(&physical, &mut shortfall)? {
             return Ok(modes);
         }
         // A converged transformed Ritz vector can still carry tiny high-frequency components that K amplifies in
@@ -1316,7 +1429,7 @@ fn extract<R>(
             .map(|v| Vector::new(v.to_vec(), m))
             .collect::<Result<Vec<_>, _>>()?;
         let physical = physical_ritz(k, m, &polished, count, shift, opts)?;
-        if let Some(modes) = publish(&physical, &mut worst)? {
+        if let Some(modes) = publish(&physical, &mut shortfall)? {
             return Ok(modes);
         }
         let mut restarted = Vec::with_capacity(capacity);
@@ -1335,6 +1448,6 @@ fn extract<R>(
     Err(ModesError::Uncertified {
         count,
         shift,
-        worst,
+        shortfall,
     })
 }

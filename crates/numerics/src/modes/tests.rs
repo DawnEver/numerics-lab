@@ -441,3 +441,92 @@ fn roundoff_symmetry_is_admitted_and_real_asymmetry_is_not() {
     .unwrap();
     assert!(roundoff_symmetric(&b).unwrap().is_none());
 }
+
+/// A sparse request that cannot be certified names the binding check and its worst value across every attempt.
+fn uncertified(opts: &ModesOptions) -> Shortfall {
+    let n = 199;
+    match nearest(&chain(n, 1e10, 2.0), &diagonal(vec![1.0; n]), 4, 0.0, opts) {
+        Err(ModesError::Uncertified { shortfall, .. }) => shortfall,
+        other => panic!("expected Uncertified, got {other:?}"),
+    }
+}
+
+#[test]
+fn an_unreachable_residual_bound_is_named_with_its_worst_ratio() {
+    let opts = ModesOptions {
+        residual_rtol: 1e-300,
+        roundoff_factor: 0.0,
+        max_restarts: 2,
+        ..ModesOptions::default()
+    };
+    let shortfall = uncertified(&opts);
+    let error = ModesError::Uncertified {
+        count: 4,
+        shift: 0.0,
+        shortfall,
+    };
+    eprintln!("{error}");
+    assert!(shortfall.residual.is_some_and(|r| r > 1.0), "{shortfall:?}");
+    assert_eq!(shortfall.orthogonality, None);
+    assert_eq!(shortfall.fewest_candidates, None);
+    assert!(error.to_string().contains("residual/bound"), "{error}");
+}
+
+#[test]
+fn a_zero_orthogonality_tolerance_is_named_with_its_worst_deviation() {
+    let opts = ModesOptions {
+        orthogonality_tol: 0.0,
+        max_restarts: 2,
+        ..ModesOptions::default()
+    };
+    let shortfall = uncertified(&opts);
+    let error = ModesError::Uncertified {
+        count: 4,
+        shift: 0.0,
+        shortfall,
+    };
+    eprintln!("{error}");
+    assert!(
+        shortfall.orthogonality.is_some_and(|d| d > 0.0),
+        "{shortfall:?}"
+    );
+    assert_eq!(shortfall.orthogonality_tol, 0.0);
+    assert!(
+        error.to_string().contains("mass-orthogonality deviation"),
+        "{error}"
+    );
+}
+
+#[test]
+fn too_few_candidates_are_named_with_their_count() {
+    let m = diagonal(vec![1.0; 3]);
+    let k = diagonal(vec![1.0, 2.0, 3.0]);
+    let one = vec![Vector::new(vec![1.0, 0.0, 0.0], &m).unwrap()];
+    let mut shortfall = Shortfall::new(&ModesOptions::default());
+    let published = certify(&k, 3.0, &one, 2, &mut shortfall, &ModesOptions::default()).unwrap();
+    assert!(published.is_none());
+    assert_eq!(shortfall.fewest_candidates, Some(1));
+    let error = ModesError::Uncertified {
+        count: 2,
+        shift: 0.0,
+        shortfall,
+    };
+    eprintln!("{error}");
+    assert!(error.to_string().contains("only 1 candidate"), "{error}");
+}
+
+#[test]
+fn the_shortfall_keeps_the_worst_of_every_attempt() {
+    let mut shortfall = Shortfall::new(&ModesOptions::default());
+    shortfall.saw_residual(3.0);
+    shortfall.saw_residual(2.0);
+    shortfall.saw_deviation(1e-9);
+    shortfall.saw_deviation(1e-11);
+    shortfall.saw_candidates(5);
+    shortfall.saw_candidates(7);
+    assert_eq!(shortfall.residual, Some(3.0));
+    assert_eq!(shortfall.orthogonality, Some(1e-9));
+    assert_eq!(shortfall.fewest_candidates, Some(5));
+    shortfall.saw_residual(f64::NAN);
+    assert_eq!(shortfall.residual, Some(f64::INFINITY));
+}
