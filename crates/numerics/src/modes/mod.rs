@@ -48,8 +48,17 @@ pub struct ModesOptions {
     /// See [`Self::min_capacity`]; also the near-full test: `capacity_factor * block >= n` (with `n > min_capacity`)
     /// leaves the sparse extractor.
     pub capacity_factor: usize,
-    /// Restart cycles before an uncertified extraction is refused.
+    /// The ceiling on restart cycles: an extraction still progressing (see [`Self::stall_restarts`]) is refused here.
     pub max_restarts: usize,
+    /// Restart cycles allowed without progress before an uncertified extraction is refused: a cycle progresses when
+    /// its best residual/bound ratio falls below [`Self::progress_factor`] times the best of every earlier cycle. The
+    /// budget so follows the convergence the pencil shows (a large order converges in more cycles) instead of a
+    /// fixed count, and a stagnated one stops early; the certificate tolerances are never touched.
+    pub stall_restarts: usize,
+    /// The factor a residual/bound ratio must fall by to count as progress (in `(0, 1)`); see
+    /// [`Self::stall_restarts`]. It bounds the cycles of a progressing extraction by
+    /// `stall_restarts * log(first ratio) / log(1 / progress_factor)`.
+    pub progress_factor: f64,
     /// The relative part of the residual certificate, in max norms:
     /// `|K x - lambda M x| <= residual_rtol (|K x| + |lambda| |M x|) + roundoff_factor eps |K|_inf |x|`.
     pub residual_rtol: f64,
@@ -74,7 +83,9 @@ impl Default for ModesOptions {
             guard: 2,
             min_capacity: 32,
             capacity_factor: 5,
-            max_restarts: 32,
+            max_restarts: 256,
+            stall_restarts: 8,
+            progress_factor: 0.5,
             residual_rtol: 2e-12,
             roundoff_factor: 64.0,
             orthogonality_tol: 1e-12,
@@ -164,6 +175,8 @@ pub struct Shortfall {
     pub orthogonality_tol: f64,
     /// The largest residual/bound ratio of the original pencil on a set refused for it (non-finite as infinity).
     pub residual: Option<f64>,
+    /// The best residual/bound ratio of the current restart cycle (the progress measure; reset each cycle).
+    cycle: f64,
 }
 
 impl Shortfall {
@@ -173,6 +186,7 @@ impl Shortfall {
             orthogonality: None,
             orthogonality_tol: opts.orthogonality_tol,
             residual: None,
+            cycle: f64::INFINITY,
         }
     }
 
@@ -189,6 +203,18 @@ impl Shortfall {
         self.orthogonality = Some(self.orthogonality.map_or(deviation, |d| d.max(deviation)));
     }
 
+    /// Record the worst residual/bound ratio of an attempt, refused or not (it feeds the progress measure).
+    fn measured(&mut self, ratio: f64) {
+        if ratio.is_finite() {
+            self.cycle = self.cycle.min(ratio);
+        }
+    }
+
+    /// The best ratio of the cycle now ending; the next cycle starts afresh.
+    fn end_cycle(&mut self) -> f64 {
+        std::mem::replace(&mut self.cycle, f64::INFINITY)
+    }
+
     fn saw_residual(&mut self, ratio: f64) {
         let ratio = if ratio.is_finite() {
             ratio
@@ -198,18 +224,19 @@ impl Shortfall {
         self.residual = Some(self.residual.map_or(ratio, |r| r.max(ratio)));
     }
 
-    /// Refuse a candidate set by its count or its mass-orthogonality; `true` when it passes both.
-    fn admits(&mut self, candidates: &[Vector], count: usize, opts: &ModesOptions) -> bool {
+    /// Refuse a candidate set by its count (`None`); else whether it passes mass-orthogonality. A set refused for
+    /// orthogonality still has its residuals measured, so every attempt feeds the progress measure.
+    fn admits(&mut self, candidates: &[Vector], count: usize, opts: &ModesOptions) -> Option<bool> {
         if candidates.len() != count {
             self.saw_candidates(candidates.len());
-            return false;
+            return None;
         }
         let deviation = mass_deviation(candidates);
-        if !(deviation <= opts.orthogonality_tol) {
+        let orthogonal = deviation <= opts.orthogonality_tol; // NaN refuses
+        if !orthogonal {
             self.saw_deviation(deviation);
-            return false;
         }
-        true
+        Some(orthogonal)
     }
 }
 
@@ -229,7 +256,8 @@ impl fmt::Display for Shortfall {
         }
         if let Some(ratio) = self.residual {
             checks.push(format!(
-                "residual/bound {ratio:.3e} > 1 (residual_rtol, roundoff_factor; raise max_restarts or move the shift)"
+                "residual/bound {ratio:.3e} > 1 (residual_rtol, roundoff_factor; the residual stalled for stall_restarts \
+                 cycles or reached max_restarts: raise them or move the shift)"
             ));
         }
         if checks.is_empty() {
@@ -483,9 +511,9 @@ pub fn constrained_nearest(
             Ok(())
         },
         |modes, shortfall: &mut Shortfall| {
-            if !shortfall.admits(modes, count, opts) {
+            let Some(orthogonal) = shortfall.admits(modes, count, opts) else {
                 return Ok(None);
-            }
+            };
             let rhs: Vec<_> = modes.iter().flat_map(|q| q.mx.iter().copied()).collect();
             let work = solve(&rhs, count)?;
             let mut ordered = Vec::with_capacity(count);
@@ -533,8 +561,11 @@ pub fn constrained_nearest(
                 }
                 ordered.push((value, mode.x.clone(), multiplier));
             }
+            shortfall.measured(worst);
             if refused {
                 shortfall.saw_residual(worst);
+            }
+            if refused || !orthogonal {
                 return Ok(None);
             }
             ordered.sort_by(|(a, _, _), (b, _, _)| a.total_cmp(b));
@@ -747,10 +778,18 @@ fn physical_ritz(
             .abs()
             .total_cmp(&(values[j] - shift).abs())
     });
-    rank.into_iter()
-        .take(count)
-        .map(|j| Vector::new(combination(&normalized, &directions, j).x, m))
-        .collect()
+    // The combination carries the projection basis's Gram-Schmidt error into `X^T M X`, growing with the order and
+    // the width; re-orthonormalizing the published set in M is a rotation inside the same Ritz subspace of size
+    // `O(eps)` that leaves each residual unchanged to roundoff and holds the orthogonality certificate exactly.
+    let mut published: Vec<Vector> = Vec::with_capacity(count);
+    for j in rank.into_iter().take(count) {
+        let mut mode = Vector::new(combination(&normalized, &directions, j).x, m)?;
+        if !mode.orthonormalize(&published, m, opts.dependence_tol)? {
+            return Ok(Vec::new());
+        }
+        published.push(mode);
+    }
+    Ok(published)
 }
 
 /// Publish `candidates` as [`Modes`] when every residual of the ORIGINAL pencil passes the certificate.
@@ -762,9 +801,9 @@ fn certify(
     shortfall: &mut Shortfall,
     opts: &ModesOptions,
 ) -> Result<Option<Modes>, ModesError> {
-    if !shortfall.admits(candidates, count, opts) {
+    let Some(orthogonal) = shortfall.admits(candidates, count, opts) else {
         return Ok(None);
-    }
+    };
     let mut worst = 0.0_f64;
     let mut refused = false;
     let mut pairs = Vec::with_capacity(count);
@@ -792,8 +831,11 @@ fn certify(
         }
         pairs.push((value, mode.x.clone()));
     }
+    shortfall.measured(worst);
     if refused {
         shortfall.saw_residual(worst);
+    }
+    if refused || !orthogonal {
         return Ok(None);
     }
     pairs.sort_by(|(a, _), (b, _)| a.total_cmp(b));
@@ -1367,7 +1409,12 @@ fn extract<R>(
             basis.push(q);
         }
     }
+    let mut best = f64::INFINITY;
+    let mut stalled = 0;
     for _ in 0..opts.max_restarts {
+        if stalled >= opts.stall_restarts {
+            break;
+        }
         // T Q = (K - shift M)^-1 M Q: each action serves both the Krylov expansion and the projected operator.
         let mut applied: Vec<Vec<f64>> = Vec::with_capacity(capacity);
         while applied.len() < basis.len() {
@@ -1444,6 +1491,13 @@ fn extract<R>(
             restarted.push(q);
         }
         basis = restarted;
+        let cycle = shortfall.end_cycle();
+        if cycle < opts.progress_factor * best {
+            best = cycle;
+            stalled = 0;
+        } else {
+            stalled += 1;
+        }
     }
     Err(ModesError::Uncertified {
         count,

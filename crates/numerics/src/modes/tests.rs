@@ -530,3 +530,75 @@ fn the_shortfall_keeps_the_worst_of_every_attempt() {
     shortfall.saw_residual(f64::NAN);
     assert_eq!(shortfall.residual, Some(f64::INFINITY));
 }
+
+/// The Ritz vectors a projection publishes are M-orthonormal to roundoff of the published set itself, not to the
+/// roundoff of the combination: a wide, graded projection basis at a large order must not leak its Gram-Schmidt
+/// error into `X^T M X` (the x8 duct's 1.18e-12 against the 1e-12 tolerance).
+#[test]
+fn published_ritz_vectors_are_mass_orthonormal_at_a_large_order() {
+    let n = 200_000;
+    let mut seed = 7_u64;
+    let m = diagonal(
+        (0..n)
+            .map(|i| 1.0 + 1e4 * ((i * 7919) % n) as f64 / n as f64)
+            .collect(),
+    );
+    let k = chain(n, 1e6, 2.0);
+    let opts = ModesOptions::default();
+    // A graded candidate set: smooth modes plus scaled noise, the shape of a restarted shift-invert block.
+    let candidates: Vec<_> = (0..24)
+        .map(|j| {
+            let noise = probe(&mut seed, n);
+            let x = (0..n)
+                .map(|i| {
+                    (PI * (j + 1) as f64 * (i + 1) as f64 / (n + 1) as f64).sin()
+                        + 1e-6_f64.powi(j % 3) * noise[i]
+                })
+                .collect();
+            Vector::new(x, &m).unwrap()
+        })
+        .collect();
+    let published = physical_ritz(&k, &m, &candidates, 10, 0.0, &opts).unwrap();
+    let deviation = mass_deviation(&published);
+    eprintln!("n {n}: published X^T M X deviation {deviation:.3e}");
+    assert!(deviation <= 1e-14, "{deviation:.3e}");
+}
+
+/// A slow-converging pencil (an interior shift in a dense chain spectrum, a narrow basis) needs more restart cycles
+/// than a fixed budget gives; its residual ratio falls by about 5x per cycle, so the progress rule keeps restarting
+/// and certifies, with the tolerances untouched.
+#[test]
+fn a_progressing_extraction_outlives_a_fixed_restart_budget() {
+    let n = 400;
+    let k = chain(n, 1.0, 2.0);
+    let m = diagonal(vec![1.0; n]);
+    let lambda = |j: usize| 2.0 - 2.0 * (PI * j as f64 / (n + 1) as f64).cos();
+    let shift = f64::midpoint(lambda(100), lambda(101));
+    let narrow = ModesOptions {
+        min_capacity: 0,
+        capacity_factor: 3,
+        ..ModesOptions::default()
+    };
+    let fixed = ModesOptions {
+        max_restarts: 8,
+        stall_restarts: usize::MAX,
+        ..narrow
+    };
+    match nearest(&k, &m, 4, shift, &fixed) {
+        Err(ModesError::Uncertified { shortfall, .. }) => {
+            assert!(shortfall.residual.is_some_and(|r| r > 1.0), "{shortfall:?}");
+        }
+        other => panic!("a fixed budget of 8 cycles should run out, got {other:?}"),
+    }
+    let modes = nearest(&k, &m, 4, shift, &narrow).unwrap();
+    let mut reference: Vec<_> = (1..=n).map(lambda).collect();
+    reference.sort_by(|a, b| (a - shift).abs().total_cmp(&(b - shift).abs()));
+    reference.truncate(4);
+    reference.sort_by(f64::total_cmp);
+    for (value, exact) in modes.values.iter().zip(&reference) {
+        let error = (value - exact).abs() / exact;
+        eprintln!("lambda {value:.15e} exact {exact:.15e} rel {error:.1e}");
+        assert!(error < 1e-10, "{value} vs {exact}");
+    }
+    assert!(mass_orthonormal(&modes, &m) <= narrow.orthogonality_tol);
+}
