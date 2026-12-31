@@ -15,7 +15,7 @@
     clippy::float_cmp
 )]
 
-use super::{first_width, min_width, rms, Context, StiffError, StiffOptions, StiffProblem};
+use super::{min_width, raw_first_width, rms, Context, StiffError, StiffOptions, StiffProblem};
 use crate::dense::DenseLu;
 
 const NEWTON_MAX: usize = 7;
@@ -237,7 +237,7 @@ pub(crate) fn run<P: StiffProblem>(
     let mut f0 = ctx.rhs(t, &y)?;
     let mut radau = Radau::new(ctx.jacobian(t, &y, &f0)?);
     let mut fresh = true;
-    let mut width = first_width(options, &y, &f0, &ctx.scale(&y), (t_end - t0).abs());
+    let mut width = raw_first_width(options, &y, &f0, &ctx.scale(&y));
     let (mut first, mut rejected) = (true, false);
     while t != t_end {
         if ctx.stats.accepted >= options.max_steps {
@@ -246,11 +246,14 @@ pub(crate) fn run<P: StiffProblem>(
                 steps: ctx.stats.accepted,
             });
         }
+        let had_prior_accepted = ctx.stats.accepted >= 1;
         width = width.min(options.max_step);
+        let pre_clip_width = width;
         if width < min_width(t) || !width.is_finite() {
             return Err(StiffError::StepTooSmall { time: t });
         }
-        let end = if (t_end - t).abs() <= width * (1.0 + 1e-12) {
+        let clipped_to_end = (t_end - t).abs() <= width * (1.0 + 1e-12);
+        let end = if clipped_to_end {
             t_end
         } else {
             t + direction * width
@@ -281,17 +284,30 @@ pub(crate) fn run<P: StiffProblem>(
                     t = end;
                     y = state;
                     ctx.record(t, &y);
-                    f0 = ctx.rhs(t, &y)?;
                     let mut quot = factor.clamp(0.2, 8.0);
                     if rejected {
                         quot = quot.min(1.0);
                     }
                     // Keep the width (and its LU) on a mild growth.
-                    if (1.0..=1.2).contains(&quot) {
-                        width = h.abs();
+                    let proposed = (if (1.0..=1.2).contains(&quot) {
+                        h.abs()
                     } else {
-                        width = h.abs() * quot;
+                        h.abs() * quot
+                    })
+                    .min(options.max_step);
+                    if t == t_end {
+                        ctx.suggested_next_step =
+                            Some(if clipped_to_end && had_prior_accepted && !rejected {
+                                pre_clip_width
+                            } else if clipped_to_end && !rejected {
+                                proposed.max(pre_clip_width).min(options.max_step)
+                            } else {
+                                proposed
+                            });
+                        break;
                     }
+                    f0 = ctx.rhs(t, &y)?;
+                    width = proposed;
                     if theta > 1e-3 {
                         radau.set_jacobian(ctx.jacobian(t, &y, &f0)?);
                         fresh = true;

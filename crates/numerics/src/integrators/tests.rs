@@ -71,7 +71,7 @@ fn bdf2_refuses_unstable_variable_step_ratios_and_accepts_stable_ones() {
         t: 4.0,
         v: None,
         a: None,
-        h: Some(4.0),
+        steps: vec![4.0],
     };
     let err = Bdf2.prepare(&counterexample, 12.0, 16.0).unwrap_err();
     assert!(matches!(
@@ -93,7 +93,7 @@ fn bdf2_refuses_unstable_variable_step_ratios_and_accepts_stable_ones() {
         t: 1.0,
         v: None,
         a: None,
-        h: Some(1.0),
+        steps: vec![1.0],
     };
     assert!(matches!(
         Bdf2.prepare(&unit, BDF2_MAX_STEP_RATIO, 1.0 + BDF2_MAX_STEP_RATIO),
@@ -110,7 +110,7 @@ fn bdf2_refuses_unstable_variable_step_ratios_and_accepts_stable_ones() {
             t: h,
             v: None,
             a: None,
-            h: Some(h),
+            steps: vec![h],
         };
         let form = Bdf2.prepare(&quad, dt, t_new).unwrap();
         let u_new = t_new * t_new;
@@ -499,5 +499,46 @@ mod dormand_prince {
             decay,
         );
         assert!(r.is_err());
+    }
+}
+
+/// A two-state BDF2 history with previous spacing `h`, ready for a step of any size.
+fn bdf2_history(h: f64) -> IntegratorState {
+    IntegratorState {
+        us: vec![vec![1.0], vec![0.9]],
+        t: h,
+        v: None,
+        a: None,
+        steps: vec![h],
+    }
+}
+
+#[test]
+fn bdf2_refuses_a_step_ratio_at_or_past_the_zero_stability_bound() {
+    // Parasitic root r^2/(1+2r) has modulus >= 1 from r = 1+sqrt(2) on (Lean: parasitic_stable_iff).
+    for r in [2.5, 3.0, BDF2_MAX_STEP_RATIO] {
+        let state = bdf2_history(1.0);
+        let err = Bdf2.prepare(&state, r, 1.0 + r).unwrap_err();
+        assert!(
+            matches!(err, IntegratorError::UnstableStepRatio { .. }),
+            "r = {r}: {err:?}"
+        );
+        let text = err.to_string();
+        assert!(text.contains("zero-stability limit"), "{text}");
+        assert!(
+            text.contains("restart with a single-step BDF1 bootstrap"),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn bdf2_accepts_step_ratios_below_the_bound() {
+    for r in [1.0, 2.4, 0.25] {
+        let state = bdf2_history(0.1);
+        assert!(
+            Bdf2.prepare(&state, r * 0.1, 0.1 + r * 0.1).is_ok(),
+            "r = {r}"
+        );
     }
 }

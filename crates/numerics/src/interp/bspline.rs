@@ -44,6 +44,11 @@ pub enum KnotKind {
 /// A validated univariate non-uniform B-spline basis of polynomial degree `p`.
 ///
 /// The basis spans `[knots[p], knots[count]]` with `count = knots.len() - p - 1` basis functions.
+///
+/// A knot may repeat more than `p + 1` times, and the first or last domain span may have zero width. A function whose
+/// knots all coincide then has zero support: under the convention `0 / 0 := 0` of the Cox-de Boor recurrence it is
+/// zero everywhere, with every derivative, so it is never among the live functions of an evaluation, and the others
+/// keep summing to one. Every evaluation happens on a span of positive width, where no such quotient is formed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BSplineBasis {
     degree: usize,
@@ -84,6 +89,29 @@ impl KnotInsertion {
             .collect())
     }
 
+    /// Apply this knot insertion to row-major control rows of `width` entries (homogeneous or not).
+    ///
+    /// # Errors
+    /// [`BSplineError::Invalid`] if `controls` is not one row per pre-insertion basis function.
+    pub fn apply_rows(&self, controls: &[f64], width: usize) -> Result<Vec<f64>, BSplineError> {
+        let expected = self.weights.len().saturating_sub(1);
+        if width == 0 || expected.checked_mul(width) != Some(controls.len()) {
+            return Err(BSplineError::Invalid(format!(
+                "knot insertion expects {expected} control rows of width {width}, got {} entries",
+                controls.len()
+            )));
+        }
+        Ok(self
+            .weights
+            .iter()
+            .flat_map(|&(left, right, alpha)| {
+                (0..width).map(move |d| {
+                    (1.0 - alpha) * controls[left * width + d] + alpha * controls[right * width + d]
+                })
+            })
+            .collect())
+    }
+
     /// Apply this knot insertion to fixed-dimension control points `[f64; D]`.
     ///
     /// # Errors
@@ -116,8 +144,7 @@ impl BSplineBasis {
     ///
     /// # Errors
     /// [`BSplineError::Invalid`] when `knots` has fewer than `2 * (degree + 1)` entries, contains
-    /// non-finite or decreasing values, has a zero-width first or last domain span, or repeats a
-    /// knot more than `degree + 1` times.
+    /// non-finite or decreasing values, or spans a domain `[knots[degree], knots[count]]` of zero width.
     pub fn new(degree: usize, knots: Vec<f64>) -> Result<Self, BSplineError> {
         let min_knots = degree
             .checked_add(1)
@@ -132,19 +159,9 @@ impl BSplineBasis {
             ));
         }
         let count = knots.len() - degree - 1;
-        if knots[degree] >= knots[degree + 1] || knots[count - 1] >= knots[count] {
+        if knots[degree] >= knots[count] {
             return Err(BSplineError::Invalid(
-                "give positive-width first and last spline spans".into(),
-            ));
-        }
-        if knots
-            .iter()
-            .zip(knots.iter().skip(degree + 1))
-            .any(|(&a, &b)| a >= b)
-        {
-            return Err(BSplineError::Invalid(
-                "keep each knot multiplicity at most degree + 1 to avoid zero-support functions"
-                    .into(),
+                "give a spline domain [knots[degree], knots[count]] of positive width".into(),
             ));
         }
         Ok(Self { degree, knots })
@@ -326,7 +343,7 @@ impl BSplineBasis {
     }
 
     /// Locate the knot span `i` satisfying `knots[i] <= u < knots[i + 1]` (Piegl & Tiller A2.1),
-    /// clamping `u == knots[count]` to `count - 1`.
+    /// or, for `u == knots[count]`, the last span of positive width: the final endpoint takes its left trace.
     ///
     /// # Errors
     /// [`BSplineError::OutOfDomain`] if `u` is non-finite or outside [`BSplineBasis::domain`].
@@ -577,23 +594,53 @@ impl BSplineBasis {
     }
 }
 
-/// Binary search for the knot span `i` with `knots[i] <= u < knots[i + 1]` (Piegl & Tiller A2.1).
-fn find_span_unchecked(degree: usize, knots: &[f64], u: f64) -> usize {
-    let last = knots.len() - degree - 2;
-    if u >= knots[last + 1] {
-        return last;
+/// The clamped knot vector of a field of `degree` on the breaks of a geometry's `source` knots of `source_degree`:
+/// every interior break keeps the geometry's continuity, its multiplicity raised or lowered with the degree and held
+/// within `1..=degree`.
+///
+/// # Errors
+/// [`BSplineError::Invalid`] for an empty, unordered or non-finite `source`, or one of zero length.
+#[allow(clippy::float_cmp)] // knot multiplicity is exact knot equality
+pub fn field_knots(
+    source: &[f64],
+    source_degree: usize,
+    degree: usize,
+) -> Result<Vec<f64>, BSplineError> {
+    let invalid = |why: &str| BSplineError::Invalid(why.into());
+    let (&lo, &hi) = source
+        .first()
+        .zip(source.last())
+        .ok_or_else(|| invalid("field knots need a source interval"))?;
+    if lo >= hi || source.iter().any(|x| !x.is_finite()) || source.windows(2).any(|w| w[0] > w[1]) {
+        return Err(invalid("field knots need a finite ordered source interval"));
     }
-    let (mut low, mut high) = (degree, last + 1);
-    let mut mid = low + (high - low) / 2;
-    while u < knots[mid] || u >= knots[mid + 1] {
-        if u < knots[mid] {
-            high = mid;
-        } else {
-            low = mid;
+    let end = degree
+        .checked_add(1)
+        .ok_or_else(|| invalid("field degree is too large"))?;
+    let mut out = vec![lo; end];
+    for run in source.chunk_by(|a, b| a == b) {
+        if run[0] > lo && run[0] < hi {
+            let count = if degree >= source_degree {
+                run.len().saturating_add(degree - source_degree)
+            } else {
+                run.len().saturating_sub(source_degree - degree)
+            };
+            out.extend(std::iter::repeat_n(run[0], count.max(1).min(degree)));
         }
-        mid = low + (high - low) / 2;
     }
-    mid
+    out.extend(std::iter::repeat_n(hi, end));
+    Ok(out)
+}
+
+/// Binary search for the knot span `i` with `knots[i] <= u < knots[i + 1]` (Piegl & Tiller A2.1), for `u` in the
+/// domain; the right endpoint takes the last span of positive width, which a domain of positive width has.
+fn find_span_unchecked(degree: usize, knots: &[f64], u: f64) -> usize {
+    let end = knots.len() - degree - 1;
+    if u >= knots[end] {
+        knots.partition_point(|&k| k < knots[end]) - 1
+    } else {
+        knots.partition_point(|&k| k <= u) - 1
+    }
 }
 
 /// Convert a spline degree or derivative order (`usize`, always far below `2^53`) to `f64`.

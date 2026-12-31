@@ -17,10 +17,11 @@ REPO: Final = 'numerics-lab'
 
 _GITIGNORE: Final = Delta(
     repo=REPO,
-    # The native extension an editable build writes beside its sources (the base carries the cargo target).
-    added=('*.pyd', '*.so'),
+    # The native extension an editable build writes beside its sources (the base carries the cargo target),
+    # plus Lake's build and package tree under proofs/lean/.lake/.
+    added=('*.pyd', '*.so', '/proofs/lean/.lake/'),
     dropped={},
-    ceiling=2,
+    ceiling=3,
 )
 
 DELTAS: Final[dict[str, Delta]] = {

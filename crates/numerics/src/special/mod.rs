@@ -12,6 +12,7 @@
 mod bessel;
 mod bessel_complex;
 
+pub use crate::real::fmath::{erf, erfc};
 pub use bessel::{
     bessel_j, bessel_j_orders, bessel_j_prime, bessel_orders, bessel_y, bessel_y_prime, hankel1,
     hankel1_prime, BesselError, BesselOrders,

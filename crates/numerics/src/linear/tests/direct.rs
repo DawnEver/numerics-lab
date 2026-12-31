@@ -192,6 +192,60 @@ fn an_allocation_failure_is_out_of_memory_never_singular() {
     ));
 }
 
+/// 2026-12-19, a 3-D P2 reduced scalar solve: a Cholesky that ran out of memory was reported as
+/// "(near-)singular ... rank-deficient". Every allocation on the way to a Cholesky factor -- the pattern, its
+/// values, its scratch -- refuses as `OutOfMemory`, and the seam's message names memory and its doors.
+#[test]
+fn a_cholesky_allocation_failure_names_memory_and_its_doors_never_rank() {
+    use crate::linear::direct::{creation_refusal, faer_refusal};
+    use crate::linear::LinearSolveError;
+    use faer::sparse::{CreationError, FaerError};
+    assert_eq!(
+        creation_refusal("pattern", CreationError::Generic(FaerError::OutOfMemory), 4),
+        DirectFailure::OutOfMemory {
+            stage: "pattern".to_owned(),
+        }
+    );
+    let failure = faer_refusal("cholesky scratch", FaerError::OutOfMemory);
+    assert!(matches!(failure, DirectFailure::OutOfMemory { .. }));
+    let message = LinearSolveError::Direct(failure).to_string();
+    for door in [
+        "out of memory",
+        "cholesky scratch",
+        "smaller rung",
+        "coarser mesh",
+        "iccg",
+        "gmres",
+    ] {
+        assert!(message.contains(door), "{door:?} missing from: {message}");
+    }
+    assert!(
+        !message.contains("singular") && !message.contains("rank-deficient"),
+        "an allocation failure blamed the rank: {message}"
+    );
+}
+
+/// The planted control for the test above: a structurally singular LU still says rank, and a malformed
+/// pattern is a shape, neither memory nor rank.
+#[test]
+fn a_true_pivot_failure_keeps_the_singular_message() {
+    use crate::linear::direct::{creation_refusal, lu_refusal};
+    use crate::linear::LinearSolveError;
+    use faer::sparse::linalg::LuError;
+    use faer::sparse::CreationError;
+    let singular = lu_refusal("lu numeric", LuError::SymbolicSingular { index: 3 });
+    let message = LinearSolveError::Direct(singular).to_string();
+    assert!(
+        message.contains("(near-)singular") && message.contains("rank-deficient"),
+        "{message}"
+    );
+    assert!(!message.contains("out of memory"), "{message}");
+    assert!(matches!(
+        creation_refusal("pattern", CreationError::OutOfBounds { row: 5, col: 0 }, 4),
+        DirectFailure::Shape(_)
+    ));
+}
+
 #[test]
 fn a_symmetric_indefinite_operator_is_refused_by_cholesky_and_solved_by_lu() {
     let (a, b) = spd_system(20);

@@ -48,7 +48,7 @@ fn budgeted_newton_obeys_small_element_convergence_and_forwards_tolerances() {
     let result = NewtonStrategy::default()
         .solve(&mut wrapped, &opts(30))
         .unwrap();
-    assert!(result.converged);
+    assert!(result.converged());
     assert!(
         result.iterations > 10,
         "global residual must not hide the small element"

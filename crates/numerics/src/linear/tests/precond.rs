@@ -291,3 +291,179 @@ fn low_rank_correction_preconditioner_reduces_cg_iterations_and_preserves_transp
         "transpose mismatch: {lhs} vs {rhs}"
     );
 }
+
+#[test]
+fn fsai_zero_factors_equal_jacobi_and_arbitrary_factors_are_strictly_spd() {
+    use crate::linear::{FsaiPreconditioner, LinearPreconditioner};
+
+    let (mat, rhs_vec) = spd_system(18);
+    let n = mat.shape().0;
+    let lower_nnz = (0..n)
+        .map(|i| {
+            (mat.indptr()[i] as usize..mat.indptr()[i + 1] as usize)
+                .filter(|&p| (mat.indices()[p] as usize) < i)
+                .count()
+        })
+        .sum::<usize>();
+
+    // Zero log_diag and zero lower_values reproduce exact Jacobi D^{-1}.
+    let fsai_jacobi =
+        FsaiPreconditioner::from_matrix_factors(&mat, &vec![0.0; n], &vec![0.0; lower_nnz])
+            .unwrap();
+    let jacobi = Preconditioner::jacobi(&mat).unwrap();
+    assert_close(
+        &fsai_jacobi.apply_vec(&rhs_vec).unwrap(),
+        &jacobi.apply(&rhs_vec),
+        1e-14,
+        "FSAI(0, 0) vs Jacobi",
+    );
+
+    // Arbitrary non-trivial log_diag and strictly lower weights (including duplicate triplets)
+    // produce a strictly symmetric positive-definite operator.
+    let dim = 10usize;
+    let scale: Vec<f64> = (0..dim).map(|i| 0.4 + 0.15 * (i as f64)).collect();
+    let log_diag: Vec<f64> = (0..dim)
+        .map(|i| -0.35 + 0.12 * (((i * 5) % 7) as f64))
+        .collect();
+    let mut rows = Vec::new();
+    let mut cols = Vec::new();
+    let mut vals = Vec::new();
+    for r in 1..dim {
+        for c in 0..r {
+            if (r + c) % 2 == 1 {
+                rows.push(r);
+                cols.push(c);
+                vals.push(0.27 * (((r * 3 + c * 7) % 9) as f64 - 4.0) / 4.0);
+            }
+        }
+    }
+    // Add a duplicate entry to exercise canonical CSR coalescing.
+    rows.push(3);
+    cols.push(1);
+    vals.push(-0.125);
+
+    let fsai =
+        FsaiPreconditioner::from_log_diagonal_and_lower(scale, &log_diag, &rows, &cols, &vals)
+            .unwrap();
+
+    let x: Vec<f64> = (0..dim).map(|i| ((i * 13 + 3) % 11) as f64 - 5.0).collect();
+    let y: Vec<f64> = (0..dim).map(|i| 3.5 - ((i * 7 + 1) % 9) as f64).collect();
+    let mx = fsai.apply(&x).unwrap();
+    let my = fsai.apply(&y).unwrap();
+    let mtx = fsai.apply_transpose(&x).unwrap().unwrap();
+    assert_close(&mx, &mtx, 1e-15, "FSAI self-adjoint apply_transpose");
+
+    let x_my: f64 = x.iter().zip(&my).map(|(a, b)| a * b).sum();
+    let mx_y: f64 = mx.iter().zip(&y).map(|(a, b)| a * b).sum();
+    assert!(
+        (x_my - mx_y).abs() < 1e-13 * x_my.abs().max(1.0),
+        "symmetry violated: <x, M y> = {x_my} vs <M x, y> = {mx_y}"
+    );
+    let quad: f64 = x.iter().zip(&mx).map(|(a, b)| a * b).sum();
+    assert!(
+        quad > 0.0,
+        "positive definiteness violated: <x, M x> = {quad}"
+    );
+}
+
+#[test]
+fn fsai_accelerates_cg_on_2d_anisotropic_diffusion_and_refuses_invalid_inputs() {
+    use crate::linear::{FsaiPreconditioner, PreconditionerError};
+    use crate::sparse::Coo;
+
+    // 2-D anisotropic diffusion on a 16x16 grid: -10 d^2/dx^2 - 1 d^2/dy^2.
+    let side = 16usize;
+    let n = side * side;
+    let mut coo = Coo::new(n, n);
+    let idx = |r: usize, c: usize| (r * side + c) as u32;
+    for r in 0..side {
+        for c in 0..side {
+            let mut diag = 0.0;
+            // Strong x-coupling (weight 10.0)
+            diag += 20.0;
+            if c > 0 {
+                coo.push(idx(r, c), idx(r, c - 1), -10.0).unwrap();
+            }
+            if c + 1 < side {
+                coo.push(idx(r, c), idx(r, c + 1), -10.0).unwrap();
+            }
+            // Weak y-coupling (weight 1.0)
+            diag += 2.0;
+            if r > 0 {
+                coo.push(idx(r, c), idx(r - 1, c), -1.0).unwrap();
+            }
+            if r + 1 < side {
+                coo.push(idx(r, c), idx(r + 1, c), -1.0).unwrap();
+            }
+            coo.push(idx(r, c), idx(r, c), diag).unwrap();
+        }
+    }
+    let a = coo.to_csr().unwrap();
+    let b: Vec<f64> = (0..n)
+        .map(|i| (((i * 7919) % 1009) as f64) / 1009.0 - 0.5)
+        .collect();
+
+    // First-order Neumann FSAI approximation on the normalized operator A_norm = D^{-1/2} A D^{-1/2}:
+    // I + C ~ I - L_norm, so C_{ij} = -A_{ij} / sqrt(A_{ii} A_{jj}) for j < i.
+    let diag = a.diagonal().unwrap();
+    let mut lower_vals = Vec::new();
+    for i in 0..n {
+        for p in a.indptr()[i] as usize..a.indptr()[i + 1] as usize {
+            let j = a.indices()[p] as usize;
+            if j < i {
+                lower_vals.push(-a.values()[p] / (diag[i] * diag[j]).sqrt());
+            }
+        }
+    }
+    let fsai = FsaiPreconditioner::from_matrix_factors(&a, &vec![0.0; n], &lower_vals).unwrap();
+    let jacobi = Preconditioner::jacobi(&a).unwrap();
+
+    let unprecond = Method::Cg.solve_with_operator(&a, &b, None, None).unwrap();
+    let jacobi_run = Method::Cg
+        .solve_with_operator(&a, &b, None, Some(&jacobi))
+        .unwrap();
+    let fsai_run = Method::Cg
+        .solve_with_operator(&a, &b, None, Some(&fsai))
+        .unwrap();
+    let exact = direct::solve(&a, &b).unwrap();
+
+    assert_close(&fsai_run.x, &exact, 1e-8, "FSAI CG solution");
+    assert!(
+        fsai_run.iterations < jacobi_run.iterations && fsai_run.iterations < unprecond.iterations,
+        "FSAI iterations ({}) should beat Jacobi ({}) and unpreconditioned CG ({})",
+        fsai_run.iterations,
+        jacobi_run.iterations,
+        unprecond.iterations
+    );
+
+    // Validation refusals: non-lower row <= col, non-positive scale, non-finite log_diag, asymmetric matrix.
+    assert!(matches!(
+        FsaiPreconditioner::from_log_diagonal_and_lower(
+            vec![1.0, 1.0],
+            &[0.0, 0.0],
+            &[0],
+            &[0],
+            &[0.5],
+        ),
+        Err(PreconditionerError::InvalidFsai { .. })
+    ));
+    assert!(matches!(
+        FsaiPreconditioner::from_log_diagonal_and_lower(vec![1.0, 0.0], &[0.0, 0.0], &[], &[], &[],),
+        Err(PreconditionerError::InvalidFsai { .. })
+    ));
+    assert!(matches!(
+        FsaiPreconditioner::from_log_diagonal_and_lower(
+            vec![1.0, 1.0],
+            &[0.0, f64::NAN],
+            &[],
+            &[],
+            &[],
+        ),
+        Err(PreconditionerError::InvalidFsai { .. })
+    ));
+    let (asym, _) = super::nonsymmetric_system(6);
+    assert!(matches!(
+        FsaiPreconditioner::from_matrix_factors(&asym, &[0.0; 6], &[0.0; 5]),
+        Err(PreconditionerError::InvalidFsai { .. })
+    ));
+}

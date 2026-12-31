@@ -12,6 +12,7 @@
 
 pub mod complex;
 pub mod dense;
+pub mod elementary;
 #[cfg(feature = "threaded")]
 pub mod integrators;
 pub mod interp;

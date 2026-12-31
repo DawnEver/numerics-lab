@@ -28,12 +28,12 @@ mod tests;
 
 pub use kernel::{constant_component_basis, floating_components};
 
-use crate::dense::{symmetric_eigen, SymmetricEigenMethod};
+use crate::dense::{mirror_lower, symmetric_eigen, SymmetricEigenMethod};
+use crate::linear::bordered_schur::BorderedSchur;
 use crate::linear::direct::{DirectFactorization, DirectFailure};
 use crate::sparse::{Coo, Csr, SparseError};
 use faer::sparse::{linalg::LltError, SparseColMat, Triplet};
 use faer::Mat;
-use kernel::BorderedSchur;
 use std::fmt;
 
 /// Every numerical choice of the modal extractor.
@@ -736,11 +736,7 @@ fn lower_eigen(
     n: usize,
     opts: &ModesOptions,
 ) -> Result<(Vec<f64>, Vec<f64>), ModesError> {
-    for i in 0..n {
-        for j in 0..i {
-            lower[j * n + i] = lower[i * n + j];
-        }
-    }
+    mirror_lower(&mut lower, n);
     symmetric_eigen(&lower, n, opts.projected).map_err(ModesError::Dense)
 }
 
@@ -859,9 +855,11 @@ fn mass_deviation(candidates: &[Vector]) -> f64 {
     deviation
 }
 
-/// A request whose Krylov basis would approach the order of the space.
+/// A request for every mode, or one whose Krylov basis would approach the order of the space.
 fn near_full(order: usize, count: usize, opts: &ModesOptions) -> bool {
-    order > opts.min_capacity && (count + opts.guard).saturating_mul(opts.capacity_factor) >= order
+    count == order
+        || order > opts.min_capacity
+            && (count + opts.guard).saturating_mul(opts.capacity_factor) >= order
 }
 
 /// The [`ModesError::Capacity`] of a near-full sparse request: the largest count the extractor bounds.
@@ -1056,14 +1054,14 @@ fn check_pencil(k: &Csr, m: &Csr, count: usize, shift: f64) -> Result<(), ModesE
     if k.shape() != (n, n)
         || m.shape() != (n, n)
         || count == 0
-        || count >= n
+        || count > n
         || !shift.is_finite()
         || k.values().iter().chain(m.values()).any(|v| !v.is_finite())
         || !k.is_symmetric(0.0)
         || !m.is_symmetric(0.0)
     {
         return Err(ModesError::Invalid(
-            "expected a matching finite symmetric pencil, 0 < count < order, and a finite shift",
+            "expected a matching finite symmetric pencil, 0 < count <= order, and a finite shift",
         ));
     }
     Ok(())
@@ -1309,7 +1307,8 @@ pub fn nearest_with_kernel(
         for i in 0..rank {
             lower_right[i * rank + i] = -shift.recip();
         }
-        let schur = BorderedSchur::new(f, rank, response, b, lower_right)?;
+        let schur =
+            BorderedSchur::new(f, rank, response, b, lower_right).map_err(ModesError::Schur)?;
         let zeros = vec![0.0; rank];
         let elastic = extract(
             k,
@@ -1331,7 +1330,7 @@ pub fn nearest_with_kernel(
                     .solve_in_place(&mut reduced, cols)
                     .map_err(|failure| ModesError::Shift { shift, failure })?;
                 for (section, output) in reduced.chunks_exact(f).zip(rhs.chunks_exact_mut(n)) {
-                    let recovered = schur.recover(section, &zeros)?;
+                    let recovered = schur.recover(section, &zeros).map_err(ModesError::Schur)?;
                     output.fill(0.0);
                     for (i, &global) in free.iter().enumerate() {
                         output[global] = recovered[i];

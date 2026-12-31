@@ -67,3 +67,17 @@ pub fn exp(x: f64) -> f64 {
 pub fn ln(x: f64) -> f64 {
     libm::log(x)
 }
+
+/// The error function `(2 / sqrt(pi)) * int_0^x exp(-t^2) dt`.
+#[inline]
+#[must_use]
+pub fn erf(x: f64) -> f64 {
+    libm::erf(x)
+}
+
+/// The complementary error function `1 - erf(x)`, accurate for large positive `x`.
+#[inline]
+#[must_use]
+pub fn erfc(x: f64) -> f64 {
+    libm::erfc(x)
+}

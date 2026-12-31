@@ -1,6 +1,6 @@
 //! numpy's dense `np.linalg.solve` and `np.linalg.cond` of a small square matrix, bit for bit as the `OpenBLAS` numpy
 //! links calls them (MEASURED against numpy by a downstream consumer's
-//! `tests/unit/laplace/control/test_a_wide_algebraic_loop_solves_natively_as_python.py`).
+//! algebraic-loop golden test).
 //!
 //! * [`solve`]: `dgesv` = `OpenBLAS` `getrf_single` (the [`expm`](mod@super::expm) transcription, `getf2` at these sizes) then
 //!   `getrs_N_single` for one right-hand side: the row interchanges, `trsv_NLU` and `trsv_NUN` (each update one

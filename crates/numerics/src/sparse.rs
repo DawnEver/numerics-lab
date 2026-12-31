@@ -31,6 +31,8 @@ use std::ops::{Add, AddAssign, Div, Mul, Neg, Sub, SubAssign};
 /// consumes the values without a conversion.
 pub use faer::c64;
 
+pub mod pattern;
+
 /// What a sparse entry may be: `f64` or [`c64`].
 ///
 /// ONE matrix type serves both scalar types, so assembly, compression, the product and the direct solve
@@ -134,6 +136,8 @@ pub enum SparseError {
     NotSquare { n_rows: usize, n_cols: usize },
     /// A vector whose length contradicts the matrix shape.
     ShapeMismatch { expected: usize, got: usize },
+    /// One index pinned to two different values by two Dirichlet groups.
+    ConflictingPin { index: usize },
 }
 
 impl fmt::Display for SparseError {
@@ -160,6 +164,10 @@ impl fmt::Display for SparseError {
             Self::ShapeMismatch { expected, got } => {
                 write!(f, "expected a vector of length {expected}; got {got}")
             }
+            Self::ConflictingPin { index } => write!(
+                f,
+                "index {index} is pinned to two different values; prescribe each pinned index once"
+            ),
         }
     }
 }

@@ -42,6 +42,8 @@ def test_an_allocation_failure_is_out_of_memory_and_never_rank_deficient(monkeyp
     assert isinstance(caught.value, LinearSolveError)  # every existing handler still sees it
     assert 'lu numeric' in str(caught.value)
     assert 'rank-deficient' not in str(caught.value)
+    # Every wall teaches (B61): the refusal names its doors, as the Rust message does.
+    assert all(door in str(caught.value) for door in ('door:', 'fewer unknowns', '"iccg"', '"gmres"'))
 
 
 def test_a_singular_refusal_is_still_rank_deficient(monkeypatch) -> None:

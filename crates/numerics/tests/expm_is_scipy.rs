@@ -1,37 +1,23 @@
 //! `numerics::dense::expm::expm` verified against `scipy.linalg.expm` (`SciPy` 1.18.1 over its bundled `OpenBLAS`,
-//! SKYLAKEX) on `fixtures/expm_scipy.jsonl`: matrix sizes 2..33, every Pade degree, dense and triangular, stiff,
+//! SKYLAKEX) on `fixtures/expm_scipy_*.jsonl` (four cards by size): matrix sizes 2..33, every Pade degree, dense and triangular, stiff,
 //! nilpotent, and held-march matrices.
 //!
-//! Precision tiers:
-//! - **Dense fixtures (`n <= MAX_N`, non-triangular):** execute only IEEE-754 elementary arithmetic (`+`, `-`, `*`,
-//!   `/`, `mul_add`) with zero OS `libm::exp` calls and are checked **entrywise 0 ULP bit-for-bit** unconditionally on
-//!   every platform.
-//! - **Triangular and diagonal fixtures (`n <= MAX_N`):** execute the triangular re-exponentiation path
-//!   (`numerics::dense::expm`, calling OS `libm::exp` for diagonal exponentials and divided differences). Because
-//!   platform C math libraries (`ucrtbase` vs `glibc`) can differ by up to 1 ULP on `exp(x)`, the default portable gate
-//!   checks the **normwise** relative error `max_k |got[k] - ref[k]| <= bound(A, n) * max_k |ref[k]|`, where
-//!   `bound(A, n) = min(n * (s + 1) * max_cancel * f64::EPSILON, ROUND_OFF_RELATIVE)` is derived from the scaling
-//!   count `s` and divided-difference cancellation (never fitted to observed failures). Note: this normwise check is
-//!   weaker than an entrywise ULP check on entries much smaller than `max_k |ref[k]|`.
-//! - **Reference-host bit-exact switch (`NUMERICS_EXPM_REFERENCE_BOX=1`):** setting this environment variable holds
-//!   triangular and diagonal fixtures (`n <= MAX_N`) to **entrywise 0 ULP bit-for-bit** as well.
-//! - **Sizes past `MAX_N` (16):** checked against `PAST_MAX_N_REL` (`1e-12`).
+//! Within `MAX_N` (16) every fixture -- dense, triangular and diagonal alike -- is checked entrywise 0 ulp, bit for
+//! bit, on every platform: the dense path is IEEE-754 arithmetic alone and the triangular/diagonal paths' scalar
+//! exponentials are `numerics::elementary::exp`, correctly rounded. Past `MAX_N` the gate is `PAST_MAX_N_REL` (`1e-12`).
+//!
+//! Provenance: the rows were written by `SciPy` 1.18.1 on the Windows reference box, whose ucrt `exp` misrounds three
+//! arguments of the triangular recompute by one ulp (`exp(2.1056642732517634)` +1, `exp(-0.13465216812699266)` +1,
+//! `exp(-35.45465758434305)` -1; `fixtures/exp_correctly_rounded.jsonl` holds the correctly rounded values). The three
+//! rows they reach -- `upper n=10`, `stiff n=10 h=0.001`, `bidiagonal n=12` -- were then corrected to what the same
+//! `SciPy` computes over a correctly rounded `exp` (as on glibc): exactly those rows' `e`, from this crate's `expm`,
+//! and no other row moved. Regenerating from scratch means `SciPy` 1.18.1 over the same `OpenBLAS` on a host whose
+//! `exp` is correctly rounded.
 
 use numerics::dense::expm::{expm, MAX_N};
 
 /// Past `MAX_N`, the largest entry error relative to the exponential's largest entry (measured 4..512 ulp on 20..33).
 const PAST_MAX_N_REL: f64 = 1e-12;
-
-/// Portable round-off accuracy ceiling for cross-platform OS `libm::exp` differences on triangular fixtures.
-const ROUND_OFF_RELATIVE: f64 = 1e-9;
-
-/// Al-Mohy & Higham (2009) Pade `[13/13]` scaling threshold (matches `numerics::dense::expm`).
-const THETA_13: f64 = 4.25;
-
-/// Whether this run declares itself the fixture's reference machine (`NUMERICS_EXPM_REFERENCE_BOX=1`).
-fn reference_box() -> bool {
-    std::env::var("NUMERICS_EXPM_REFERENCE_BOX").is_ok_and(|value| value == "1")
-}
 
 struct Case {
     name: String,
@@ -49,9 +35,15 @@ fn bits(v: &serde_json::Value) -> Vec<f64> {
 }
 
 fn cases() -> Vec<Case> {
-    let text = include_str!("fixtures/expm_scipy.jsonl");
-    let rows: Vec<serde_json::Value> = text
-        .lines()
+    let cards = [
+        include_str!("fixtures/expm_scipy_n2_11.jsonl"),
+        include_str!("fixtures/expm_scipy_n12_16.jsonl"),
+        include_str!("fixtures/expm_scipy_n20_28.jsonl"),
+        include_str!("fixtures/expm_scipy_n32_33.jsonl"),
+    ];
+    let rows: Vec<serde_json::Value> = cards
+        .iter()
+        .flat_map(|card| card.lines())
         .map(|line| serde_json::from_str(line).expect("one fixture row per line"))
         .collect();
     rows.iter()
@@ -83,50 +75,6 @@ fn is_triangular(a: &[f64], n: usize) -> bool {
     !has_lower || !has_upper
 }
 
-/// Derived normwise relative error bound for a triangular/diagonal fixture (`n <= MAX_N`) under a `<= 1 ulp`
-/// cross-platform OS `libm::exp` difference amplified by divided-difference cancellation and `s` squarings, capped at
-/// [`ROUND_OFF_RELATIVE`].
-fn triangular_libm_bound(a: &[f64], n: usize) -> f64 {
-    let norm1 = (0..n)
-        .map(|j| (0..n).map(|i| a[i * n + j].abs()).sum::<f64>())
-        .fold(0.0_f64, f64::max);
-    let squarings = if norm1 > THETA_13 {
-        let mut s = 0_u32;
-        let mut scaled = norm1;
-        while scaled > THETA_13 && s < 1024 {
-            scaled *= 0.5;
-            s += 1;
-        }
-        s
-    } else {
-        0
-    };
-    let mut max_cancel = 1.0_f64;
-    for iter in 0..=squarings {
-        let scale = (-f64::from(iter)).exp2();
-        for i in 0..n.saturating_sub(1) {
-            let di = a[i * n + i] * scale;
-            let dj = a[(i + 1) * n + (i + 1)] * scale;
-            if (dj - di) != 0.0 {
-                let ei = di.exp();
-                let ej = dj.exp();
-                let num = ei.max(ej);
-                let den = (ej - ei).abs();
-                if num.is_finite() && den > 0.0 {
-                    max_cancel = max_cancel.max(num / den);
-                }
-            }
-        }
-    }
-    let n_f = f64::from(u32::try_from(n).expect("fixture size n <= MAX_N fits u32"));
-    let raw = n_f * f64::from(squarings + 1) * max_cancel * f64::EPSILON;
-    if raw.is_nan() || raw > ROUND_OFF_RELATIVE {
-        ROUND_OFF_RELATIVE
-    } else {
-        raw
-    }
-}
-
 fn check_bit_exact(name: &str, got: &[f64], expected: &[f64]) -> Option<String> {
     let worst = got
         .iter()
@@ -156,7 +104,6 @@ enum Perturbation {
 }
 
 fn misses(perturbation: Perturbation) -> Vec<String> {
-    let strict_triangular = reference_box();
     let mut out = Vec::new();
     for c in cases() {
         let mut a = c.a.clone();
@@ -192,27 +139,6 @@ fn misses(perturbation: Perturbation) -> Vec<String> {
             continue;
         }
         let got = expm(&a, c.n).expect("an exponential");
-        if is_triangular(&c.a, c.n) && !strict_triangular {
-            let bound = triangular_libm_bound(&c.a, c.n);
-            let scale = c.e.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
-            let worst = got
-                .iter()
-                .zip(&c.e)
-                .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()));
-            if !matches!(
-                worst.partial_cmp(&(bound * scale)),
-                Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
-            ) {
-                let rel = if scale > 0.0 { worst / scale } else { worst };
-                out.push(format!(
-                    "{}: triangular OS libm::exp re-exponentiation relative error {rel:e} exceeds derived bound \
-                     {bound:e} (ceiling {ROUND_OFF_RELATIVE:e}; set NUMERICS_EXPM_REFERENCE_BOX=1 on the reference \
-                     host for 0-ulp bit-exact verification)",
-                    c.name
-                ));
-            }
-            continue;
-        }
         if let Some(miss) = check_bit_exact(&c.name, &got, &c.e) {
             out.push(miss);
         }
@@ -221,7 +147,7 @@ fn misses(perturbation: Perturbation) -> Vec<String> {
 }
 
 #[test]
-fn every_fixture_exponential_matches_scipy_within_declared_tier() {
+fn every_fixture_exponential_within_max_n_is_scipys_bit_for_bit() {
     let m = misses(Perturbation::None);
     assert!(m.is_empty(), "{} misses: {}", m.len(), m.join("; "));
 }
@@ -246,25 +172,24 @@ fn planted_past_max_n_a_relative_move_of_1e_10_is_seen() {
 }
 
 #[test]
-fn planted_triangular_move_above_derived_bound_is_seen() {
-    // Perturb every input matrix by `A + delta * I` (`delta = 1e-7`), which preserves triangularity and scales
-    // `exp(A + delta * I) = exp(delta) * exp(A)` by `~1e-7 >> ROUND_OFF_RELATIVE`, then run through `misses()` so
-    // the computation and gate are both exercised end-to-end.
-    let expected_triangular: Vec<String> = cases()
+fn planted_a_triangular_diagonal_shift_is_seen() {
+    // `A + delta I` stays triangular and scales `exp(A)` by `e^delta`: `delta = 1e-12` moves every entry by ~4500 ulp,
+    // so the bit gate reports every triangular and diagonal row within `MAX_N`.
+    let expected: Vec<String> = cases()
         .into_iter()
         .filter(|c| c.n <= MAX_N && is_triangular(&c.a, c.n))
         .map(|c| c.name)
         .collect();
     assert!(
-        !expected_triangular.is_empty(),
-        "the fixture carries triangular/diagonal matrices within MAX_N"
+        !expected.is_empty(),
+        "the fixture carries triangular rows within MAX_N"
     );
-    let reported = misses(Perturbation::DiagonalShift(1e-7));
-    for name in &expected_triangular {
+    let reported = misses(Perturbation::DiagonalShift(1e-12));
+    for name in &expected {
         let prefix = format!("{name}:");
         assert!(
             reported.iter().any(|line| line.starts_with(&prefix)),
-            "{name}: 1e-7 diagonal input shift passed the triangular gate"
+            "{name}: a 1e-12 diagonal shift passed the bit gate"
         );
     }
 }

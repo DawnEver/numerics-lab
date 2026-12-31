@@ -66,6 +66,26 @@ fn a_fixed_fixed_chain_has_the_closed_form_spectrum() {
     assert!(orthogonality < 1e-12);
 }
 
+/// Every mode of a pencil, its rigid one included, of an order below the sparse basis and of one above it.
+#[test]
+fn a_request_for_every_mode_is_solved_densely() {
+    for n in [6, 90] {
+        // Free ends: the first mode is rigid, mode j has the eigenvalue 2 - 2 cos(pi j / n).
+        let (k, m) = (chain(n, 1.0, 1.0), diagonal(vec![1.0; n]));
+        let modes = nearest(&k, &m, n, 0.0, &ModesOptions::default()).unwrap();
+        assert_eq!((modes.values.len(), modes.vectors.len()), (n, n));
+        for (j, value) in modes.values.iter().enumerate() {
+            let half = (std::f64::consts::PI * j as f64 / (2 * n) as f64).sin();
+            assert!(
+                (value - 4.0 * half * half).abs() < 1e-13,
+                "{n} {j}: {value}"
+            );
+        }
+    }
+    let (k, m) = (chain(6, 1.0, 1.0), diagonal(vec![1.0; 6]));
+    assert!(nearest(&k, &m, 7, 0.0, &ModesOptions::default()).is_err());
+}
+
 #[test]
 fn a_free_free_chain_keeps_its_rigid_mode_through_the_declared_kernel() {
     // lambda_j = 4 k sin^2(j pi / (2 n)), j = 0..: j = 0 is the rigid translation.
@@ -283,6 +303,9 @@ fn a_semidefinite_mass_has_only_its_finite_modes() {
     assert!((modes.values[0] - 3.0).abs() < 1e-13 && (modes.values[1] - 3.5).abs() < 1e-13);
     let x = &modes.vectors[1];
     assert!((x[1] + 0.5 * x[0]).abs() < 1e-13);
+    assert!((x[0].abs() - 1.0).abs() < 1e-13);
+    let interior = nearest_finite(&k, &m, 1, 3.45, &opts).unwrap();
+    assert!((interior.values[0] - 3.5).abs() < 1e-13);
     assert!(matches!(
         nearest_finite(&k, &diagonal(vec![1.0, -1.0, 3.0]), 1, 0.0, &opts),
         Err(ModesError::IndefiniteMass)
@@ -387,6 +410,12 @@ fn admission_refusals_and_the_dense_route() {
         .fold(0.0, f64::max);
     eprintln!("near-full dense route n={n}: worst eigenvalue error {worst:.3e}");
     assert!(worst < 1e-12);
+    let mut semidefinite = vec![1.0; n];
+    semidefinite[0] = 0.0;
+    assert!(matches!(
+        nearest(&pencil(&truth), &pencil(&semidefinite), 39, 17.0, &opts),
+        Err(ModesError::IndefiniteMass)
+    ));
 }
 
 #[test]

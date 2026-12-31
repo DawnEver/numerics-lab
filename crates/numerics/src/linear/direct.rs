@@ -75,7 +75,7 @@ use crate::sparse::{Csr, Scalar, SparseError};
 use faer::dyn_stack::{MemBuffer, MemStack, StackReq};
 use faer::linalg::cholesky::llt::factor::LltRegularization;
 use faer::sparse::linalg::LuError;
-use faer::sparse::FaerError;
+use faer::sparse::{CreationError, FaerError};
 use faer::Spec;
 
 use faer::sparse::linalg::cholesky::{
@@ -125,6 +125,31 @@ pub enum DirectFailure {
         stage: String,
     },
 }
+
+impl std::fmt::Display for DirectFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Singular { detail } => {
+                write!(f, "singular factorization failure ({detail})")
+            }
+            Self::Shape(e) => write!(f, "shape mismatch in direct factorization: {e}"),
+            Self::PatternChanged => write!(
+                f,
+                "matrix sparsity pattern differs from the analyzed symbolic factorization"
+            ),
+            Self::NotFactored => write!(
+                f,
+                "back-substitution requested before a successful numeric factorization"
+            ),
+            Self::OutOfMemory { stage } => write!(
+                f,
+                "out of memory while allocating direct factorization storage ({stage})"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for DirectFailure {}
 
 impl From<SparseError> for DirectFailure {
     fn from(e: SparseError) -> Self {
@@ -186,6 +211,22 @@ pub(crate) fn lu_refusal(stage: &str, e: LuError) -> DirectFailure {
     match e {
         LuError::Generic(g) => faer_refusal(stage, g),
         other @ LuError::SymbolicSingular { .. } => singular(stage, other),
+    }
+}
+
+/// [`faer_refusal`] for building the pattern: an index outside the shape is a [`DirectFailure::Shape`], never
+/// a rank statement.
+pub(crate) fn creation_refusal(stage: &str, e: CreationError, n: usize) -> DirectFailure {
+    match e {
+        CreationError::Generic(g) => faer_refusal(stage, g),
+        CreationError::OutOfBounds { row, col } => {
+            DirectFailure::Shape(SparseError::IndexOutOfBounds {
+                row,
+                col,
+                n_rows: n,
+                n_cols: n,
+            })
+        }
     }
 }
 
@@ -262,8 +303,8 @@ impl<T: Scalar> Kernel<T> {
     /// Analyze `a`'s pattern once: value permutation and transpose map.
     ///
     /// # Errors
-    /// [`DirectFailure::Shape`] when `a` is not square, [`DirectFailure::Singular`] when `faer`
-    /// refuses the pattern.
+    /// [`DirectFailure::Shape`] when `a` is not square, [`DirectFailure::OutOfMemory`] when the pattern's
+    /// storage cannot be allocated.
     pub fn new(a: &Csr<T>, par: Parallelism) -> Result<Self, DirectFailure> {
         let (n_rows, n_cols) = a.shape();
         if n_rows != n_cols {
@@ -285,13 +326,13 @@ impl<T: Scalar> Kernel<T> {
             }
         }
         let labeled = SparseColMat::<usize, f64>::try_new_from_triplets(n_rows, n_cols, &triplets)
-            .map_err(|e| singular("pattern", e))?;
+            .map_err(|e| creation_refusal("pattern", e, n_rows))?;
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let csr_of_csc: Vec<usize> = labeled.val().iter().map(|v| *v as usize).collect();
         let pattern = labeled
             .symbolic()
             .to_owned()
-            .map_err(|e| singular("pattern", e))?;
+            .map_err(|e| faer_refusal("pattern", e))?;
         Ok(Self {
             pattern,
             transpose_of: transpose_map(n_rows, indptr, indices),
@@ -611,8 +652,8 @@ impl<T: Scalar> DirectFactorization<T> {
     /// Analyze `a`'s pattern once; the factorization and solves run sequentially.
     ///
     /// # Errors
-    /// [`DirectFailure::Shape`] when `a` is not square, [`DirectFailure::Singular`] when `faer`
-    /// refuses the pattern.
+    /// [`DirectFailure::Shape`] when `a` is not square, [`DirectFailure::OutOfMemory`] when the pattern's
+    /// storage cannot be allocated.
     pub fn new(a: &Csr<T>) -> Result<Self, DirectFailure> {
         Self::with_parallelism(a, Parallelism::Serial)
     }

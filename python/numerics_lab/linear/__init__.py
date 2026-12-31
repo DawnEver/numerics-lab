@@ -49,7 +49,7 @@ from scipy.sparse.linalg import (
 )
 
 from numerics_lab.linear.amg import amg_preconditioner
-from numerics_lab.linear.constrained.fixed_values import apply_dirichlet_csr, apply_dirichlet_triplets
+from numerics_lab.linear.constrained.fixed_values import apply_dirichlet_csr
 from numerics_lab.linear.constrained.null_space_pinning import (
     constraint_rows,
     floats_on_a_constant,
@@ -102,7 +102,6 @@ __all__ = [
     'LinearSolver',
     'OwnedFactor',
     'apply_dirichlet_csr',
-    'apply_dirichlet_triplets',
     'condition_estimate',
     'constraint_rows',
     'describe_refinement_trajectory',

@@ -1,10 +1,19 @@
 //! Newton-family, quasi-Newton and continuation iteration strategies.
 
+#[cfg(feature = "threaded")]
+use crate::linear::{
+    solve_krylov_with_named_preconditioner, KrylovOutcome, Method, KRYLOV_ATOL, KRYLOV_RTOL,
+};
+#[cfg(feature = "threaded")]
+use crate::sparse::Csr;
+
 use super::{
-    energy_error_pct, has_converged, increment_ratio, local_change, newton_linear_tolerance, norm,
-    state_settled, DampedPicardStrategy, Factor, IterationResult, IterationStrategy,
-    NonlinearError, NonlinearSystem, ResultOf, SolveOptions, StagnationWatch, StateOf,
-    StopReference, StopRule,
+    convergence::{Judge, Shown},
+    energy_error_pct, increment_ratio, local_change, newton_linear_tolerance, norm,
+    stagnation::rounding_floor,
+    DampedPicardStrategy, Ending, Factor, IterationResult, IterationStrategy, Judged,
+    NonlinearError, NonlinearSystem, Reading, ResultOf, SolveOptions, StateOf, StopReference,
+    StopRule,
 };
 
 /// `a + s * b`, elementwise.
@@ -103,7 +112,7 @@ pub struct NewtonStrategy {
     /// less than this.
     pub stall_ratio: f64,
     /// `false` searches the step by the Armijo decrease of the residual NORM; `true` by the energy
-    /// slope along the step (`newton-directional`, [`super::illinois::directional_step`]). Mirrors
+    /// slope along the step (`newton-directional`, [`super::line_search::directional_line_search`]). Mirrors
     /// the Python `NewtonDirectionalStrategy._search`.
     pub directional: bool,
 }
@@ -117,6 +126,29 @@ impl Default for NewtonStrategy {
             refactor_every: None,
             stall_ratio: 0.5,
             directional: false,
+        }
+    }
+}
+
+impl NewtonStrategy {
+    /// This Newton without its line search: every iteration takes the whole step, whatever the residual does there
+    /// (the registry's `newton-full-step` and `newton-held-factor-full-step`). The search asks the norm of ALL rows to
+    /// fall, and a norm mixes the units of its rows: one row's rounding can hide the descent of the others and shrink
+    /// every step to nothing. It is also what a solver without a line search runs.
+    #[must_use]
+    pub fn full_step(self) -> Self {
+        Self {
+            max_backtracks: 0,
+            ..self
+        }
+    }
+
+    /// `searched`, or `whole` where this Newton takes the whole step unsearched.
+    fn named(&self, searched: &'static str, whole: &'static str) -> &'static str {
+        if self.max_backtracks == 0 && !self.directional {
+            whole
+        } else {
+            searched
         }
     }
 }
@@ -243,7 +275,7 @@ impl NewtonStrategy {
     }
 
     /// The energy-slope search: always accepted at the point
-    /// [`super::illinois::directional_step`] returns, re-assembled there; a search none of whose
+    /// [`super::line_search::directional_line_search`] returns, re-assembled there; a search none of whose
     /// trials evaluates refuses with the last [`NonlinearError::TrialNotEvaluable`].
     fn search_directional<S: NonlinearSystem>(
         system: &mut S,
@@ -251,17 +283,18 @@ impl NewtonStrategy {
         dx: &[f64],
         r: &[f64],
     ) -> Result<Search<S>, NonlinearError> {
+        use super::line_search::{directional_line_search, Ray, DIRECTIONAL_CURVATURE};
         let mut refused = None;
-        let point = super::illinois::directional_step(
+        let point = directional_line_search(
             |p: &[f64]| -> Result<Option<Vec<f64>>, NonlinearError> {
                 let Some(state) = evaluable(system.assemble(p), &mut refused)? else {
                     return Ok(None);
                 };
                 evaluable(system.residual(p, &state), &mut refused)
             },
-            x,
-            dx,
+            Ray::Step { start: x, step: dx },
             r,
+            DIRECTIONAL_CURVATURE,
         )?;
         let Some(trial) = point else {
             return Err(refused.unwrap_or_else(|| {
@@ -299,12 +332,7 @@ impl NewtonStrategy {
         let mut x = opts.start(system);
         if opts.max_iter == 0 {
             // NO ITERATION RUNS NO ASSEMBLY, the contract every strategy keeps.
-            return Ok(IterationResult {
-                x,
-                state: None,
-                iterations: 0,
-                converged: false,
-            });
+            return Ok(Judge::new(rtol).result(x, None, 0));
         }
         let mut state = system.assemble(&x)?;
         let mut r_norm = system.residual_norm(&x, &state)?;
@@ -322,7 +350,17 @@ impl NewtonStrategy {
                 x,
                 state: Some(state),
                 iterations: 1,
-                converged: r_norm == 0.0,
+                ending: if r_norm == 0.0 {
+                    Ending::BarMet
+                } else {
+                    Ending::Unjudged
+                },
+                last: Some(Reading {
+                    judged: Judged::Residual,
+                    value: r_norm,
+                    bar: rtol / 100.0,
+                }),
+                floor: None,
             });
         }
         let mut last_energy = Some(state.total_energy);
@@ -330,9 +368,8 @@ impl NewtonStrategy {
         // iteration STARTS from, beside the step out of it -- the Python `NewtonStrategy.solve`.
         // `start_err` is that state's own energy change against its predecessor, `inf` for the seed.
         let mut start_err = f64::INFINITY;
-        let mut converged = false;
         let mut ran = 0;
-        let mut watch = StagnationWatch::new(rtol);
+        let mut judge = Judge::new(rtol);
         let mut held: Option<HeldTangent<S::Matrix>> = None;
         // Only a HELD tangent is worth factorizing once: full Newton solves each tangent once.
         let factorize = self.refactor_every.is_some();
@@ -404,42 +441,40 @@ impl NewtonStrategy {
             let err = energy_error_pct(next_state.total_energy, last_energy);
             last_energy = Some(next_state.total_energy);
             let increment = increment_ratio(&x_prev, &x);
-            let settled = state_settled(next_state.state_change, rtol);
-            if !settled {
-                watch.clear();
-            }
-            converged = settled
-                && (opts
-                    .convergence
-                    .judges(&x_prev, &x, rtol, r_norm / reference)
-                    || watch.observe(err, increment));
-            if system.is_linear() {
-                converged = true;
-            }
             let current_local = system.local_values(&next_state)?;
-            if !system.is_linear() && (!previous_local.is_empty() || !current_local.is_empty()) {
-                converged =
-                    converged && local_change(&previous_local, &current_local)? < rtol / 100.0;
+            let local =
+                if system.is_linear() || previous_local.is_empty() && current_local.is_empty() {
+                    None
+                } else {
+                    Some(local_change(&previous_local, &current_local)?)
+                };
+            judge.step(&Shown {
+                energy_pct: err,
+                increment,
+                residual: Some((opts.convergence, r_norm / reference)),
+                drift: &[(Judged::StateChange, next_state.state_change)],
+                local,
+                linear: system.is_linear(),
+            });
+            if judge.may_rest_on_floor() {
+                if let Some(floor) = rounding_floor(system, &x, &next_state)? {
+                    judge.rest_on_floor(r_norm / reference, floor / reference);
+                }
             }
             system.on_iteration(i, &state, start_err, lam, increment);
             state = next_state;
             start_err = err;
-            if converged {
+            if judge.stops() {
                 break;
             }
         }
-        Ok(IterationResult {
-            x,
-            state: Some(state),
-            iterations: ran,
-            converged,
-        })
+        Ok(judge.result(x, Some(state), ran))
     }
 }
 
 impl<S: NonlinearSystem> IterationStrategy<S> for NewtonStrategy {
     fn name(&self) -> &'static str {
-        "newton"
+        self.named("newton", "newton-full-step")
     }
 
     fn stop_rule(&self) -> StopRule {
@@ -447,7 +482,7 @@ impl<S: NonlinearSystem> IterationStrategy<S> for NewtonStrategy {
     }
 
     fn solve(&self, system: &mut S, opts: &SolveOptions) -> Result<ResultOf<S>, NonlinearError> {
-        self.drive("newton", system, opts)
+        self.drive(IterationStrategy::<S>::name(self), system, opts)
     }
 }
 
@@ -538,7 +573,11 @@ impl ModifiedNewtonStrategy {
 
 impl<S: NonlinearSystem> IterationStrategy<S> for ModifiedNewtonStrategy {
     fn name(&self) -> &'static str {
-        "modified-newton"
+        if self.max_backtracks == 0 {
+            "modified-newton-full-step"
+        } else {
+            "modified-newton"
+        }
     }
 
     // A full step is detected by exact equality on purpose.
@@ -549,14 +588,13 @@ impl<S: NonlinearSystem> IterationStrategy<S> for ModifiedNewtonStrategy {
         let mut x = opts.start(system);
         let mut state: Option<StateOf<S>> = None;
         let mut last_energy: Option<f64> = None;
-        let mut converged = false;
         let mut ran = 0;
-        let mut watch = StagnationWatch::new(rtol);
+        let mut judge = Judge::new(rtol);
         let mut held: Option<HeldTangent<S::Matrix>> = None;
         for i in 0..opts.max_iter {
             ran = i + 1;
             let st = system.assemble(&x)?;
-            if converged {
+            if judge.stops() {
                 state = Some(st);
                 break;
             }
@@ -606,24 +644,18 @@ impl<S: NonlinearSystem> IterationStrategy<S> for ModifiedNewtonStrategy {
                 }
             }
             let increment = increment_ratio(&x_prev, &x);
-            let settled = state_settled(st.state_change, rtol);
-            if !settled {
-                watch.clear();
-            }
-            converged =
-                settled && (has_converged(err, &x_prev, &x, rtol) || watch.observe(err, increment));
-            if system.is_linear() {
-                converged = true;
-            }
+            judge.step(&Shown {
+                energy_pct: err,
+                increment,
+                residual: None,
+                drift: &[(Judged::StateChange, st.state_change)],
+                local: None,
+                linear: system.is_linear(),
+            });
             system.on_iteration(i, &st, err, lam, increment);
             state = Some(st);
         }
-        Ok(IterationResult {
-            x,
-            state,
-            iterations: ran,
-            converged,
-        })
+        Ok(judge.result(x, state, ran))
     }
 }
 
@@ -711,7 +743,8 @@ impl Default for HeldFactorNewtonStrategy {
 
 impl<S: NonlinearSystem> IterationStrategy<S> for HeldFactorNewtonStrategy {
     fn name(&self) -> &'static str {
-        "newton-held-factor"
+        self.newton
+            .named("newton-held-factor", "newton-held-factor-full-step")
     }
 
     fn stop_rule(&self) -> StopRule {
@@ -719,26 +752,42 @@ impl<S: NonlinearSystem> IterationStrategy<S> for HeldFactorNewtonStrategy {
     }
 
     fn solve(&self, system: &mut S, opts: &SolveOptions) -> Result<ResultOf<S>, NonlinearError> {
-        self.newton.drive("newton-held-factor", system, opts)
+        self.newton
+            .drive(IterationStrategy::<S>::name(self), system, opts)
     }
 }
 
-/// Newton whose LINEAR system is solved by a Krylov method — the path to large 3D / eddy-current
-/// systems.
+#[cfg(feature = "threaded")]
+/// Solve one exact sparse Newton tangent by the existing GMRES and preconditioner registry.
+/// A requested preconditioner is built for the *current* values, never reused by pattern alone.
+/// The returned evidence includes the achieved true residual and the inner iteration count.
 ///
-/// PARTIALLY PORTED, and the gap is named rather than papered over. The Python has two branches:
-/// an OPAQUE tangent (FEA's reduced-increment bundle) routes through the equation's own
-/// `solve_system`, and a scipy-operator tangent — or none at all, the Jacobian-free JFNK case —
-/// goes to GMRES, with a Picard substitution on Krylov breakdown.
+/// # Errors
+/// Refuses a malformed or nonconvergent solve, an unknown preconditioner, or a failed setup.
+pub fn solve_sparse_newton_tangent(
+    tangent: &Csr,
+    rhs: &[f64],
+    preconditioner: Option<&str>,
+) -> Result<KrylovOutcome, NonlinearError> {
+    solve_krylov_with_named_preconditioner(
+        Method::Gmres,
+        tangent,
+        rhs,
+        preconditioner,
+        None,
+        (KRYLOV_RTOL, KRYLOV_ATOL),
+    )
+    .map_err(|cause| {
+        NonlinearError::Equation(format!("newton-krylov exact sparse tangent: {cause}"))
+    })
+}
+
+/// Newton using the equation's tangent solve. Opaque tangents keep the equation's default solve;
+/// exact sparse tangents can select the shared, optionally preconditioned GMRES through
+/// [`NonlinearSystem::solve_krylov_tangent`].
 ///
-/// This port keeps the first branch and the breakdown fallback and does NOT implement GMRES. The
-/// tangent here is opaque by construction (an associated type no strategy may inspect), so the
-/// `solve_system` route is the correct one for every equation that supplies a tangent, and the
-/// resulting iterate is an exact Newton step converging to the same root — which is precisely what
-/// the Python's own comment says about that branch. What is missing is the JACOBIAN-FREE path,
-/// which needs a Krylov backend; that lives in `numerics::linear`, not here, and wiring it in is a
-/// follow-on rather than a rewrite of this file. Until then a system with no tangent takes the
-/// Picard substitution — the Python's own breakdown behavior, reached one step earlier.
+/// Jacobian-free Newton-Krylov is not implemented here. Without a tangent the existing Picard
+/// substitution is unchanged.
 ///
 /// `eps` is retained (unused today) so the JFNK differencing parameter does not have to be
 /// re-derived when the backend arrives.
@@ -763,13 +812,14 @@ impl<S: NonlinearSystem> IterationStrategy<S> for NewtonKrylovStrategy {
         let mut x = opts.start(system);
         let mut state: Option<StateOf<S>> = None;
         let mut last_energy: Option<f64> = None;
-        let mut converged = false;
         let mut ran = 0;
-        let mut watch = StagnationWatch::new(rtol);
+        let mut judge = Judge::new(rtol);
         for i in 0..opts.max_iter {
+            // The confirming assembly pass counts, as in the Python reference trajectory
+            // (tests/goldens/nonlinear.jsonl: newton-krylov iterations = trace length + 1).
             ran = i + 1;
             let st = system.assemble(&x)?;
-            if converged {
+            if judge.stops() {
                 state = Some(st);
                 break;
             }
@@ -778,30 +828,31 @@ impl<S: NonlinearSystem> IterationStrategy<S> for NewtonKrylovStrategy {
             let x_prev = x.clone();
             let r = system.residual(&x, &st)?;
             let dx = match system.tangent(&x, &st)? {
-                Some(jac) => system.solve_system(&jac, &neg(&r))?,
+                Some(jac) => system.solve_krylov_tangent(&jac, &neg(&r))?,
                 // No operator to apply: Picard substitution, expressed as an increment.
                 None => sub(&system.solve_linear(&st)?, &x),
             };
             x = axpy(&x, 1.0, &dx);
             let increment = increment_ratio(&x_prev, &x);
-            let settled = state_settled(st.state_change, rtol);
-            if !settled {
-                watch.clear();
-            }
-            converged =
-                settled && (has_converged(err, &x_prev, &x, rtol) || watch.observe(err, increment));
-            if system.is_linear() {
-                converged = true;
-            }
+            judge.step(&Shown {
+                energy_pct: err,
+                increment,
+                residual: None,
+                drift: &[(Judged::StateChange, st.state_change)],
+                local: None,
+                linear: system.is_linear(),
+            });
             system.on_iteration(i, &st, err, 1.0, increment);
-            state = Some(st);
+            // The next pass usually assembles the accepted iterate. At the
+            // limit there is no next pass, but the returned state must still
+            // describe the returned x (including a one-step linear solve).
+            state = Some(if ran == opts.max_iter {
+                system.assemble(&x)?
+            } else {
+                st
+            });
         }
-        Ok(IterationResult {
-            x,
-            state,
-            iterations: ran,
-            converged,
-        })
+        Ok(judge.result(x, state, ran))
     }
 }
 
@@ -892,7 +943,9 @@ impl<S: NonlinearSystem> IterationStrategy<S> for ContinuationStrategy<S> {
             x: result.x,
             state: Some(final_state),
             iterations: result.iterations,
-            converged: result.converged,
+            ending: result.ending,
+            last: result.last,
+            floor: result.floor,
         })
     }
 }

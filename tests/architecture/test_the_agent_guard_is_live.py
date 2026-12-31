@@ -42,6 +42,7 @@ _SHIPPED: Final = frozenset({
     'GIT-RESET',
     'GIT-STAGE-EVERYTHING',
     'GIT-STASH',
+    'HARNESS-OUTPUT-IS-NO-RECORD',  # gained 2026-12-26 with the dev-lab 155d94fc relock
     'HEAVY-IS-THE-MAIN-SESSIONS',  # 2026-11-17 dev-lab integrate/main: a subagent runs no heavy or full selection
     'HPC-THROUGH-THE-DOOR',  # gained 2026-11-07 with dev-lab 8c4ab734
     'LEDGER-WRITES-THROUGH-ITS-DOOR',  # gained 2026-11-26 with the adopt-dev-lab-1126 relock
@@ -54,6 +55,7 @@ _SHIPPED: Final = frozenset({
     'PUSH-NO-VERIFY',
     'REMOTE-WRITE-THROUGH-A-DOOR',  # gained 2026-11-08 with dev-lab (agentpolicy)
     'PUSH-REMOTE-DELETE',
+    'PYTHON-STDIN',  # gained 2026-12-26 with the dev-lab 155d94fc relock
     'RECURSIVE-DELETE',  # gained 2026-10-29 with dev-lab e8b8991
     'RECURSIVE-GREP',
     'RECORDS-NEVER-LAND-IN-SCRATCH',  # rendered by the b7edfd8e relock

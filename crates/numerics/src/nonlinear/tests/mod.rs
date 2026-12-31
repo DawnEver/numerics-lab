@@ -265,7 +265,7 @@ fn a_linear_system_converges_to_target_in_one_substitution() {
         let mut sys = linear_system(vec![3.0, -1.5]);
         let strategy = get_strategy::<Synth>(Some(name)).unwrap();
         let res = strategy.solve(&mut sys, &opts(50)).unwrap();
-        assert!(res.converged, "{name}");
+        assert!(res.converged(), "{name}");
         assert_eq!(res.x, vec![3.0, -1.5], "{name}");
         // The final assembly is at the CONVERGED x, not at the one before it.
         let payload = res.state.unwrap().payload.unwrap();
@@ -281,7 +281,7 @@ fn a_contraction_converges_to_its_fixed_point() {
             .unwrap()
             .solve(&mut sys, &opts(500))
             .unwrap();
-        assert!(res.converged, "{name}");
+        assert!(res.converged(), "{name}");
         for (got, want) in res.x.iter().zip([4.0, 8.0]) {
             assert!((got - want).abs() < 1e-3, "{name}: {got} vs {want}");
         }
@@ -294,7 +294,7 @@ fn plain_picard_diverges_on_an_expansive_map_and_says_so() {
     // hidden. It is the datum a convergence matrix would `xfail`, never a silent exclusion.
     let mut sys = Synth::affine(vec![2.0], vec![1.0]);
     let res = PicardStrategy.solve(&mut sys, &opts(30)).unwrap();
-    assert!(!res.converged);
+    assert!(!res.converged());
     assert!(res.x[0].abs() > 1e3, "it blew up, plainly: {}", res.x[0]);
 }
 
@@ -358,7 +358,9 @@ fn the_newton_family_declares_the_residual_stop_and_every_other_strategy_the_ene
             "gmin-stepping",
             "newton",
             "newton-directional",
+            "newton-full-step",
             "newton-held-factor",
+            "newton-held-factor-full-step",
             "newton-linesearch"
         ]
     );
@@ -394,10 +396,12 @@ fn the_default_bar_is_newton_rtol_for_a_residual_stop_and_the_fixed_point_one_ot
 }
 
 mod directional;
+mod endings;
 mod gmin;
 mod hooks;
 mod local;
 mod regressions;
+mod stagnation;
 mod stop_reference;
 
 // -- the convergence measure Newton's bar judges ----------------------------

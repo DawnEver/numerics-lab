@@ -99,6 +99,9 @@ pub fn lift_identity_rows(
     Ok((coo.to_csr()?, lifted, ids))
 }
 
+/// COO triplets `(rows, cols, values)`, the assembly stream [`apply_dirichlet_triplets`] pins.
+pub type Triplets<T> = (Vec<u32>, Vec<u32>, Vec<T>);
+
 /// Pin `rhs[i] = value + bias` for every index in every group, and turn each pinned row of the
 /// COO triplets into the identity row.
 ///
@@ -109,9 +112,18 @@ pub fn lift_identity_rows(
 /// The COLUMN of a pinned index is deliberately NOT eliminated. This is row-pinning, not static
 /// condensation, so an unpinned row keeps its coupling to a pinned unknown.
 ///
+/// Every group is read into ONE pinned-row map first, and the triplets are swept once: a sweep
+/// per group made a Newton step that pins each node as its own group cost pins x nnz (B83). An
+/// index repeated within or across groups of the SAME value is pinned once (one unit diagonal);
+/// one pinned to two different values is refused. Unit diagonals are appended in group order,
+/// each group's indices ascending.
+///
 /// `rhs` is modified in place at the pinned indices; the triplets are consumed and returned
 /// extended.
-#[must_use]
+///
+/// # Errors
+/// [`SparseError::ConflictingPin`] for an index two groups pin to different values;
+/// [`SparseError::ShapeMismatch`] for an index outside `rhs`. On an error nothing is written.
 pub fn apply_dirichlet_triplets<T: Scalar>(
     mut rows: Vec<u32>,
     mut cols: Vec<u32>,
@@ -119,27 +131,42 @@ pub fn apply_dirichlet_triplets<T: Scalar>(
     rhs: &mut [T],
     groups: &[DirichletGroup<T>],
     bias: T,
-) -> (Vec<u32>, Vec<u32>, Vec<T>) {
+) -> Result<Triplets<T>, SparseError> {
+    let mut pinned: Vec<Option<T>> = vec![None; rhs.len()];
+    let mut order: Vec<u32> = Vec::new();
     for group in groups {
         let mut ids = group.indices.clone();
         ids.sort_unstable();
         ids.dedup();
-        if ids.is_empty() {
-            continue;
-        }
         for &i in &ids {
-            rhs[i as usize] = group.value + bias;
-        }
-        for (k, &r) in rows.iter().enumerate() {
-            if ids.binary_search(&r).is_ok() {
-                values[k] = T::ZERO;
+            let slot = pinned
+                .get_mut(i as usize)
+                .ok_or(SparseError::ShapeMismatch {
+                    expected: rhs.len(),
+                    got: i as usize + 1,
+                })?;
+            match *slot {
+                None => {
+                    *slot = Some(group.value);
+                    order.push(i);
+                }
+                Some(held) if held == group.value => {}
+                Some(_) => return Err(SparseError::ConflictingPin { index: i as usize }),
             }
         }
-        for &i in &ids {
-            rows.push(i);
-            cols.push(i);
-            values.push(T::ONE);
+    }
+    for &i in &order {
+        if let Some(value) = pinned[i as usize] {
+            rhs[i as usize] = value + bias;
         }
     }
-    (rows, cols, values)
+    for (value, &r) in values.iter_mut().zip(&rows) {
+        if pinned.get(r as usize).is_some_and(Option::is_some) {
+            *value = T::ZERO;
+        }
+    }
+    rows.extend_from_slice(&order);
+    cols.extend_from_slice(&order);
+    values.extend(std::iter::repeat_n(T::ONE, order.len()));
+    Ok((rows, cols, values))
 }

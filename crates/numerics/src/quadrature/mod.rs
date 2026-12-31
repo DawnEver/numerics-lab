@@ -1,7 +1,8 @@
 //! Quadrature rules on reference domains and step quadrature over sampled trajectories:
 //! Gauss-Legendre on an interval, its tensor products on the square and cube, symmetric rules on
 //! the triangle and tetrahedron, composite trajectory integration ([`trajectory`]) over
-//! arbitrary non-uniform time grids, and step-ordered accumulation ([`integrate_steps`]).
+//! arbitrary non-uniform time grids, step-ordered accumulation ([`integrate_steps`]), and the reduction of weak
+//! loads over issued samples and measures ([`weak`]).
 //!
 //! Only the rules live here; mapping a rule onto a physical element (Jacobians, element geometry) belongs to the
 //! caller. Every rule states its domain explicitly: [`Interval`] picks `[-1, 1]` or `[0, 1]`, and a
@@ -12,6 +13,7 @@ mod gauss;
 mod simplex;
 mod step;
 pub mod trajectory;
+pub mod weak;
 
 pub use gauss::{gauss_legendre, tensor_cube, tensor_square, Interval};
 pub use simplex::{

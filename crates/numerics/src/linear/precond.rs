@@ -44,8 +44,21 @@ pub enum PreconditionerError {
     Sparse(SparseError),
     /// IC0 requires symmetry and positive finite pivots; no diagonal shift is substituted.
     InvalidIc0 { row: usize },
+    /// Manteuffel-shifted IC0 exhausted its shift-escalation schedule without positive pivots.
+    Ic0ShiftExhausted {
+        /// Initial multiplicative shift (`1e-3`).
+        initial_shift: f64,
+        /// Number of shift doublings attempted (`32`).
+        doublings: usize,
+        /// Final multiplicative shift tried (`1e-3 * 2^31`).
+        final_shift: f64,
+        /// Row index where the non-positive pivot persisted on the final attempt.
+        row: usize,
+    },
     /// A low-rank correction preconditioner has mismatched dimensions, ranks, or non-finite entries.
     InvalidCorrection { reason: String },
+    /// A factorized sparse approximate inverse (FSAI) preconditioner failed validation.
+    InvalidFsai { reason: String },
 }
 
 impl std::fmt::Display for PreconditionerError {
@@ -60,8 +73,22 @@ impl std::fmt::Display for PreconditionerError {
                 f,
                 "IC0 requires symmetry and a positive finite pivot at row {row}"
             ),
+            Self::Ic0ShiftExhausted {
+                initial_shift,
+                doublings,
+                final_shift,
+                row,
+            } => write!(
+                f,
+                "Manteuffel-shifted IC0 failed after {doublings} shift doublings (initial shift \
+                 {initial_shift:.3e}, final shift {final_shift:.3e}): breakdown persisted at \
+                 pivot row {row}"
+            ),
             Self::InvalidCorrection { reason } => {
                 write!(f, "invalid low-rank preconditioner correction: {reason}")
+            }
+            Self::InvalidFsai { reason } => {
+                write!(f, "invalid FSAI preconditioner: {reason}")
             }
         }
     }
@@ -79,7 +106,12 @@ impl From<SparseError> for PreconditionerError {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Preconditioner {
     /// Zero-fill incomplete Cholesky, applied as two triangular substitutions.
-    Ic0 { lower: Triangular },
+    Ic0 {
+        /// Lower Cholesky factor `L`.
+        lower: Triangular,
+        /// Multiplicative diagonal shift `alpha` (`0.0` when unshifted, `1e-3 * 2^k` when shifted).
+        applied_shift: f64,
+    },
     /// `M = diag(A)^{-1}` — the cheapest useful one, and a NO-OP on a constant diagonal.
     Jacobi {
         /// Reciprocal diagonal, with a zero entry left as 1.
@@ -190,12 +222,22 @@ impl Preconditioner {
     /// # Panics
     /// If an index exceeds `u32::MAX`, which the source CSR's `u32` indices rule out.
     pub fn ic0(matrix: &Csr) -> Result<Self, PreconditionerError> {
-        Self::ic0_with_diagonal_scale(matrix, 1.0)
+        Self::ic0_with_diagonal_scale(matrix, 1.0, 0.0)
+    }
+
+    /// Multiplicative diagonal shift `alpha` used to build an [`Self::Ic0`] factor (`0.0` when
+    /// unshifted, `1e-3 * 2^k` when Manteuffel-shifted), or `None` for non-IC0 variants.
+    #[must_use]
+    pub const fn ic0_applied_shift(&self) -> Option<f64> {
+        match self {
+            Self::Ic0 { applied_shift, .. } => Some(*applied_shift),
+            _ => None,
+        }
     }
 
     /// Manteuffel-shifted zero-fill incomplete Cholesky (`IC(0)`) for symmetric matrices with strictly
     /// positive diagonals whose dropped fill causes an interior unshifted `IC(0)` pivot breakdown
-    /// (for example 2-D / 3-D elasticity stiffness matrices).
+    /// (for example 2-D / 3-D elasticity stiffness matrices; Manteuffel 1980).
     ///
     /// Tries the exact unshifted `IC(0)` (`alpha = 0`) first so M-matrices and well-conditioned SPD
     /// operators receive the identical zero-shift factor as [`Self::ic0`]; only if an interior pivot is
@@ -204,25 +246,46 @@ impl Preconditioner {
     /// are verified across every row before any shift is tried.
     ///
     /// # Errors
-    /// [`SparseError::NotSquare`], or [`PreconditionerError::InvalidIc0`] at a row that is asymmetric,
-    /// non-finite, has a non-positive diagonal `A_{ii} <= 0`, or still breaks down after 32 shift doublings.
+    /// [`SparseError::NotSquare`], [`PreconditionerError::InvalidIc0`] at a row that is asymmetric,
+    /// non-finite, or has a non-positive diagonal `A_{ii} <= 0`, or
+    /// [`PreconditionerError::Ic0ShiftExhausted`] if breakdown persists after 32 shift doublings.
     pub fn ic0_shifted(matrix: &Csr) -> Result<Self, PreconditionerError> {
+        Self::ic0_shifted_with_shift(matrix).map(|(precond, _)| precond)
+    }
+
+    /// Like [`Self::ic0_shifted`], returning `(preconditioner, applied_shift)` with `applied_shift == 0.0`
+    /// when unshifted `IC(0)` succeeded or `1e-3 * 2^k` when shifted.
+    ///
+    /// # Errors
+    /// As [`Self::ic0_shifted`].
+    pub fn ic0_shifted_with_shift(matrix: &Csr) -> Result<(Self, f64), PreconditionerError> {
+        const INITIAL_SHIFT: f64 = 1.0e-3;
+        const MAX_DOUBLINGS: usize = 32;
+
         Self::validate_ic0_symmetry_and_positive_diagonal(matrix)?;
-        if let Ok(unshifted) = Self::ic0_with_diagonal_scale(matrix, 1.0) {
-            return Ok(unshifted);
+        if let Ok(unshifted) = Self::ic0_with_diagonal_scale(matrix, 1.0, 0.0) {
+            return Ok((unshifted, 0.0));
         }
-        let mut alpha = 1.0e-3_f64;
-        let mut last_err = PreconditionerError::InvalidIc0 { row: 0 };
-        for _ in 0..32 {
-            match Self::ic0_with_diagonal_scale(matrix, 1.0 + alpha) {
-                Ok(factored) => return Ok(factored),
-                Err(err) => {
-                    last_err = err;
+        let mut alpha = INITIAL_SHIFT;
+        let mut final_shift = alpha;
+        let mut last_row = 0;
+        for _ in 0..MAX_DOUBLINGS {
+            final_shift = alpha;
+            match Self::ic0_with_diagonal_scale(matrix, 1.0 + alpha, alpha) {
+                Ok(factored) => return Ok((factored, alpha)),
+                Err(PreconditionerError::InvalidIc0 { row }) => {
+                    last_row = row;
                     alpha *= 2.0;
                 }
+                Err(other) => return Err(other),
             }
         }
-        Err(last_err)
+        Err(PreconditionerError::Ic0ShiftExhausted {
+            initial_shift: INITIAL_SHIFT,
+            doublings: MAX_DOUBLINGS,
+            final_shift,
+            row: last_row,
+        })
     }
 
     fn validate_ic0_symmetry_and_positive_diagonal(
@@ -267,7 +330,11 @@ impl Preconditioner {
 
     // `f64::midpoint` rounds differently near overflow; the written form keeps the numerics.
     #[allow(clippy::manual_midpoint)]
-    fn ic0_with_diagonal_scale(matrix: &Csr, diag_scale: f64) -> Result<Self, PreconditionerError> {
+    fn ic0_with_diagonal_scale(
+        matrix: &Csr,
+        diag_scale: f64,
+        applied_shift: f64,
+    ) -> Result<Self, PreconditionerError> {
         let (n, cols) = matrix.shape();
         if n != cols {
             return Err(SparseError::NotSquare {
@@ -338,6 +405,7 @@ impl Preconditioner {
                 diag,
                 lower: true,
             },
+            applied_shift,
         })
     }
 
@@ -467,7 +535,7 @@ impl Preconditioner {
     #[must_use]
     pub fn apply(&self, v: &[f64]) -> Vec<f64> {
         match self {
-            Self::Ic0 { lower } => lower.solve_transpose(&lower.solve(v)),
+            Self::Ic0 { lower, .. } => lower.solve_transpose(&lower.solve(v)),
             Self::Jacobi { inv_diag } => inv_diag.iter().zip(v).map(|(d, x)| d * x).collect(),
             Self::Ilu0 { lower, upper } => upper.solve(&lower.solve(v)),
             Self::Ssor {
@@ -728,6 +796,296 @@ impl LinearPreconditioner for LowRankCorrectionPreconditioner {
             }
         }
         Ok(Some(out))
+    }
+}
+
+/// Manifestly symmetric positive-definite factorized sparse approximate inverse (FSAI;
+/// Kolotilina & Yeremin, *SIAM J. Matrix Anal. Appl.* 14, 1993):
+///
+/// `M = D^{-1/2} G^T G D^{-1/2}`, where `D_{ii}^{-1/2} = scale[i] > 0` and
+/// `G = diag(exp(g)) (I + C)` with `C` strictly lower triangular (`row > col`).
+///
+/// Because `scale[i] > 0`, `exp(g_i) > 0`, and `I + C` is unit lower triangular (invertible for
+/// arbitrary off-diagonal weights `C`), `<x, M x> = ||G D^{-1/2} x||_2^2 > 0` holds for every
+/// nonzero `x` without triangular solves — enabling purely matrix-vector preconditioning in CG.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FsaiPreconditioner {
+    dim: usize,
+    scale: Vec<f64>,
+    diag_g: Vec<f64>,
+    c_indptr: Vec<usize>,
+    c_cols: Vec<usize>,
+    c_vals: Vec<f64>,
+}
+
+impl FsaiPreconditioner {
+    /// Construct an FSAI preconditioner from explicit diagonal scales `D_{ii}^{-1/2}`,
+    /// log-diagonal factor entries `g_i`, and strictly lower-triangular triplets `(row, col, val)`
+    /// of `C` (`row > col`). Duplicate `(row, col)` triplets are summed into canonical sorted CSR
+    /// row storage.
+    ///
+    /// # Errors
+    /// [`PreconditionerError::InvalidFsai`] when `dim == 0`, lengths disagree, any `scale[i]` is
+    /// non-finite or `<= 0`, any `log_diag[i]` or `exp(log_diag[i])` is non-finite or `<= 0`, or
+    /// any triplet has `row >= dim`, `row <= col`, or a non-finite value.
+    pub fn from_log_diagonal_and_lower(
+        scale: Vec<f64>,
+        log_diag: &[f64],
+        lower_rows: &[usize],
+        lower_cols: &[usize],
+        lower_values: &[f64],
+    ) -> Result<Self, PreconditionerError> {
+        let dim = scale.len();
+        if dim == 0 {
+            return Err(PreconditionerError::InvalidFsai {
+                reason: "dimension must be at least 1".to_owned(),
+            });
+        }
+        if log_diag.len() != dim {
+            return Err(PreconditionerError::InvalidFsai {
+                reason: format!("log_diag has length {}, expected {dim}", log_diag.len()),
+            });
+        }
+        if lower_rows.len() != lower_cols.len() || lower_rows.len() != lower_values.len() {
+            return Err(PreconditionerError::InvalidFsai {
+                reason: format!(
+                    "lower triplet lengths disagree: rows={}, cols={}, values={}",
+                    lower_rows.len(),
+                    lower_cols.len(),
+                    lower_values.len()
+                ),
+            });
+        }
+
+        let mut diag_g = Vec::with_capacity(dim);
+        for i in 0..dim {
+            if !scale[i].is_finite() || scale[i] <= 0.0 {
+                return Err(PreconditionerError::InvalidFsai {
+                    reason: format!(
+                        "scale[{i}] = {} must be finite and strictly positive",
+                        scale[i]
+                    ),
+                });
+            }
+            if !log_diag[i].is_finite() {
+                return Err(PreconditionerError::InvalidFsai {
+                    reason: format!("log_diag[{i}] = {} must be finite", log_diag[i]),
+                });
+            }
+            let g = crate::real::fmath::exp(log_diag[i]);
+            if !g.is_finite() || g <= 0.0 {
+                return Err(PreconditionerError::InvalidFsai {
+                    reason: format!(
+                        "exp(log_diag[{i}]) = {g} must be finite and strictly positive"
+                    ),
+                });
+            }
+            diag_g.push(g);
+        }
+
+        let mut rows: Vec<BTreeMap<usize, f64>> = vec![BTreeMap::new(); dim];
+        for k in 0..lower_rows.len() {
+            let (r, c, v) = (lower_rows[k], lower_cols[k], lower_values[k]);
+            if r >= dim {
+                return Err(PreconditionerError::InvalidFsai {
+                    reason: format!("lower_rows[{k}] = {r} out of bounds for dim {dim}"),
+                });
+            }
+            if r <= c {
+                return Err(PreconditionerError::InvalidFsai {
+                    reason: format!(
+                        "triplet {k} at ({r}, {c}) violates strict lower-triangularity (row > col)"
+                    ),
+                });
+            }
+            if !v.is_finite() {
+                return Err(PreconditionerError::InvalidFsai {
+                    reason: format!("lower_values[{k}] is non-finite"),
+                });
+            }
+            let entry = rows[r].entry(c).or_insert(0.0);
+            *entry += v;
+            if !entry.is_finite() {
+                return Err(PreconditionerError::InvalidFsai {
+                    reason: format!("coalesced lower entry at ({r}, {c}) overflowed"),
+                });
+            }
+        }
+
+        let mut c_indptr = Vec::with_capacity(dim + 1);
+        let mut c_cols = Vec::new();
+        let mut c_vals = Vec::new();
+        c_indptr.push(0);
+        for row in &rows {
+            for (&c, &v) in row {
+                c_cols.push(c);
+                c_vals.push(v);
+            }
+            c_indptr.push(c_cols.len());
+        }
+
+        Ok(Self {
+            dim,
+            scale,
+            diag_g,
+            c_indptr,
+            c_cols,
+            c_vals,
+        })
+    }
+
+    /// Construct an FSAI preconditioner directly on `matrix`'s strictly lower-triangular CSR
+    /// pattern (`row > col` in row-major order), setting `scale[i] = A_{ii}^{-1/2}`.
+    ///
+    /// # Errors
+    /// [`SparseError::NotSquare`] when `matrix` is rectangular, or
+    /// [`PreconditionerError::InvalidFsai`] when `n == 0`, `matrix` is non-finite or asymmetric
+    /// beyond `64 * f64::EPSILON`, any diagonal `A_{ii} <= 0`, or `lower_values` does not match the
+    /// number of strictly lower-triangular stored entries in `matrix`.
+    pub fn from_matrix_factors(
+        matrix: &Csr,
+        log_diag: &[f64],
+        lower_values: &[f64],
+    ) -> Result<Self, PreconditionerError> {
+        let (n, cols) = matrix.shape();
+        if n != cols {
+            return Err(SparseError::NotSquare {
+                n_rows: n,
+                n_cols: cols,
+            }
+            .into());
+        }
+        if n == 0 {
+            return Err(PreconditionerError::InvalidFsai {
+                reason: "matrix dimension must be at least 1".to_owned(),
+            });
+        }
+
+        let mut scale = Vec::with_capacity(n);
+        let mut lower_rows = Vec::new();
+        let mut lower_cols = Vec::new();
+
+        for i in 0..n {
+            let mut diag = 0.0_f64;
+            for p in matrix.indptr()[i] as usize..matrix.indptr()[i + 1] as usize {
+                let j = matrix.indices()[p] as usize;
+                let value = matrix.values()[p];
+                let lo = matrix.indptr()[j] as usize;
+                let hi = matrix.indptr()[j + 1] as usize;
+                let mirror = u32::try_from(i)
+                    .ok()
+                    .and_then(|idx| matrix.indices()[lo..hi].binary_search(&idx).ok())
+                    .map_or(0.0, |k| matrix.values()[lo + k]);
+                let pair_scale = value.abs().max(mirror.abs());
+                if !value.is_finite()
+                    || !mirror.is_finite()
+                    || (value - mirror).abs() > 64.0 * f64::EPSILON * pair_scale
+                {
+                    return Err(PreconditionerError::InvalidFsai {
+                        reason: format!(
+                            "matrix is non-finite or asymmetric at ({i}, {j}): {value} vs {mirror}"
+                        ),
+                    });
+                }
+                if j < i {
+                    lower_rows.push(i);
+                    lower_cols.push(j);
+                } else if j == i {
+                    diag = value;
+                }
+            }
+            if !diag.is_finite() || diag <= 0.0 {
+                return Err(PreconditionerError::InvalidFsai {
+                    reason: format!(
+                        "matrix diagonal A[{i}, {i}] = {diag} must be finite and strictly positive"
+                    ),
+                });
+            }
+            let s = 1.0 / diag.sqrt();
+            if !s.is_finite() || s <= 0.0 {
+                return Err(PreconditionerError::InvalidFsai {
+                    reason: format!("A[{i}, {i}]^(-1/2) = {s} is not finite and positive"),
+                });
+            }
+            scale.push(s);
+        }
+
+        if lower_values.len() != lower_rows.len() {
+            return Err(PreconditionerError::InvalidFsai {
+                reason: format!(
+                    "lower_values has length {}, expected {} strictly lower-triangular matrix entries",
+                    lower_values.len(),
+                    lower_rows.len()
+                ),
+            });
+        }
+
+        Self::from_log_diagonal_and_lower(scale, log_diag, &lower_rows, &lower_cols, lower_values)
+    }
+
+    /// Vector dimension `n` this preconditioner acts on.
+    #[must_use]
+    pub const fn dim(&self) -> usize {
+        self.dim
+    }
+
+    /// Diagonal equilibration weights `D_{ii}^{-1/2}`.
+    #[must_use]
+    pub fn scale(&self) -> &[f64] {
+        &self.scale
+    }
+
+    /// Positive factor diagonal `exp(g_i)`.
+    #[must_use]
+    pub fn diag_g(&self) -> &[f64] {
+        &self.diag_g
+    }
+
+    /// Number of stored strictly lower-triangular entries in `C`.
+    #[must_use]
+    pub fn lower_nnz(&self) -> usize {
+        self.c_vals.len()
+    }
+
+    /// Apply `z = D^{-1/2} G^T G D^{-1/2} r` in `O(nnz)` arithmetic without triangular solves.
+    ///
+    /// # Errors
+    /// Human-readable error string if `r.len() != self.dim()`.
+    pub fn apply_vec(&self, r: &[f64]) -> Result<Vec<f64>, String> {
+        if r.len() != self.dim {
+            return Err(format!(
+                "FsaiPreconditioner expected vector of length {}, got {}",
+                self.dim,
+                r.len()
+            ));
+        }
+        let u: Vec<f64> = self.scale.iter().zip(r).map(|(&s, &ri)| s * ri).collect();
+        let mut v = vec![0.0; self.dim];
+        for (i, vi) in v.iter_mut().enumerate() {
+            let mut acc = u[i];
+            for k in self.c_indptr[i]..self.c_indptr[i + 1] {
+                acc += self.c_vals[k] * u[self.c_cols[k]];
+            }
+            *vi = self.diag_g[i] * acc;
+        }
+        let wt: Vec<f64> = self.diag_g.iter().zip(&v).map(|(&g, &vi)| g * vi).collect();
+        let mut w = wt.clone();
+        for (i, &wti) in wt.iter().enumerate() {
+            for k in self.c_indptr[i]..self.c_indptr[i + 1] {
+                w[self.c_cols[k]] += self.c_vals[k] * wti;
+            }
+        }
+        Ok(self.scale.iter().zip(&w).map(|(&s, &wi)| s * wi).collect())
+    }
+}
+
+impl LinearPreconditioner<f64> for FsaiPreconditioner {
+    fn apply(&self, v: &[f64]) -> Result<Vec<f64>, String> {
+        self.apply_vec(v)
+    }
+
+    fn apply_transpose(&self, v: &[f64]) -> Result<Option<Vec<f64>>, String> {
+        self.apply_vec(v).map(Some)
     }
 }
 

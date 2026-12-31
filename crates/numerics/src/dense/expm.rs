@@ -18,7 +18,13 @@
 //!
 //! Row-major `n x n` slices in and out; dimensionless (the caller has already multiplied `A` by its time step).
 //! `crates/numerics/tests/expm_is_scipy.rs` holds the identity against `SciPy`'s own outputs (the fixture
-//! a downstream consumer's `tests/unit/laplace/control/test_the_native_expm_is_scipys_bit_for_bit.py` writes and re-checks).
+//! a downstream consumer's `SciPy` golden test writes and re-checks).
+//!
+//! Every scalar exponential (`n == 1`, the diagonal, the triangular recompute inside the squaring loop) is
+//! [`crate::elementary::exp`], correctly rounded: a platform `libm` `exp` is up to one ulp off on some arguments
+//! (Windows ucrt), which the squarings amplify to several ulp, so it would tie the result to one C library.
+
+use crate::elementary::exp;
 
 /// The largest size measured bit-identical to `SciPy` (`tests/expm_is_scipy.rs`: every size 2..16). Sizes 20..32 of the
 /// same fixture miss by 4..512 ulp (a second recursion level of the blocked LU and a full 16-row `trsm` block meet
@@ -735,14 +741,14 @@ pub fn expm(a: &[f64], n: usize) -> Result<Vec<f64>, ExpmError> {
         return Ok(Vec::new());
     }
     if n == 1 {
-        return Ok(vec![a[0].exp()]);
+        return Ok(vec![exp(a[0])]);
     }
     let n2 = n * n;
     let (lband, uband) = bandwidth(a, n);
     if lband == 0 && uband == 0 {
         let mut out = vec![0.0; n2];
         for i in 0..n {
-            out[i * n + i] = a[i * n + i].exp();
+            out[i * n + i] = exp(a[i * n + i]);
         }
         return Ok(out);
     }
@@ -803,26 +809,26 @@ pub fn expm(a: &[f64], n: usize) -> Result<Vec<f64>, ExpmError> {
                     let (di, dj) = (diag[i] * scale, diag[i + 1] * scale);
                     let diff = dj - di;
                     let sinch = if diff == 0.0 {
-                        di.exp()
+                        exp(di)
                     } else {
-                        (dj.exp() - di.exp()) / diff
+                        (exp(dj) - exp(di)) / diff
                     };
-                    r[i * n + i] = di.exp();
+                    r[i * n + i] = exp(di);
                     r[i * n + i + 1] = sinch * sd[i] * scale;
                 }
-                r[(n - 1) * n + n - 1] = (diag[n - 1] * scale).exp();
+                r[(n - 1) * n + n - 1] = exp(diag[n - 1] * scale);
             } else {
-                r[0] = (diag[0] * scale).exp();
+                r[0] = exp(diag[0] * scale);
                 for i in 0..n - 1 {
                     let (di, dj) = (diag[i] * scale, diag[i + 1] * scale);
                     let diff = dj - di;
                     let sinch = if diff == 0.0 {
-                        di.exp()
+                        exp(di)
                     } else {
-                        (dj.exp() - di.exp()) / diff
+                        (exp(dj) - exp(di)) / diff
                     };
                     r[(i + 1) * n + i] = sinch * sd[i] * scale;
-                    r[(i + 1) * n + i + 1] = dj.exp();
+                    r[(i + 1) * n + i + 1] = exp(dj);
                 }
             }
         }
@@ -845,7 +851,7 @@ mod tests {
     fn a_diagonal_matrix_exponentiates_entrywise() {
         for d in [1e-3, 0.1, 0.5, 1.5, 4.0, 40.0] {
             let e = expm(&[d, 0.0, 0.0, -2.0 * d], 2).unwrap();
-            assert_eq!(e, vec![d.exp(), 0.0, 0.0, (-2.0 * d).exp()]);
+            assert_eq!(e, vec![exp(d), 0.0, 0.0, exp(-2.0 * d)]);
         }
     }
 

@@ -31,7 +31,7 @@ fn a_state_change_above_the_bar_blocks_every_strategy_from_converging() {
         // A continuation REFUSES a sub-solve that does not converge, naming where it stalled.
         match run(name, &mut sys, 60) {
             Ok(res) => assert!(
-                !res.converged,
+                !res.converged(),
                 "{name} converged while its state still moved"
             ),
             Err(err) => assert!(
@@ -58,13 +58,13 @@ fn a_settled_state_change_reproduces_the_unreported_run_exactly() {
         let mut plain = affine();
         let base = run(name, &mut plain, 60).unwrap();
         // PLANTED CONTROL: the baseline converges, so the blocking test above can say no.
-        assert!(base.converged, "{name} baseline did not converge");
+        assert!(base.converged(), "{name} baseline did not converge");
         let mut settled = affine();
         settled.state_change = Box::new(|_| 1e-9);
         let res = run(name, &mut settled, 60).unwrap();
         assert_eq!(res.x, base.x, "{name}");
         assert_eq!(res.iterations, base.iterations, "{name}");
-        assert!(res.converged, "{name}");
+        assert!(res.converged(), "{name}");
     }
 }
 
@@ -78,7 +78,7 @@ fn convergence_waits_for_the_state_change_to_settle() {
         late.state_change = Box::new(move |k| if k < settle_at { 1.0 } else { 0.0 });
         let res = run(name, &mut late, 200).unwrap();
         assert!(
-            res.converged,
+            res.converged(),
             "{name} never converged after the state settled"
         );
         assert!(
@@ -119,7 +119,7 @@ fn a_line_search_shrinks_past_an_unevaluable_trial() {
     for name in LINE_SEARCHED {
         let mut sys = overshooting();
         let res = run(name, &mut sys, 50).unwrap();
-        assert!(res.converged, "{name}");
+        assert!(res.converged(), "{name}");
         assert!((res.x[0] - 2.0).abs() < 1e-6, "{name}: {:?}", res.x);
     }
 }
@@ -179,7 +179,7 @@ fn a_held_factor_is_factorized_once_and_reused() {
         let mut sys = modified();
         sys.holds_factor = true;
         let res = run(name, &mut sys, 50).unwrap();
-        assert!(res.converged, "{name}");
+        assert!(res.converged(), "{name}");
         assert_eq!(
             sys.factorized, sys.tangents,
             "{name}: one factor per tangent"

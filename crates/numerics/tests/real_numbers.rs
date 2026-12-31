@@ -170,6 +170,23 @@ fn exp_and_ln_return_fixed_bit_patterns() {
     assert_eq!(fmath::ln(E).to_bits(), 1.0_f64.to_bits());
 }
 
+#[test]
+fn erf_and_erfc_route_through_libm_and_are_exported_in_special() {
+    assert_eq!(fmath::erf(0.0).to_bits(), 0.0_f64.to_bits());
+    assert_eq!(fmath::erfc(0.0).to_bits(), 1.0_f64.to_bits());
+    for &x in &[-4.0, -1.25, -0.25, 0.25, 1.25, 4.0] {
+        assert_eq!(fmath::erf(x).to_bits(), libm::erf(x).to_bits());
+        assert_eq!(fmath::erfc(x).to_bits(), libm::erfc(x).to_bits());
+        assert_eq!(numerics::special::erf(x).to_bits(), fmath::erf(x).to_bits());
+        assert_eq!(
+            numerics::special::erfc(x).to_bits(),
+            fmath::erfc(x).to_bits()
+        );
+        assert_eq!(fmath::erf(-x).to_bits(), (-fmath::erf(x)).to_bits());
+        assert!((fmath::erf(x) + fmath::erfc(x) - 1.0).abs() <= 2.0 * f64::EPSILON);
+    }
+}
+
 /// A dual seeded with slope 1 returns the bit-exact value and the analytic derivative.
 fn assert_slope(name: &str, x: f64, got: Dual, value: f64, slope: f64) {
     let tol = 1e-14 * (1.0 + slope.abs());

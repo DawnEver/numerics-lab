@@ -178,10 +178,10 @@ _ABSENT: Final = frozenset({
     # the hooks-live banner); the kit's task, forge and session doors carry them, with no mechanism in this tree.
     'WORK-FROM-THE-QUEUE', 'NEVER-STOP', 'ASSIGN-BY-MODULE', 'CHECK-RULINGS-BEFORE-ASKING',
     'PROPOSED-BEFORE-COMMIT', 'STACKED-ON-DECLARED', 'HOOKS-LIVE-OR-LOUD',
-    # Gained 2026-12-14 with the relock to the current kit (user ruling D118): the user's channel authority, the
-    # access/allocation split of host config, a push waiting on its land and a red tip stopping merges are session,
-    # ledger and forge policy carried by the kit's doors, with no mechanism in this tree.
-    'CHANNEL-IS-THE-USER', 'CONFIG-IS-ACCESS-TASK-IS-ALLOCATION', 'PUSH-WAITS-FOR-ITS-LAND', 'TIP-RED-STOPS-MERGES',
+    # Gained 2026-12-14 with the relock to the current kit (user ruling): the user's channel authority and the
+    # access/allocation split of host config are session and ledger policy carried by the kit's doors, with no
+    # mechanism in this tree.
+    'CHANNEL-IS-THE-USER', 'CONFIG-IS-ACCESS-TASK-IS-ALLOCATION',
 })  # fmt: skip
 
 #: The size of the absent set at adoption (2026-10-18: 47; 2026-10-23: 50, the three rules the registry gained
@@ -200,7 +200,8 @@ _ABSENT: Final = frozenset({
 #: Raised to 77 for the seven seat-workflow rules gained with the cargo-producer relock; not for existing rules.
 #: Raised to 81 on 2026-12-14 (user ruling D118) for the four rules gained with the current-kit relock; the fifth,
 #: NATIVE-WHEELS-DECLARED, is adopted above.
-_ABSENT_CEILING: Final = 81
+#: Lowered to 79 on 2026-12-26: the registry retired the two forge rules the last relock had added.
+_ABSENT_CEILING: Final = 79
 
 
 def test_every_rule_is_enforced_or_declared_absent() -> None:

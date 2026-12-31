@@ -386,7 +386,8 @@ fn a_complex_pin_keeps_the_imaginary_part_and_the_pinned_system_solves() {
             },
         ],
         z(0.25, 0.0),
-    );
+    )
+    .unwrap();
     assert_eq!(b[0], z(1.75, -2.0), "the pinned value lost a component");
     assert_eq!(b[5], z(0.25, 0.5));
     let pinned = Coo::from_triplets(6, 6, r, c, v).unwrap().to_csr().unwrap();

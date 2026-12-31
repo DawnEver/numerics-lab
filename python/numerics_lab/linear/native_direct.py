@@ -154,7 +154,7 @@ def _refactor(cls, csr) -> tuple[_Entry, str]:
             kind = entry.factorization.refactor(csr.data)
         except ValueError as exc:
             if 'PatternChanged' not in str(exc):
-                raise _singular(exc, csr.shape[0]) from exc
+                raise _refusal(exc, csr.shape[0]) from exc
             entry = None  # defensive support for an extension that also validates its pattern
         else:
             entry.generation += 1
@@ -163,7 +163,7 @@ def _refactor(cls, csr) -> tuple[_Entry, str]:
         factorization = cls(csr.shape[0], csr.shape[1], indptr, indices, csr.data)
         kind = factorization.refactor(csr.data)
     except ValueError as exc:
-        raise _singular(exc, csr.shape[0]) from exc
+        raise _refusal(exc, csr.shape[0]) from exc
     entry = _Entry(factorization, csr)
     entry.generation = 1
     _cache[key] = entry
@@ -172,14 +172,17 @@ def _refactor(cls, csr) -> tuple[_Entry, str]:
     return entry, kind
 
 
-def _singular(exc: Exception, n: int) -> LinearSolveError:
+def _refusal(exc: Exception, n: int) -> LinearSolveError:
     """The refusal ``exc`` IS: the binding spells ``DirectFailure`` by its variant name, so an allocation
-    failure arrives as ``OutOfMemory { stage: ... }`` and is never reported as a rank statement.
+    failure arrives as ``OutOfMemory { stage: ... }`` and is never reported as a rank statement; its doors are the
+    Rust message's (``LinearSolveError::Direct`` on ``OutOfMemory``, B61).
     """
     if str(exc).startswith('OutOfMemory'):
         return DirectSolveOutOfMemory(
             f'direct solver faer ran out of memory factorizing the n={n} system ({exc}); the factor does not '
-            'fit in the memory this process can get -- this says nothing about the rank of the system'
+            'fit in the memory this process can get -- this says nothing about the rank of the system -- door: '
+            'fewer unknowns (a smaller rung or a coarser mesh), an iterative linear solver in place of "direct" '
+            '("iccg" for a symmetric positive-definite operator, else "gmres" with a preconditioner), or more memory'
         )
     return LinearSolveError(
         f'direct solver faer refused the n={n} system ({exc}); the linear system is rank-deficient '
@@ -245,7 +248,7 @@ def _complex_solve(matrix, rhs) -> np.ndarray | None:
             for col in columns.T
         ])
     except ValueError as exc:
-        raise _singular(exc, n) from exc
+        raise _refusal(exc, n) from exc
     DIRECT_SOLVES['faer-complex'] += 1
     return x.reshape(b.shape, order='F')
 

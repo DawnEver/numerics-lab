@@ -270,8 +270,8 @@ impl Method {
         let mut st = State::new(a, b, x0)?;
         st.target = (rtol * st.b_norm).max(atol);
         match self {
-            Self::Cg => cg(st, m),
-            Self::Minres => minres(st, m),
+            Self::Cg => solve_cg(&st, m),
+            Self::Minres => solve_minres(&st, m),
             Self::Gmres => {
                 let maxiter = st.maxiter;
                 let seed = x0.filter(|v| v.len() == st.n);
@@ -438,100 +438,173 @@ fn matvec_transpose(a: &Csr, x: &[f64]) -> Vec<f64> {
 
 // -- the methods ------------------------------------------------------------------------------
 
-/// Preconditioned conjugate gradients. Assumes `A` SPD and `M` SPD.
-fn cg(mut st: State, m: Option<&dyn LinearPreconditioner>) -> Result<KrylovOutcome, KrylovFailure> {
-    let (mut r, mut r_norm) = st.residual_of(&st.x)?;
-    let tol = st.tolerance();
-    if r_norm <= tol {
-        return Ok(st.done(st.x.clone(), 0, r_norm));
+/// How one CG or MINRES recurrence ended; the caller decides what each end means.
+///
+/// The registry backends refuse a breakdown or an exhausted budget; the matrix-free primitives
+/// return the iterate with `converged = false`. One recurrence serves both.
+enum End {
+    Converged,
+    Breakdown {
+        quantity: &'static str,
+        iteration: usize,
+    },
+    Exhausted,
+}
+
+/// A recurrence's iterate, the steps it completed, the residual it last measured, and its end.
+struct Run {
+    x: Vec<f64>,
+    iterations: usize,
+    residual: f64,
+    end: End,
+}
+
+/// What MINRES measures to stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MinresStop {
+    /// The true residual `||b - A x||`, one extra product per step (the registry backend).
+    TrueResidual,
+    /// The recurrence's own residual estimate `|eta|`, free (Paige and Saunders; the primitive).
+    Estimate,
+}
+
+fn residual_from<E>(
+    apply: &mut impl FnMut(&[f64]) -> Result<Vec<f64>, E>,
+    b: &[f64],
+    x: &[f64],
+) -> Result<(Vec<f64>, f64), E> {
+    let ax = apply(x)?;
+    let r: Vec<f64> = b.iter().zip(&ax).map(|(bi, ai)| bi - ai).collect();
+    let r_norm = norm(&r);
+    Ok((r, r_norm))
+}
+
+/// Preconditioned conjugate gradients on an operator. Assumes `A` SPD and `M` SPD.
+// Mathematical notation of CG.
+#[allow(clippy::many_single_char_names)]
+fn cg_run<E>(
+    apply: &mut impl FnMut(&[f64]) -> Result<Vec<f64>, E>,
+    precondition: &mut impl FnMut(&[f64]) -> Result<Vec<f64>, E>,
+    b: &[f64],
+    mut x: Vec<f64>,
+    target: f64,
+    maxiter: usize,
+) -> Result<Run, E> {
+    let (mut r, mut r_norm) = residual_from(apply, b, &x)?;
+    let stopped = |x, iterations, residual, end| Run {
+        x,
+        iterations,
+        residual,
+        end,
+    };
+    if r_norm <= target {
+        return Ok(stopped(x, 0, r_norm, End::Converged));
     }
-    let mut z = precondition(m, &r)?;
+    let mut z = precondition(&r)?;
     let mut p = z.clone();
     let mut rz = dot(&r, &z);
-    for k in 1..=st.maxiter {
-        let ap = st.a.matvec(&p)?;
+    for k in 1..=maxiter {
+        let ap = apply(&p)?;
         let denom = dot(&p, &ap);
         if !denom.is_finite() || denom <= 0.0 {
-            return Err(KrylovFailure::Breakdown {
+            let end = End::Breakdown {
                 quantity: "p^T A p",
                 iteration: k,
-            });
+            };
+            return Ok(stopped(x, k - 1, r_norm, end));
         }
         let alpha = rz / denom;
-        for i in 0..st.n {
-            st.x[i] += alpha * p[i];
+        for i in 0..x.len() {
+            x[i] += alpha * p[i];
             r[i] -= alpha * ap[i];
         }
         r_norm = norm(&r);
-        if r_norm <= tol {
-            return Ok(st.done(st.x.clone(), k, r_norm));
+        if r_norm <= target {
+            return Ok(stopped(x, k, r_norm, End::Converged));
         }
-        z = precondition(m, &r)?;
+        z = precondition(&r)?;
         let rz_new = dot(&r, &z);
         if rz == 0.0 {
-            return Err(KrylovFailure::Breakdown {
+            let end = End::Breakdown {
                 quantity: "r^T z",
                 iteration: k,
-            });
+            };
+            return Ok(stopped(x, k, r_norm, end));
         }
         let beta = rz_new / rz;
         rz = rz_new;
-        for i in 0..st.n {
+        for i in 0..x.len() {
             p[i] = z[i] + beta * p[i];
         }
     }
-    Err(st.exhausted(r_norm))
+    Ok(stopped(x, maxiter, r_norm, End::Exhausted))
 }
 
-/// Preconditioned MINRES — symmetric, indefinite allowed.
+/// Preconditioned MINRES on an operator — symmetric, indefinite allowed.
 ///
-/// The Paige-Saunders Lanczos recurrence with Givens rotations. The stop uses the TRUE residual
-/// rather than the `|eta|` estimate the recurrence carries, for the reason in the module docs.
+/// The Paige-Saunders Lanczos recurrence with Givens rotations, stopping on `stop`'s measure.
 // Mathematical notation of MINRES.
-#[allow(clippy::many_single_char_names, clippy::similar_names)]
-fn minres(
-    mut st: State,
-    m: Option<&dyn LinearPreconditioner>,
-) -> Result<KrylovOutcome, KrylovFailure> {
-    let (v_init, mut r_norm) = st.residual_of(&st.x)?;
-    let tol = st.tolerance();
-    if r_norm <= tol {
-        return Ok(st.done(st.x.clone(), 0, r_norm));
+#[allow(
+    clippy::many_single_char_names,
+    clippy::similar_names,
+    clippy::too_many_lines
+)]
+fn minres_run<E>(
+    apply: &mut impl FnMut(&[f64]) -> Result<Vec<f64>, E>,
+    precondition: &mut impl FnMut(&[f64]) -> Result<Vec<f64>, E>,
+    b: &[f64],
+    mut x: Vec<f64>,
+    target: f64,
+    maxiter: usize,
+    stop: MinresStop,
+) -> Result<Run, E> {
+    let n = b.len();
+    let (v_init, mut r_norm) = residual_from(apply, b, &x)?;
+    let stopped = |x, iterations, residual, end| Run {
+        x,
+        iterations,
+        residual,
+        end,
+    };
+    if r_norm <= target {
+        return Ok(stopped(x, 0, r_norm, End::Converged));
     }
-    let mut v_old = vec![0.0; st.n];
+    let mut v_old = vec![0.0; n];
     let mut v = v_init;
-    let mut z = precondition(m, &v)?;
+    let mut z = precondition(&v)?;
     let mut gamma = dot(&z, &v);
     if gamma <= 0.0 {
-        return Err(KrylovFailure::Breakdown {
+        let end = End::Breakdown {
             quantity: "z^T v (M is not positive definite)",
             iteration: 0,
-        });
+        };
+        return Ok(stopped(x, 0, r_norm, end));
     }
     gamma = gamma.sqrt();
     let (mut gamma_old, mut eta) = (1.0, gamma);
     let (mut s_old, mut s, mut c_old, mut c) = (0.0_f64, 0.0_f64, 1.0_f64, 1.0_f64);
-    let mut w_old = vec![0.0; st.n];
-    let mut w = vec![0.0; st.n];
+    let mut w_old = vec![0.0; n];
+    let mut w = vec![0.0; n];
 
-    for k in 1..=st.maxiter {
+    for k in 1..=maxiter {
         let zk: Vec<f64> = z.iter().map(|t| t / gamma).collect();
-        let az = st.a.matvec(&zk)?;
+        let az = apply(&zk)?;
         let delta = dot(&az, &zk);
-        let v_new: Vec<f64> = (0..st.n)
+        let v_new: Vec<f64> = (0..n)
             .map(|i| az[i] - (delta / gamma) * v[i] - (gamma / gamma_old) * v_old[i])
             .collect();
-        let z_new = precondition(m, &v_new)?;
+        let z_new = precondition(&v_new)?;
         let gsq = dot(&z_new, &v_new);
         let gamma_new = if gsq > 0.0 { gsq.sqrt() } else { 0.0 };
 
         let a0 = c * delta - c_old * s * gamma;
         let a1 = (a0 * a0 + gamma_new * gamma_new).sqrt();
         if a1 == 0.0 {
-            return Err(KrylovFailure::Breakdown {
+            let end = End::Breakdown {
                 quantity: "Givens norm",
                 iteration: k,
-            });
+            };
+            return Ok(stopped(x, k - 1, r_norm, end));
         }
         let a2 = s * delta + c_old * c * gamma;
         let a3 = s_old * gamma;
@@ -539,23 +612,26 @@ fn minres(
         c = a0 / a1;
         s_old = s;
         s = gamma_new / a1;
-        let w_new: Vec<f64> = (0..st.n)
+        let w_new: Vec<f64> = (0..n)
             .map(|i| (zk[i] - a3 * w_old[i] - a2 * w[i]) / a1)
             .collect();
-        for (xi, wi) in st.x.iter_mut().zip(&w_new) {
+        for (xi, wi) in x.iter_mut().zip(&w_new) {
             *xi += c * eta * wi;
         }
         eta *= -s;
 
-        r_norm = st.residual_of(&st.x)?.1;
-        if r_norm <= tol {
-            return Ok(st.done(st.x.clone(), k, r_norm));
+        r_norm = match stop {
+            MinresStop::TrueResidual => residual_from(apply, b, &x)?.1,
+            MinresStop::Estimate => eta.abs(),
+        };
+        if r_norm <= target {
+            return Ok(stopped(x, k, r_norm, End::Converged));
         }
         if gamma_new == 0.0 {
             // The Lanczos process has terminated: the Krylov space is exhausted and the iterate
             // above is the best it holds. Reporting non-convergence is honest; claiming success
             // is not.
-            return Err(st.exhausted(r_norm));
+            return Ok(stopped(x, k, r_norm, End::Exhausted));
         }
         v_old = v;
         v = v_new;
@@ -565,7 +641,60 @@ fn minres(
         w_old = w;
         w = w_new;
     }
-    Err(st.exhausted(r_norm))
+    Ok(stopped(x, maxiter, r_norm, End::Exhausted))
+}
+
+impl State<'_> {
+    /// The registry's reading of a recurrence: only convergence is a success.
+    fn conclude(&self, run: Run) -> Result<KrylovOutcome, KrylovFailure> {
+        match run.end {
+            End::Converged => Ok(self.done(run.x, run.iterations, run.residual)),
+            End::Breakdown {
+                quantity,
+                iteration,
+            } => Err(KrylovFailure::Breakdown {
+                quantity,
+                iteration,
+            }),
+            End::Exhausted => Err(self.exhausted(run.residual)),
+        }
+    }
+}
+
+/// The registry's preconditioned CG: a breakdown or an exhausted budget refuses.
+fn solve_cg(
+    st: &State,
+    m: Option<&dyn LinearPreconditioner>,
+) -> Result<KrylovOutcome, KrylovFailure> {
+    let a = st.a;
+    let run = cg_run(
+        &mut |v: &[f64]| -> Result<Vec<f64>, KrylovFailure> { Ok(a.matvec(v)?) },
+        &mut |v: &[f64]| precondition(m, v),
+        st.b,
+        st.x.clone(),
+        st.tolerance(),
+        st.maxiter,
+    )?;
+    st.conclude(run)
+}
+
+/// The registry's preconditioned MINRES, stopping on the TRUE residual rather than the `|eta|`
+/// estimate the recurrence carries, for the reason in the module docs.
+fn solve_minres(
+    st: &State,
+    m: Option<&dyn LinearPreconditioner>,
+) -> Result<KrylovOutcome, KrylovFailure> {
+    let a = st.a;
+    let run = minres_run(
+        &mut |v: &[f64]| -> Result<Vec<f64>, KrylovFailure> { Ok(a.matvec(v)?) },
+        &mut |v: &[f64]| precondition(m, v),
+        st.b,
+        st.x.clone(),
+        st.tolerance(),
+        st.maxiter,
+        MinresStop::TrueResidual,
+    )?;
+    st.conclude(run)
 }
 
 /// Back-substitute the upper-triangular Hessenberg factor and refuse a zero/non-finite pivot.
@@ -1132,4 +1261,304 @@ fn qmr(
         }
     }
     Err(st.exhausted(r_norm))
+}
+
+// -- the matrix-free primitives ---------------------------------------------------------------
+//
+// The PUBLIC operator-level solves an optimizer composes (a Newton-CG inner solve, a trust-region
+// subproblem). They run the SAME recurrences as the registry's `cg` and `minres`, but report
+// rather than refuse: a breakdown or an exhausted budget returns the iterate with
+// `converged = false`, judged on the true residual `||b - A x|| <= max(rtol ||b||, atol)`.
+
+/// `max_iterations = MATRIX_FREE_MAXITER_FACTOR * n` when the caller names none.
+pub const MATRIX_FREE_MAXITER_FACTOR: usize = 10;
+
+/// A matrix-free solve's iterate, the iterations taken, and whether the TRUE residual met its bar.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KrylovSolution {
+    /// The iterate.
+    pub x: Vec<f64>,
+    /// Iterations completed.
+    pub iterations: usize,
+    /// `residual_norm <= max(rtol ||b||, atol)`.
+    pub converged: bool,
+    /// The true `||b - A x||`, recomputed at the end.
+    pub residual_norm: f64,
+}
+
+/// The stopping controls of [`conjugate_gradient`] and [`minres`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct KrylovControls {
+    /// Relative target on `||b||`.
+    pub rtol: f64,
+    /// Absolute floor.
+    pub atol: f64,
+    /// Iteration budget; `None` is `MATRIX_FREE_MAXITER_FACTOR * n`.
+    pub max_iterations: Option<usize>,
+}
+
+/// Why a matrix-free Krylov primitive refused.
+#[derive(Debug, Clone, PartialEq)]
+pub enum KrylovError<E> {
+    /// A negative or non-finite tolerance.
+    InvalidTolerance {
+        /// The relative tolerance given.
+        rtol: f64,
+        /// The absolute tolerance given.
+        atol: f64,
+    },
+    /// A trust radius that is not positive.
+    InvalidRadius {
+        /// The radius given.
+        radius: f64,
+    },
+    /// A start or an operator product whose length is not the system's.
+    Shape {
+        /// The system's length.
+        expected: usize,
+        /// The length received.
+        got: usize,
+    },
+    /// The caller's operator refused.
+    Operator(E),
+}
+
+impl<E: std::fmt::Display> std::fmt::Display for KrylovError<E> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidTolerance { rtol, atol } => write!(
+                f,
+                "Krylov tolerances must be finite and nonnegative, got rtol={rtol:?} atol={atol:?}"
+            ),
+            Self::InvalidRadius { radius } => {
+                write!(f, "the trust radius must be positive, got {radius:?}")
+            }
+            Self::Shape { expected, got } => write!(
+                f,
+                "a Krylov vector has length {got}, the system has {expected}: pass a start and an \
+                 operator of the right-hand side's length"
+            ),
+            Self::Operator(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+/// The caller's operator, its product's length checked against the system's.
+fn checked_operator<E>(
+    mut apply: impl FnMut(&[f64]) -> Result<Vec<f64>, E>,
+    n: usize,
+) -> impl FnMut(&[f64]) -> Result<Vec<f64>, KrylovError<E>> {
+    move |v| {
+        let product = apply(v).map_err(KrylovError::Operator)?;
+        if product.len() == n {
+            Ok(product)
+        } else {
+            Err(KrylovError::Shape {
+                expected: n,
+                got: product.len(),
+            })
+        }
+    }
+}
+
+// The preconditioner seam is fallible; the identity never refuses.
+#[allow(clippy::unnecessary_wraps)]
+fn identity<E>(v: &[f64]) -> Result<Vec<f64>, E> {
+    Ok(v.to_vec())
+}
+
+fn primitive_start<E>(
+    b: &[f64],
+    x0: Option<&[f64]>,
+    controls: KrylovControls,
+) -> Result<(Vec<f64>, f64, usize), KrylovError<E>> {
+    let KrylovControls {
+        rtol,
+        atol,
+        max_iterations,
+    } = controls;
+    if !(rtol.is_finite() && atol.is_finite() && rtol >= 0.0 && atol >= 0.0) {
+        return Err(KrylovError::InvalidTolerance { rtol, atol });
+    }
+    let x = match x0 {
+        None => vec![0.0; b.len()],
+        Some(v) if v.len() == b.len() => v.to_vec(),
+        Some(v) => {
+            return Err(KrylovError::Shape {
+                expected: b.len(),
+                got: v.len(),
+            })
+        }
+    };
+    let limit = max_iterations.unwrap_or(MATRIX_FREE_MAXITER_FACTOR * b.len());
+    Ok((x, (rtol * norm(b)).max(atol), limit))
+}
+
+fn primitive_finish<E>(
+    apply: &mut impl FnMut(&[f64]) -> Result<Vec<f64>, KrylovError<E>>,
+    b: &[f64],
+    run: Run,
+    bar: f64,
+) -> Result<KrylovSolution, KrylovError<E>> {
+    let residual_norm = residual_from(apply, b, &run.x)?.1;
+    Ok(KrylovSolution {
+        x: run.x,
+        iterations: run.iterations,
+        converged: residual_norm <= bar,
+        residual_norm,
+    })
+}
+
+/// Hestenes-Stiefel CG for a symmetric positive definite operator `apply(v) = A v`.
+///
+/// Stops when `||r|| <= max(rtol ||b||, atol)`, at the budget, or where `d.A d` is not positive
+/// (CG has no step to take there); `converged` is then judged on the true residual.
+///
+/// # Errors
+/// [`KrylovError::InvalidTolerance`], [`KrylovError::Shape`] for a start or a product of the wrong
+/// length, and the operator's own refusal as [`KrylovError::Operator`].
+pub fn conjugate_gradient<E>(
+    apply: impl FnMut(&[f64]) -> Result<Vec<f64>, E>,
+    b: &[f64],
+    x0: Option<&[f64]>,
+    controls: KrylovControls,
+) -> Result<KrylovSolution, KrylovError<E>> {
+    let (x, bar, limit) = primitive_start(b, x0, controls)?;
+    let mut apply = checked_operator(apply, b.len());
+    let run = cg_run(&mut apply, &mut identity, b, x, bar, limit)?;
+    primitive_finish(&mut apply, b, run, bar)
+}
+
+/// MINRES (Paige and Saunders) for a symmetric, possibly indefinite operator: minimizes
+/// `||b - A x||` on the Krylov space, stopping on the recurrence's residual estimate `|eta|`.
+///
+/// # Errors
+/// As [`conjugate_gradient`].
+pub fn minres<E>(
+    apply: impl FnMut(&[f64]) -> Result<Vec<f64>, E>,
+    b: &[f64],
+    x0: Option<&[f64]>,
+    controls: KrylovControls,
+) -> Result<KrylovSolution, KrylovError<E>> {
+    let (x, bar, limit) = primitive_start(b, x0, controls)?;
+    let mut apply = checked_operator(apply, b.len());
+    let run = minres_run(
+        &mut apply,
+        &mut identity,
+        b,
+        x,
+        bar,
+        limit,
+        MinresStop::Estimate,
+    )?;
+    primitive_finish(&mut apply, b, run, bar)
+}
+
+/// Why Steihaug's truncated CG stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SteihaugStop {
+    /// The model gradient fell below `rtol ||g||` inside the ball.
+    Converged,
+    /// An iterate would leave the ball; the step is cut at the boundary.
+    Boundary,
+    /// `d.B d <= 0`: the step follows `d` out to the boundary.
+    NegativeCurvature,
+    /// The budget ran out inside the ball.
+    MaxIterations,
+}
+
+impl SteihaugStop {
+    /// The stop's spelling.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Converged => "converged",
+            Self::Boundary => "boundary",
+            Self::NegativeCurvature => "negative_curvature",
+            Self::MaxIterations => "max_iterations",
+        }
+    }
+}
+
+/// The trust-region subproblem's step, why the iteration stopped, and the CG iterations taken.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SteihaugStep {
+    /// The step `p`, `||p|| <= radius`.
+    pub step: Vec<f64>,
+    /// Why it stopped.
+    pub stop: SteihaugStop,
+    /// CG iterations taken.
+    pub iterations: usize,
+}
+
+/// `z + tau d` with `tau >= 0` and `||z + tau d|| = radius`.
+fn to_boundary(z: &[f64], d: &[f64], radius: f64) -> Vec<f64> {
+    let (dd, zd, zz) = (dot(d, d), dot(z, d), dot(z, z));
+    let tau = (-zd + (zd * zd + dd * (radius * radius - zz)).sqrt()) / dd;
+    z.iter().zip(d).map(|(zi, di)| zi + tau * di).collect()
+}
+
+/// Steihaug-Toint truncated CG for `min g.p + 1/2 p.B p` subject to `||p|| <= radius`.
+///
+/// Stops when the model gradient `g + B p` falls below `rtol ||g||`, when an iterate would leave
+/// the ball (the step is cut at the boundary), or when `d.B d <= 0` (the step follows `d` to the
+/// boundary: negative curvature is descent all the way out). `None` budgets `10 n` iterations.
+///
+/// # Errors
+/// [`KrylovError::InvalidRadius`] unless `radius > 0`, [`KrylovError::Shape`] for a product of the
+/// wrong length, and the operator's own refusal as [`KrylovError::Operator`].
+pub fn steihaug_cg<E>(
+    hessian: impl FnMut(&[f64]) -> Result<Vec<f64>, E>,
+    gradient: &[f64],
+    radius: f64,
+    rtol: f64,
+    max_iterations: Option<usize>,
+) -> Result<SteihaugStep, KrylovError<E>> {
+    if radius.is_nan() || radius <= 0.0 {
+        return Err(KrylovError::InvalidRadius { radius });
+    }
+    let n = gradient.len();
+    let mut apply = checked_operator(hessian, n);
+    let limit = max_iterations.unwrap_or(MATRIX_FREE_MAXITER_FACTOR * n);
+    let stopped = |step, stop, iterations| SteihaugStep {
+        step,
+        stop,
+        iterations,
+    };
+    let mut z = vec![0.0; n];
+    let mut r = gradient.to_vec();
+    let bar = rtol * norm(gradient);
+    if norm(&r) <= bar {
+        return Ok(stopped(z, SteihaugStop::Converged, 0));
+    }
+    let mut d: Vec<f64> = r.iter().map(|v| -v).collect();
+    let mut rr = dot(&r, &r);
+    for iteration in 1..=limit {
+        let bd = apply(&d)?;
+        let curvature = dot(&d, &bd);
+        if curvature.is_nan() || curvature <= 0.0 {
+            let step = to_boundary(&z, &d, radius);
+            return Ok(stopped(step, SteihaugStop::NegativeCurvature, iteration));
+        }
+        let alpha = rr / curvature;
+        let z_next: Vec<f64> = z.iter().zip(&d).map(|(zi, di)| zi + alpha * di).collect();
+        if norm(&z_next) >= radius {
+            let step = to_boundary(&z, &d, radius);
+            return Ok(stopped(step, SteihaugStop::Boundary, iteration));
+        }
+        for (ri, bdi) in r.iter_mut().zip(&bd) {
+            *ri += alpha * bdi;
+        }
+        let rr_next = dot(&r, &r);
+        z = z_next;
+        if rr_next.sqrt() <= bar {
+            return Ok(stopped(z, SteihaugStop::Converged, iteration));
+        }
+        let beta = rr_next / rr;
+        for (di, ri) in d.iter_mut().zip(&r) {
+            *di = -ri + beta * *di;
+        }
+        rr = rr_next;
+    }
+    Ok(stopped(z, SteihaugStop::MaxIterations, limit))
 }

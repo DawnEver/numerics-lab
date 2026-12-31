@@ -40,6 +40,7 @@
 /.vscode/*
 !/.vscode/settings.json
 
-# --- numerics-lab delta, 2 of 2 allowed ---
+# --- numerics-lab delta, 3 of 3 allowed ---
 *.pyd
 *.so
+/proofs/lean/.lake/

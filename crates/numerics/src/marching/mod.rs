@@ -28,7 +28,8 @@
 //!
 //! So any step whose size differs from the previous spacing is prepared with the standard
 //! VARIABLE-step BDF2 formula, the derivative of the quadratic through three unevenly spaced
-//! points (`Bdf2::prepare` reads it off `IntegratorState::h`), which reduces to the uniform weights at `h == dt` exactly.
+//! points (`Bdf2::prepare` reads the latest of the accepted `IntegratorState::steps`), which
+//! reduces to the uniform weights at `h == dt` exactly.
 //! Only BDF2 carries the assumption: BDF1 has no second state, and the second-order structural
 //! schemes propagate `v`/`a` with formulas already valid at arbitrary `dt`. The variable form
 //! is used ONLY when the spacings differ, so an event-free march is bit-identical to a plain
@@ -49,6 +50,11 @@
 //! nothing) pays that one BDF1 step for no benefit; that is the price of the semantics,
 //! stated rather than hidden. For a second-order integrator the restart CARRIES the landing
 //! step's `v`/`a` — continuous state is preserved, only the derivative HISTORY is dropped.
+
+pub mod affine_first_order;
+pub mod clock;
+pub mod curvature;
+pub mod cycle_correction;
 
 use crate::integrators::{IntegratorError, IntegratorState, TimeIntegrator};
 use std::fmt;
@@ -127,7 +133,7 @@ impl From<IntegratorError> for MarchError {
 /// The march state at an instant, deep enough that probing past it cannot alias into it.
 ///
 /// The previous spacing is part of the HISTORY — BDF2's weights read it — and it travels inside
-/// the state (`IntegratorState::h`), so a rollback cannot restore the right numbers against the
+/// the state (`IntegratorState::steps`), so a rollback cannot restore the right numbers against the
 /// wrong spacing: there is no second copy of the spacing to forget.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Checkpoint {
@@ -230,7 +236,7 @@ impl Default for Bisection {
 /// `2.2e-19 s` while `ulp(dt)` near `1 us` is `2e-22 s`), but the caller can only name an instant
 /// by `t`. So every probe past the full step lands on an instant `t` with `t0 + dt == t` and
 /// `t - t0 == dt`, both rounded: `Event::time - t0` re-steps to exactly the probe that found the
-/// function flipped, and never to a neighbour on the unflipped side. The full step's own end
+/// function flipped, and never to a neighbor on the unflipped side. The full step's own end
 /// rounds too: when `t0 + dt_full` does not name `dt_full` back, the bracket ends on the first
 /// step past it that does (one probe more), so a crossing between the step to the end instant
 /// and `dt_full` lands on the instant past it, never on the unflipped end. And no probe is
@@ -348,7 +354,7 @@ struct Bracket {
 
 /// The step from `t0` that lands on instant `t` and that `t` names back: `dt` with
 /// `t0 + dt == t` and `t - t0 == dt`, both rounded. `None` when rounding breaks the round trip
-/// (at most one of two adjacent instants, a tie rounding to the even neighbour).
+/// (at most one of two adjacent instants, a tie rounding to the even neighbor).
 #[allow(clippy::float_cmp)] // the round trip is exact by definition
 fn step_to_instant(t0: f64, t: f64) -> Option<f64> {
     let dt = t - t0;
@@ -442,7 +448,7 @@ impl Bracket {
             return None;
         }
         let t = (self.t0 + aim).clamp(low, high);
-        // A tie can break the round trip of one instant, never of both its neighbours.
+        // A tie can break the round trip of one instant, never of both its neighbors.
         [t, t.next_up(), t.next_down()]
             .into_iter()
             .filter(|t| (low..=high).contains(t))

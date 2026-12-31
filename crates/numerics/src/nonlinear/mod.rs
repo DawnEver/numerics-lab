@@ -27,31 +27,44 @@ use std::fmt;
 mod budget;
 pub mod circle_root;
 mod convergence;
+mod dyadic;
+#[cfg(feature = "threaded")]
+pub mod finite_storage;
+pub mod forward_jacobian;
 mod gmin;
 pub mod illinois;
+pub mod lbfgs;
 #[cfg(feature = "dense_least_squares")]
 pub mod least_squares;
 pub mod levenberg_marquardt;
+pub mod line_search;
 mod local;
 mod newton;
 pub mod objective;
 mod picard;
 mod quasi;
 pub mod roots;
+pub mod secant;
+mod stagnation;
+pub mod trust_region;
 
 pub use budget::{with_time_budget, TimeBudgetedSystem, BUDGETED_CALLS};
 pub use convergence::{
     energy_error_pct, has_converged, has_converged_residual, increment_ratio, norm, state_settled,
-    ConvergenceMeasure, IncrementTrend, StagnationWatch, INCREMENT_RISE_STEPS,
+    ConvergenceMeasure, Ending, IncrementTrend, Judged, Reading, StagnationWatch,
+    INCREMENT_RISE_STEPS,
 };
 pub use gmin::{GminAnchor, GminScale, GminSteppingStrategy, ShuntedUnknowns};
 pub use local::{local_change, newton_linear_tolerance, LocalFields};
+#[cfg(feature = "threaded")]
+pub use newton::solve_sparse_newton_tangent;
 pub use newton::{
     ContinuationStrategy, HeldFactorNewtonStrategy, ModifiedNewtonStrategy,
     NewtonDirectionalStrategy, NewtonKrylovStrategy, NewtonLineSearchStrategy, NewtonStrategy,
 };
 pub use picard::{CoefficientDampedPicardStrategy, DampedPicardStrategy, PicardStrategy};
 pub use quasi::{AndersonStrategy, BfgsStrategy, BroydenStrategy, LbfgsStrategy};
+pub use stagnation::{relative_residual, unmet_at_stagnation};
 
 // -- The damped-Picard parameters, moved verbatim from `mec/_sparse.py` -----------------------
 
@@ -156,16 +169,19 @@ pub const STAGNATION_MAX_MIN_RATIO: f64 = 2.0;
 pub const DEFAULT_SOLVE_BUDGET_S: f64 = 500.0;
 
 /// The registry's spellings, in one place so the resolver and its error cannot drift.
-pub const KNOWN_STRATEGIES: [&str; 15] = [
+pub const KNOWN_STRATEGIES: [&str; 18] = [
     "anderson",
     "bfgs",
     "continuation",
     "gmin-stepping",
     "l-bfgs",
     "modified-newton",
+    "modified-newton-full-step",
     "newton",
     "newton-directional",
+    "newton-full-step",
     "newton-held-factor",
+    "newton-held-factor-full-step",
     "newton-krylov",
     "newton-linesearch",
     "coefficient-damped",
@@ -182,8 +198,8 @@ pub enum NonlinearError {
     /// A nonlinear solve ran past the wall-clock it was given, and stopped ITSELF.
     ///
     /// FAILED RATHER THAN RETURNED, and the deciding fact is not a preference:
-    /// [`IterationResult`] already carries `converged`, and nothing downstream reads it. A solve
-    /// that returned `converged: false` here would be "a warning on an unchanged success return",
+    /// [`IterationResult`] already carries its [`Ending`], and nothing downstream reads it. A solve
+    /// that returned one more ending here would be "a warning on an unchanged success return",
     /// and the test of that shape is whether the CALLER can tell. It cannot.
     BudgetExceeded {
         budget_s: f64,
@@ -332,13 +348,41 @@ pub struct RawState {
     pub total_energy: f64,
 }
 
-/// What a strategy returns: the converged iterate, the final assembly, and run metadata.
+/// What a strategy returns: the last iterate, the final assembly, and how the loop ended.
 #[derive(Debug, Clone, PartialEq)]
 pub struct IterationResult<M, P> {
     pub x: Vec<f64>,
     pub state: Option<AssembledState<M, P>>,
     pub iterations: usize,
-    pub converged: bool,
+    /// How the loop ended: a stagnated solve is not a converged one, and only its caller can admit it.
+    pub ending: Ending,
+    /// Of the quantities the last step was judged by, the one furthest from its bar; `None` when none was judged. The
+    /// residual where the loop ended at its rounding floor.
+    pub last: Option<Reading>,
+    /// Where the loop ended at its rounding floor ([`Ending::RoundingFloor`]), that floor on the scale of
+    /// [`Self::last`]: the largest relative residual the rounding of the equation's own terms explains.
+    pub floor: Option<f64>,
+}
+
+impl<M, P> IterationResult<M, P> {
+    /// Whether the bar was met, a linear system solved or the rounding floor reached ([`Ending::converged`]).
+    #[must_use]
+    pub fn converged(&self) -> bool {
+        self.ending.converged()
+    }
+
+    /// The ending in words, with the last reading beside its bar and the rounding floor it was accepted at.
+    #[must_use]
+    pub fn outcome(&self) -> String {
+        let (ending, steps) = (self.ending, self.iterations);
+        let floor = self
+            .floor
+            .map_or_else(String::new, |f| format!(", its rounding floor {f:.3e}"));
+        match &self.last {
+            Some(reading) => format!("{ending} after {steps} iteration(s): {reading}{floor}"),
+            None => format!("{ending} in {steps} iteration(s)"),
+        }
+    }
 }
 
 /// A held factorization: `rhs -> matrix^{-1} rhs` ([`NonlinearSystem::factorize`]).
@@ -417,9 +461,11 @@ pub trait NonlinearSystem: Sized {
     }
 
     /// Norm `||K||` of the equation's system operator at `state`, consumed by
-    /// [`StopReference::BackwardError`] to form `max(||r(x_0)||, ||rhs||, ||K|| * ||x_k||)`.
+    /// [`StopReference::BackwardError`] to form `max(||r(x_0)||, ||rhs||, ||K|| * ||x_k||)`, and by every Newton loop
+    /// that misses its bar to know the rounding floor of its residual ([`Ending::RoundingFloor`]). So `K` is all that
+    /// multiplies `x`, a time step's storage term included.
     ///
-    /// `None` (the default) means the system does not report an operator norm; selecting
+    /// `None` (the default) means the system does not report an operator norm: no floor is known, and selecting
     /// [`StopReference::BackwardError`] then refuses with [`NonlinearError::UnsupportedSystem`].
     ///
     /// # Errors
@@ -473,6 +519,19 @@ pub trait NonlinearSystem: Sized {
         matrix: &Self::Matrix,
         rhs: &[f64],
     ) -> Result<Vec<f64>, NonlinearError>;
+
+    /// Solve the exact tangent under `newton-krylov`. An equation exposing a sparse tangent can
+    /// opt into [`solve_sparse_newton_tangent`]; the default keeps its opaque solve unchanged.
+    ///
+    /// # Errors
+    /// As [`Self::solve_system`], or the selected Krylov solver or preconditioner can refuse.
+    fn solve_krylov_tangent(
+        &mut self,
+        matrix: &Self::Matrix,
+        rhs: &[f64],
+    ) -> Result<Vec<f64>, NonlinearError> {
+        self.solve_system(matrix, rhs)
+    }
 
     /// Factorize `matrix` once and return its solver `rhs -> matrix^{-1} rhs` -- the Python
     /// `FactorizableSystem.factorize`, same name and shape.
@@ -798,14 +857,22 @@ pub fn get_strategy<S: NonlinearSystem + 'static>(
         "coefficient-damped" => Box::new(CoefficientDampedPicardStrategy),
         "picard" => Box::new(PicardStrategy),
         "newton" => Box::new(NewtonStrategy::default()),
+        "newton-full-step" => Box::new(NewtonStrategy::default().full_step()),
         "anderson" => Box::new(AndersonStrategy::default()),
         "modified-newton" => Box::new(ModifiedNewtonStrategy::default()),
+        "modified-newton-full-step" => Box::new(ModifiedNewtonStrategy {
+            max_backtracks: 0,
+            ..ModifiedNewtonStrategy::default()
+        }),
         "quasi-newton" => Box::new(BroydenStrategy::default()),
         "bfgs" => Box::new(BfgsStrategy::default()),
         "l-bfgs" => Box::new(LbfgsStrategy::default()),
         "newton-linesearch" => Box::new(NewtonLineSearchStrategy::default()),
         "newton-directional" => Box::new(NewtonDirectionalStrategy::default()),
         "newton-held-factor" => Box::new(HeldFactorNewtonStrategy::default()),
+        "newton-held-factor-full-step" => Box::new(HeldFactorNewtonStrategy {
+            newton: HeldFactorNewtonStrategy::default().newton.full_step(),
+        }),
         "newton-krylov" => Box::new(NewtonKrylovStrategy::default()),
         "continuation" => Box::new(ContinuationStrategy::<S>::default()),
         "gmin-stepping" => Box::new(GminSteppingStrategy::default()),
