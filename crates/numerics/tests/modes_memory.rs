@@ -206,3 +206,74 @@ fn first_extraction_excess_is_constant_in_n() {
         "the first-call excess follows n: {small} B at n 1000, {large} B at n 4096"
     );
 }
+
+/// The Kuhn-tetrahedron P1 stencil (14 neighbours) of an `nx * side * side` grid, a stand-in for plane_wave_duct's
+/// volume pencil.
+fn kuhn(nx: usize, side: usize) -> Csr {
+    let n = nx * side * side;
+    let idx = |i: usize, j: usize, l: usize| (i * side + j) * side + l;
+    let mut coo = Coo::new(n, n);
+    for i in 0..nx {
+        for j in 0..side {
+            for l in 0..side {
+                let r = idx(i, j, l) as u32;
+                coo.push(r, r, 15.0).unwrap();
+                for (di, dj, dl) in [
+                    (1, 0, 0),
+                    (0, 1, 0),
+                    (0, 0, 1),
+                    (1, 1, 0),
+                    (1, 0, 1),
+                    (0, 1, 1),
+                    (1, 1, 1),
+                ] {
+                    let (a, b, c) = (i + di, j + dj, l + dl);
+                    if a < nx && b < side && c < side {
+                        let s = idx(a, b, c) as u32;
+                        coo.push(r, s, -1.0).unwrap();
+                        coo.push(s, r, -1.0).unwrap();
+                    }
+                }
+            }
+        }
+    }
+    coo.to_csr().unwrap()
+}
+
+/// O36 measurement (not a regression test): the peak and largest block of one shift-invert extraction on a 10:1:1 duct
+/// against `n`, sides from `O36_SIDES` (comma-separated). At side 36 (n = 466,560) it peaked at 5.26 GB with a 4.18 GB
+/// largest block (the factor) in 117 s: plane_wave_duct x8's 32 GiB OOM is not the extractor's factor or basis.
+#[test]
+#[ignore = "o36 measurement: run by hand with --ignored --nocapture"]
+fn o36_peak_against_n() {
+    let sides: Vec<usize> = std::env::var("O36_SIDES").map_or(vec![10, 14, 18, 22], |v| {
+        v.split(',').map(|t| t.parse().unwrap()).collect()
+    });
+    for side in sides {
+        std::thread::spawn(move || {
+            let k = kuhn(10 * side, side);
+            let n = 10 * side * side * side;
+            let m = diagonal(vec![1.0; n]);
+            let opts = ModesOptions {
+                min_capacity: 0,
+                capacity_factor: 1,
+                max_restarts: 1,
+                stall_restarts: usize::MAX,
+                residual_rtol: 0.0,
+                roundoff_factor: 0.0,
+                ..ModesOptions::default()
+            };
+            let before = heap::reset();
+            let t = std::time::Instant::now();
+            let _ = nearest(&k, &m, 10, -0.5, &opts);
+            eprintln!(
+                "O36 n {n}: peak {} B, largest block {} B, {:.1} s",
+                heap::peak() - before,
+                heap::largest(),
+                t.elapsed().as_secs_f64()
+            );
+        })
+        .join()
+        .unwrap();
+    }
+}
