@@ -2,10 +2,11 @@
 
 use super::{assert_close, duplicate_row_system, spd_system, zero_row_system};
 use crate::linear::{
-    assumption_violated, check_direct_residual, requires_symmetric, solve_linear_system,
-    LinearSolveError, LinearSolver, DIRECT_RESIDUAL_RTOL, KNOWN_LINEAR_SOLVERS,
-    KNOWN_PRECONDITIONERS,
+    check_direct_residual, requires_symmetric, solve_linear_system,
+    solve_linear_system_with_preconditioner, LinearSolveError, LinearSolver, Preconditioner,
+    DIRECT_RESIDUAL_RTOL, KNOWN_LINEAR_SOLVERS, KNOWN_PRECONDITIONERS,
 };
+use crate::sparse::Coo;
 
 #[test]
 fn the_registry_covers_the_roadmap_backends() {
@@ -56,20 +57,69 @@ fn requires_symmetric_tags_cg_and_minres_and_nothing_else() {
 }
 
 #[test]
-fn a_symmetric_only_solver_on_an_asymmetric_operator_is_detectable() {
-    // The failure this pairing exists to catch is SILENT: cg on a non-symmetric operator
-    // converges to the wrong answer rather than refusing. Making the mismatch askable is the
-    // whole point of keeping the tag next to `Csr::is_symmetric`.
-    let (spd, _) = spd_system(20);
-    let (asym, _) = super::nonsymmetric_system(20);
-    let cg = LinearSolver::resolve(Some("cg")).unwrap();
-    let gmres = LinearSolver::resolve(Some("gmres")).unwrap();
-    assert!(assumption_violated(cg, &asym, 1e-12));
-    assert!(!assumption_violated(cg, &spd, 1e-12));
-    assert!(
-        !assumption_violated(gmres, &asym, 1e-12),
-        "gmres assumes nothing about symmetry, so nothing can be violated"
-    );
+fn a_method_for_symmetric_matrices_refuses_another_and_names_what_takes_it() {
+    let (asym, rhs) = super::nonsymmetric_system(20);
+    let preconditioner = Preconditioner::build("jacobi", &asym).unwrap();
+    for name in ["cg", "minres"] {
+        for scale in [1e-9, 1.0, 1e9] {
+            // the unit of the matrix decides nothing
+            let mut scaled = Coo::new(20, 20);
+            for row in 0..20 {
+                for k in asym.indptr()[row] as usize..asym.indptr()[row + 1] as usize {
+                    let value = scale * asym.values()[k];
+                    scaled.push(row as u32, asym.indices()[k], value).unwrap();
+                }
+            }
+            let scaled = scaled.to_csr().unwrap();
+            let refused = solve_linear_system(&scaled, &rhs, Some(name), None, None).unwrap_err();
+            assert_eq!(
+                refused,
+                LinearSolveError::NotSymmetric {
+                    method: if name == "cg" { "cg" } else { "minres" },
+                    entry: [0, 1]
+                }
+            );
+            assert!(refused.to_string().contains("gmres"), "{refused}");
+        }
+        let given = solve_linear_system_with_preconditioner(
+            &asym,
+            &rhs,
+            Some(name),
+            Some(&preconditioner),
+            None,
+        );
+        assert!(matches!(given, Err(LinearSolveError::NotSymmetric { .. })));
+    }
+    for name in ["gmres", "bicgstab", "qmr", "auto"] {
+        solve_linear_system(&asym, &rhs, Some(name), None, None).expect(name);
+    }
+}
+
+/// Rows held by writing the identity into them alone leave their columns standing: that matrix is unsymmetric and its
+/// system is not.
+#[test]
+fn rows_held_by_the_identity_do_not_keep_a_symmetric_method_from_the_system() {
+    let (spd, mut rhs) = spd_system(20);
+    let mut held = Coo::new(20, 20);
+    for row in 0..20_usize {
+        if row % 7 == 3 {
+            held.push(row as u32, row as u32, 1.0).unwrap();
+            rhs[row] = 2.5;
+            continue;
+        }
+        for k in spd.indptr()[row] as usize..spd.indptr()[row + 1] as usize {
+            held.push(row as u32, spd.indices()[k], spd.values()[k])
+                .unwrap();
+        }
+    }
+    let held = held.to_csr().unwrap();
+    let expected = solve_linear_system(&held, &rhs, None, None, None).unwrap();
+    for name in ["cg", "minres"] {
+        for preconditioner in [None, Some("jacobi")] {
+            let found = solve_linear_system(&held, &rhs, Some(name), preconditioner, None).unwrap();
+            assert_close(&found, &expected, 1e-8, name);
+        }
+    }
 }
 
 #[test]
@@ -294,4 +344,26 @@ fn solve_linear_system_with_preconditioner_dispatches_krylov_auto_direct_and_ref
         None
     )
     .is_err());
+}
+
+/// A constraint's row has no diagonal to measure by: the rounding of its mirrored entries is still none.
+#[test]
+fn a_saddle_point_system_is_symmetric_to_the_rounding_of_its_constraint() {
+    let mut saddle = Coo::new(3, 3);
+    let third = 1.0 / 3.0;
+    for (row, column, value) in [
+        (0, 0, 2.0),
+        (1, 1, 3.0),
+        (0, 2, third),
+        (2, 0, third + f64::EPSILON),
+        (1, 2, 1.0),
+        (2, 1, 1.0),
+    ] {
+        saddle.push(row, column, value).unwrap();
+    }
+    let saddle = saddle.to_csr().unwrap();
+    let rhs = [1.0, 2.0, 0.5];
+    let expected = solve_linear_system(&saddle, &rhs, None, None, None).unwrap();
+    let found = solve_linear_system(&saddle, &rhs, Some("minres"), None, None).unwrap();
+    assert_close(&found, &expected, 1e-9, "minres");
 }
