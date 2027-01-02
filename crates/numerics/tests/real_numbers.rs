@@ -81,6 +81,16 @@ fn fmath_is_the_pure_rust_libm_bit_for_bit() {
             ("atan2", fmath::atan2(y, x), libm::atan2(y, x)),
             ("acos", fmath::acos(x / 1.0e22), libm::acos(x / 1.0e22)),
             ("hypot", fmath::hypot(x, y), libm::hypot(x, y)),
+            ("tan", fmath::tan(x), libm::tan(x)),
+            ("asin", fmath::asin(x / 1.0e22), libm::asin(x / 1.0e22)),
+            ("atan", fmath::atan(x), libm::atan(x)),
+            ("sinh", fmath::sinh(x / 1.0e3), libm::sinh(x / 1.0e3)),
+            ("cosh", fmath::cosh(x / 1.0e3), libm::cosh(x / 1.0e3)),
+            ("tanh", fmath::tanh(x), libm::tanh(x)),
+            ("log10", fmath::log10(x.abs()), libm::log10(x.abs())),
+            ("log2", fmath::log2(x.abs()), libm::log2(x.abs())),
+            ("exp2", fmath::exp2(x / 1.0e3), libm::exp2(x / 1.0e3)),
+            ("cbrt", fmath::cbrt(x), libm::cbrt(x)),
             (
                 "powf",
                 fmath::powf(x.abs(), y / 1.0e3),
@@ -282,5 +292,14 @@ fn every_lane_is_bit_identical_to_a_scalar_dual() {
             }
             assert_eq!(kernel(x).to_bits(), dual.0.to_bits(), "f64 value at {x}");
         }
+    }
+}
+
+#[test]
+fn the_binary_logarithm_and_power_are_exact_at_integers() {
+    for n in -1022..=1023 {
+        let power = f64::from_bits(((n + 1023) as u64) << 52);
+        assert_eq!(fmath::exp2(f64::from(n)), power, "{n}");
+        assert_eq!(fmath::log2(power), f64::from(n), "{n}");
     }
 }

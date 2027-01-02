@@ -1,7 +1,7 @@
 //! Platform-independent transcendentals: bit-identical results on every target.
 //!
-//! `f64::{sin, cos, atan2, acos, hypot, powf, exp, ln}` lower to the C runtime, whose last-ulp rounding differs
-//! between the MSVC CRT and glibc; a decision near a threshold then differs by OS. These route through the pure-Rust
+//! The transcendentals of `f64` (`sin`, `atan2`, `powf`, `exp`, ...) lower to the C runtime, whose last-ulp rounding
+//! differs between the MSVC CRT and glibc; a decision near a threshold then differs by OS. These route through the pure-Rust
 //! `libm` crate, bit-identical on every target, and every [`Real`](super::Real) computes its transcendentals through
 //! them. `sqrt` is IEEE-754 correctly rounded and stays `f64::sqrt`. The guard is `tests/real_numbers.rs`.
 
@@ -80,4 +80,74 @@ pub fn erf(x: f64) -> f64 {
 #[must_use]
 pub fn erfc(x: f64) -> f64 {
     libm::erfc(x)
+}
+
+/// The tangent.
+#[inline]
+#[must_use]
+pub fn tan(x: f64) -> f64 {
+    libm::tan(x)
+}
+
+/// The arcsine, in `[-pi/2, pi/2]`.
+#[inline]
+#[must_use]
+pub fn asin(x: f64) -> f64 {
+    libm::asin(x)
+}
+
+/// The arctangent, in `[-pi/2, pi/2]`.
+#[inline]
+#[must_use]
+pub fn atan(x: f64) -> f64 {
+    libm::atan(x)
+}
+
+/// The hyperbolic sine.
+#[inline]
+#[must_use]
+pub fn sinh(x: f64) -> f64 {
+    libm::sinh(x)
+}
+
+/// The hyperbolic cosine.
+#[inline]
+#[must_use]
+pub fn cosh(x: f64) -> f64 {
+    libm::cosh(x)
+}
+
+/// The hyperbolic tangent.
+#[inline]
+#[must_use]
+pub fn tanh(x: f64) -> f64 {
+    libm::tanh(x)
+}
+
+/// The base-10 logarithm.
+#[inline]
+#[must_use]
+pub fn log10(x: f64) -> f64 {
+    libm::log10(x)
+}
+
+/// The base-2 logarithm, exact at a power of two.
+#[inline]
+#[must_use]
+pub fn log2(x: f64) -> f64 {
+    libm::log2(x)
+}
+
+/// Two to the power `x`, exact at an integer.
+#[inline]
+#[must_use]
+pub fn exp2(x: f64) -> f64 {
+    libm::exp2(x)
+}
+
+/// The cube root.
+#[inline]
+#[must_use]
+pub fn cbrt(x: f64) -> f64 {
+    libm::cbrt(x)
 }
