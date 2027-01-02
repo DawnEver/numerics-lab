@@ -217,3 +217,19 @@ fn routh_reads_strict_stability() {
     assert!(is_hurwitz(&[2.0]));
     assert!(!is_hurwitz(&[0.0]) && !is_hurwitz(&[]) && !is_hurwitz(&[1.0, f64::NAN]));
 }
+
+#[test]
+fn a_stable_cubic_within_rounding_of_the_boundary_reads_margin_zero() {
+    // a1 a2 - a0 a3 = (1 + 2^-52)^2 - (1 + 2^-51) = 2^-104 > 0: strictly Hurwitz, but the product a1 a2 rounds to
+    // 1 + 2^-51 = a0 a3, so the computed row 2 is exactly 0 and stops the table.
+    let e = f64::EPSILON;
+    let r = routh_hurwitz(&[1.0, 1.0 + e, 1.0 + e, 1.0 + 2.0 * e]).unwrap();
+    assert_eq!(r.scaled_first_column, vec![1.0, 1.0 + e, 0.0, 0.0]);
+    assert_eq!(r.margin, 0.0);
+    assert_eq!(r.violated_index, Some(2));
+    assert!(!r.stable());
+    // One unit in the last place less on a3 clears the rounding, and the verdict is stable.
+    let inside = routh_hurwitz(&[1.0, 1.0 + e, 1.0 + e, 1.0 + e]).unwrap();
+    assert!(inside.stable());
+    assert_eq!(inside.margin, e);
+}
