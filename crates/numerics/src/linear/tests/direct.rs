@@ -408,3 +408,71 @@ fn back_substituting_before_any_factorization_is_refused() {
     let mut x = b.clone();
     assert_eq!(f.solve_in_place(&mut x, 1), Err(DirectFailure::NotFactored));
 }
+
+/// A limit refuses before the factor is allocated, with the need and the limit in bytes; a limit of just that need
+/// admits it, and the solution is the unlimited one's to the last bit.
+#[test]
+fn a_factor_over_its_memory_limit_is_refused_with_its_need_before_it_is_allocated() {
+    for ((a, b), kind, least) in [
+        // A factor holds at least the operator's own triangle, and the LU both.
+        (spd_system(400), FactorKind::Cholesky, 400 + 399),
+        (nonsymmetric_system(400), FactorKind::Lu, 400 + 2 * 399),
+    ] {
+        let free = DirectFactorization::new(&a).unwrap().solve(&a, &b).unwrap();
+        let mut held = DirectFactorization::new(&a).unwrap().limited_to(1);
+        let Err(DirectFailure::OverLimit {
+            stage,
+            needed,
+            allowed,
+        }) = held.refactor(&a)
+        else {
+            panic!("{kind:?}: one byte holds no factor");
+        };
+        assert_eq!((stage.as_str(), allowed), (kind.as_str(), 1));
+        assert!(
+            needed >= least * size_of::<f64>(),
+            "{kind:?}: {needed} bytes"
+        );
+        assert!(
+            held.held().is_empty(),
+            "{kind:?}: storage is held after a refusal"
+        );
+        let mut just = DirectFactorization::new(&a).unwrap().limited_to(needed);
+        assert_eq!(just.refactor(&a), Ok(kind));
+        let solved = just.solve(&a, &b).unwrap();
+        assert!(solved
+            .iter()
+            .zip(&free)
+            .all(|(x, y)| x.to_bits() == y.to_bits()));
+        let mut short = DirectFactorization::new(&a).unwrap().limited_to(needed - 1);
+        assert!(matches!(
+            short.refactor(&a),
+            Err(DirectFailure::OverLimit { .. })
+        ));
+    }
+}
+
+/// Behind a dense border the limit is the sparse kernel's, and it stays with the kernel built when the border falls away.
+#[test]
+fn a_limit_reaches_the_kernel_behind_a_dense_border() {
+    let n = 2000_u32;
+    let mut coo = Coo::new(n as usize, n as usize);
+    for i in 0..n {
+        coo.push(i, i, 4.0).unwrap();
+        if i + 1 < n {
+            coo.push(i, i + 1, -1.0).unwrap();
+            coo.push(i + 1, i, -0.5).unwrap();
+        }
+        if i > 1 {
+            coo.push(0, i, 0.01).unwrap();
+            coo.push(i, 0, 0.02).unwrap();
+        }
+    }
+    let a = coo.to_csr().unwrap();
+    let mut held = DirectFactorization::new(&a).unwrap().limited_to(1);
+    assert!(held.border_size() > 0, "the planted row is dense");
+    assert!(matches!(
+        held.refactor(&a),
+        Err(DirectFailure::OverLimit { .. })
+    ));
+}
