@@ -152,6 +152,12 @@ impl std::fmt::Display for LinearSolveError {
                      \"direct\" (\"iccg\" for a symmetric positive-definite operator, else \"gmres\" \
                      with a preconditioner), or more memory"
                 ),
+                direct::DirectFailure::OverLimit { .. } => write!(
+                    f,
+                    "direct solver refused before it allocated ({e}) -- door: a higher limit, fewer unknowns \
+                     (a smaller rung or a coarser mesh), or an iterative linear solver in place of \"direct\" \
+                     (\"iccg\" for a symmetric positive-definite operator, else \"gmres\" with a preconditioner)"
+                ),
                 direct::DirectFailure::Singular { .. } => write!(
                     f,
                     "direct solver reports the matrix is (near-)singular ({e}); the linear system \

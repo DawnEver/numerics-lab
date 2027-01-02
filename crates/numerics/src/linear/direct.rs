@@ -124,6 +124,16 @@ pub enum DirectFailure {
         /// Which allocation refused: `"lu numeric"`, `"cholesky scratch"`, ...
         stage: String,
     },
+    /// The factor and its scratch need more than the limit the caller set
+    /// ([`DirectFactorization::limited_to`]). Told from the symbolic analysis: nothing was allocated.
+    OverLimit {
+        /// The factorization: `"lu"` or `"cholesky"`.
+        stage: String,
+        /// What it needs (bytes).
+        needed: usize,
+        /// The limit (bytes).
+        allowed: usize,
+    },
 }
 
 impl std::fmt::Display for DirectFailure {
@@ -144,6 +154,14 @@ impl std::fmt::Display for DirectFailure {
             Self::OutOfMemory { stage } => write!(
                 f,
                 "out of memory while allocating direct factorization storage ({stage})"
+            ),
+            Self::OverLimit {
+                stage,
+                needed,
+                allowed,
+            } => write!(
+                f,
+                "the {stage} factor and its scratch need {needed} bytes, over the limit of {allowed} bytes"
             ),
         }
     }
@@ -242,6 +260,27 @@ fn scratch(stage: &str, req: StackReq) -> Result<MemBuffer, DirectFailure> {
     MemBuffer::try_new(req).map_err(|_| out_of_memory(stage))
 }
 
+/// Refuse the factorization `stage` of `values` entries of `T` and `scratch` beside them over `limit` (bytes).
+fn within<T>(
+    limit: Option<usize>,
+    stage: FactorKind,
+    values: usize,
+    scratch: StackReq,
+) -> Result<(), DirectFailure> {
+    let Some(allowed) = limit else { return Ok(()) };
+    let needed = values
+        .saturating_mul(size_of::<T>())
+        .saturating_add(scratch.unaligned_bytes_required());
+    if needed > allowed {
+        return Err(DirectFailure::OverLimit {
+            stage: stage.as_str().to_owned(),
+            needed,
+            allowed,
+        });
+    }
+    Ok(())
+}
+
 /// The symmetric half: analyzed lazily, on the first refactor whose values are symmetric.
 struct Cholesky<T> {
     symbolic: SymbolicCholesky<usize>,
@@ -297,9 +336,45 @@ pub(crate) struct Kernel<T: Scalar = f64> {
     current: Option<FactorKind>,
     /// The numeric factorization's and the solves' parallelism.
     par: Parallelism,
+    /// The most bytes a factor and its scratch may take; `None`: no limit.
+    limit: Option<usize>,
+    /// The entries of `L` and `U` without a row exchange, read once where a limit asks for them.
+    lu_len: Option<usize>,
 }
 
 impl<T: Scalar> Kernel<T> {
+    fn limit_to(&mut self, bytes: usize) {
+        self.limit = Some(bytes);
+    }
+
+    /// The entries of `L` and `U` of the pattern made symmetric, from its symbolic Cholesky: what the LU fills where no
+    /// row is exchanged. An exchange may fill more, so a factor near the limit can still pass it.
+    fn lu_entries(&mut self) -> Result<usize, DirectFailure> {
+        if let Some(len) = self.lu_len {
+            return Ok(len);
+        }
+        let n = self.n();
+        let mut columns: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for r in 0..n {
+            for &c in &self.indices[self.indptr[r] as usize..self.indptr[r + 1] as usize] {
+                columns[r].push(c as usize);
+                columns[c as usize].push(r);
+            }
+        }
+        let (mut ptr, mut rows) = (vec![0usize], Vec::new());
+        for column in &mut columns {
+            column.sort_unstable();
+            column.dedup();
+            rows.append(column);
+            ptr.push(rows.len());
+        }
+        let half =
+            fill::cholesky_factor_len(n, ptr, rows).map_err(|why| singular("lu fill", why))?;
+        let len = 2 * half - n;
+        self.lu_len = Some(len);
+        Ok(len)
+    }
+
     /// Analyze `a`'s pattern once: value permutation and transpose map.
     ///
     /// # Errors
@@ -346,6 +421,8 @@ impl<T: Scalar> Kernel<T> {
             cholesky: None,
             current: None,
             par,
+            limit: None,
+            lu_len: None,
         })
     }
 
@@ -453,6 +530,11 @@ impl<T: Scalar> Kernel<T> {
             return Ok(false);
         };
         let len = chol.symbolic.len_val();
+        let limit = self.limit;
+        self.par.run(|par| {
+            let req = (chol.symbolic).factorize_numeric_llt_scratch::<T>(par, Spec::default());
+            within::<T>(limit, FactorKind::Cholesky, len, req)
+        })?;
         if chol.l_values.len() != len {
             chol.l_values
                 .try_reserve_exact(len)
@@ -495,17 +577,21 @@ impl<T: Scalar> Kernel<T> {
             .map_err(|e| faer_refusal("lu symbolic", e))?;
             self.lu_symbolic = Some(symbolic);
         }
+        let entries = match self.limit {
+            Some(_) => self.lu_entries()?,
+            None => 0,
+        };
         let Some(symbolic) = self.lu_symbolic.as_ref() else {
             return Err(DirectFailure::NotFactored);
         };
+        let limit = self.limit;
         let mat = SparseColMatRef::new(self.pattern.as_ref(), &self.csc_values);
         let numeric = &mut self.lu_numeric;
         let held = &mut self.lu_held;
         self.par.run(|par| {
-            let mut buf = scratch(
-                "lu scratch",
-                symbolic.factorize_numeric_lu_scratch::<T>(par, Spec::default()),
-            )?;
+            let req = symbolic.factorize_numeric_lu_scratch::<T>(par, Spec::default());
+            within::<T>(limit, FactorKind::Lu, entries, req)?;
+            let mut buf = scratch("lu scratch", req)?;
             *held = true;
             symbolic
                 .factorize_numeric_lu(numeric, mat, par, MemStack::new(&mut buf), Spec::default())
@@ -646,6 +732,8 @@ pub struct DirectFactorization<T: Scalar = f64> {
     current: Option<FactorKind>,
     /// Handed to every kernel this factorization builds.
     par: Parallelism,
+    /// As `par`.
+    limit: Option<usize>,
 }
 
 impl<T: Scalar> DirectFactorization<T> {
@@ -687,7 +775,21 @@ impl<T: Scalar> DirectFactorization<T> {
             plain,
             current: None,
             par,
+            limit: None,
         })
+    }
+
+    /// This factorization, refused by [`DirectFailure::OverLimit`] before it allocates a factor that needs more than `bytes`
+    /// with its scratch. The need is the symbolic analysis's: exact for the Cholesky factor; for the LU the fill without a
+    /// row exchange, which partial pivoting may pass. The operator, the analysis itself and a solve's own buffers are
+    /// not counted. A caller that shares a machine is refused by name in place of taking the memory of every other.
+    #[must_use]
+    pub fn limited_to(mut self, bytes: usize) -> Self {
+        self.limit = Some(bytes);
+        let kernels =
+            (self.border.iter_mut().map(|border| &mut border.kernel)).chain(&mut self.plain);
+        kernels.for_each(|kernel| kernel.limit_to(bytes));
+        self
     }
 
     /// The order of the analyzed system.
@@ -742,7 +844,9 @@ impl<T: Scalar> DirectFactorization<T> {
             }
         }
         if self.plain.is_none() {
-            self.plain = Some(Kernel::new(&self.full, self.par.clone())?);
+            let mut plain = Kernel::new(&self.full, self.par.clone())?;
+            plain.limit = self.limit;
+            self.plain = Some(plain);
         }
         let Some(plain) = self.plain.as_mut() else {
             return Err(DirectFailure::NotFactored);
