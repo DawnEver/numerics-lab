@@ -92,14 +92,14 @@ fn cg_and_minres_are_the_symmetric_assuming_backends() {
 
 #[test]
 fn a_non_converging_krylov_solve_raises_rather_than_returning_a_wrong_x() {
-    // A deliberately hostile operator: a 2x2 rotation-like block CG cannot handle. The point is
+    // A hostile operator: symmetric and indefinite, its first search direction carries no energy. The point is
     // the SHAPE of the failure, not the matrix — a wrong `x` returned as a success is the defect
     // this whole seam exists to refuse.
     let mut coo = crate::sparse::Coo::new(2, 2);
     coo.push(0, 1, 1.0).unwrap();
-    coo.push(1, 0, -1.0).unwrap();
+    coo.push(1, 0, 1.0).unwrap();
     let a = coo.to_csr().unwrap();
-    let b = vec![1.0, 1.0];
+    let b = vec![1.0, 0.0];
     let err = solve_linear_system(&a, &b, Some("cg"), None, None)
         .expect_err("cg must not certify a solution it never reached");
     match err {

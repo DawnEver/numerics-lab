@@ -113,6 +113,13 @@ pub enum LinearSolveError {
         /// Why.
         cause: KrylovFailure,
     },
+    /// A method that takes a symmetric matrix alone was given another.
+    NotSymmetric {
+        /// Which method.
+        method: &'static str,
+        /// An entry, row and column, that differs from its mirror.
+        entry: [usize; 2],
+    },
     /// The solution contains a NaN or an infinity.
     NonFinite {
         /// Which backend produced it.
@@ -143,6 +150,14 @@ impl std::fmt::Display for LinearSolveError {
                  against.)"
             ),
             Self::UnknownPreconditioner(e) => write!(f, "{e}"),
+            Self::NotSymmetric {
+                method,
+                entry: [row, column],
+            } => write!(
+                f,
+                "{method} takes a symmetric matrix and entry ({row}, {column}) differs from its mirror -- door: \
+                 \"gmres\", \"bicgstab\" or \"qmr\", which take any matrix, or \"direct\""
+            ),
             Self::Direct(e) => match e {
                 direct::DirectFailure::OutOfMemory { .. } => write!(
                     f,
@@ -258,15 +273,66 @@ pub fn requires_symmetric(name: &str) -> bool {
     LinearSolver::resolve(Some(name)).is_ok_and(LinearSolver::requires_symmetric)
 }
 
-/// Is this solver being run on an operator it assumes something FALSE about?
+/// How far two mirrored entries may differ before a matrix is not symmetric, over the root of the product of their two
+/// diagonals or over the entry itself, whichever is more (a constraint's row has no diagonal): far above the rounding of an assembly or of a reduction, far below any term that has a direction.
+const ASYMMETRY: f64 = 1e-8;
+
+/// An entry `[row, column]` of the square `matrix` whose mirror differs by more than [`ASYMMETRY`]; none where it is
+/// symmetric. Measured against the diagonal, so neither the unit nor the scale of an unknown decides.
+fn asymmetric_entry(matrix: &Csr) -> Option<[usize; 2]> {
+    let (indptr, indices, values) = (matrix.indptr(), matrix.indices(), matrix.values());
+    let at = |row: usize, column: usize| {
+        let span = indptr[row] as usize..indptr[row + 1] as usize;
+        let found = indices[span.clone()]
+            .binary_search(&u32::try_from(column).ok()?)
+            .ok()?;
+        Some(values[span.start + found])
+    };
+    let (rows, columns) = matrix.shape();
+    if rows != columns {
+        return None;
+    }
+    let diagonal: Vec<f64> = (0..rows)
+        .map(|row| at(row, row).unwrap_or(0.0).abs())
+        .collect();
+    (0..rows).find_map(|row| {
+        (indptr[row] as usize..indptr[row + 1] as usize).find_map(|k| {
+            let column = indices[k] as usize;
+            let apart = (values[k] - at(column, row).unwrap_or(0.0)).abs();
+            let scale = (diagonal[row] * diagonal[column])
+                .sqrt()
+                .max(values[k].abs());
+            (apart > ASYMMETRY * scale).then_some([row, column])
+        })
+    })
+}
+
+/// A system whose held rows are lifted out of the others: the matrix, its right-hand side and the indices of those rows.
+type Lifted = (Csr, Vec<f64>, Vec<usize>);
+
+/// What `method` solves in place of `matrix` where it takes a symmetric one alone: `None` for the system as it stands,
+/// else the system with its held rows lifted, where their rows alone made it unsymmetric.
 ///
-/// `crate::sparse::Csr::is_symmetric` says what a matrix IS; [`requires_symmetric`] says what
-/// a solver ASSUMES. Neither alone can catch the failure that matters — a symmetric-only method
-/// on an asymmetric operator converges quietly to the wrong answer — so the comparison is given a
-/// name and a caller instead of living in two docstrings.
-#[must_use]
-pub fn assumption_violated(solver: LinearSolver, matrix: &Csr, tol: f64) -> bool {
-    solver.requires_symmetric() && !matrix.is_symmetric(tol)
+/// # Errors
+/// [`LinearSolveError::NotSymmetric`] for a matrix that is not symmetric even so: such a method would end at a
+/// wrong answer or at none, and say neither why nor what to take.
+fn symmetric_form(
+    method: Method,
+    matrix: &Csr,
+    rhs: &[f64],
+) -> Result<Option<Lifted>, LinearSolveError> {
+    if !method.requires_symmetric() || asymmetric_entry(matrix).is_none() {
+        return Ok(None);
+    }
+    let lifted = constrained::fixed_values::lift_identity_rows(matrix, rhs)
+        .map_err(LinearSolveError::Shape)?;
+    match asymmetric_entry(&lifted.0) {
+        None => Ok(Some(lifted)),
+        Some(entry) => Err(LinearSolveError::NotSymmetric {
+            method: method.name(),
+            entry,
+        }),
+    }
 }
 
 /// Solve `matrix @ x = rhs` with the named backend, guarding a non-finite or wrong result.
@@ -572,6 +638,8 @@ pub fn solve_linear_system_with_preconditioner_and_tolerances(
             direct::solve(matrix, rhs).map_err(LinearSolveError::Direct)?
         }
         LinearSolver::Krylov(method) => {
+            // The caller's preconditioner belongs to the matrix as it stands, so that is solved; the question is asked.
+            symmetric_form(method, matrix, rhs)?;
             method
                 .solve_with_operator_and_tolerances(
                     matrix,
@@ -604,6 +672,20 @@ pub(crate) fn solve_krylov_with_named_preconditioner(
     seed: Option<&[f64]>,
     tolerances: (f64, f64),
 ) -> Result<KrylovOutcome, LinearSolveError> {
+    let lifted = symmetric_form(method, matrix, rhs)?;
+    let started = lifted.as_ref().map(|(_, rhs, held)| {
+        let mut start = seed.map_or_else(|| vec![0.0; rhs.len()], <[f64]>::to_vec);
+        for &index in held {
+            if let Some(value) = start.get_mut(index) {
+                *value = rhs[index];
+            }
+        }
+        start
+    });
+    let (matrix, rhs, seed) = match &lifted {
+        Some((matrix, rhs, _)) => (matrix, rhs.as_slice(), started.as_deref()),
+        None => (matrix, rhs, seed),
+    };
     let preconditioner = preconditioner
         .map(|name| Preconditioner::build(name, matrix))
         .transpose()
