@@ -19,7 +19,51 @@ impl PiecewisePoly {
     /// The monotone PCHIP through `(x, y)`, as scipy's `PchipInterpolator`.
     #[must_use]
     pub fn pchip(x: &[f64], y: &[f64]) -> Self {
-        let m = pchip_slopes(x, y);
+        Self::hermite(x, y, &pchip_slopes(x, y))
+    }
+
+    /// [`Self::pchip`] whose slope falls below `least` nowhere the samples rise by `least` or more.
+    ///
+    /// PCHIP keeps `y` monotone and no more: where `y - least * x` rises as well, as a material's flux density less the
+    /// vacuum's, its slope between two samples or at the end may still pass under `least`. Here the two knot slopes of such
+    /// an interval, and of no other, are held between `f` and `f + 3 (s - f)` (`s` the interval's secant, `f` the smaller of
+    /// `s` and `least`), which keeps the cubic's slope at `f` or more (Fritsch and Carlson 1980, on `y - f x`). Samples
+    /// that rise by less than `least` are joined straight. A curve PCHIP already reads so comes back to the last bit.
+    #[must_use]
+    pub fn pchip_above(x: &[f64], y: &[f64], least: f64) -> Self {
+        let free = pchip_slopes(x, y);
+        let secant: Vec<f64> = (1..x.len())
+            .map(|i| (y[i] - y[i - 1]) / (x[i] - x[i - 1]))
+            .collect();
+        let mut held = vec![false; secant.len()];
+        let mut bounds = vec![(f64::NEG_INFINITY, f64::INFINITY); x.len()];
+        let mut m = free.clone();
+        loop {
+            let under: Vec<usize> = (0..secant.len())
+                .filter(|&i| {
+                    let floor = secant[i].min(least);
+                    !held[i] && least_slope(m[i], m[i + 1], secant[i]) < floor - 1e-12 * floor.abs()
+                })
+                .collect();
+            if under.is_empty() {
+                return Self::hermite(x, y, &m);
+            }
+            for i in under {
+                held[i] = true;
+                let floor = secant[i].min(least);
+                for (low, high) in &mut bounds[i..i + 2] {
+                    *low = low.max(floor);
+                    *high = high.min(floor + 3.0 * (secant[i] - floor));
+                }
+            }
+            for (slope, (&own, &(low, high))) in m.iter_mut().zip(free.iter().zip(&bounds)) {
+                *slope = own.max(low).min(high);
+            }
+        }
+    }
+
+    /// The cubic through `(x, y)` with the slopes `m` at its knots.
+    fn hermite(x: &[f64], y: &[f64], m: &[f64]) -> Self {
         let c = (0..x.len() - 1)
             .map(|i| {
                 let dx = x[i + 1] - x[i];
@@ -154,6 +198,18 @@ impl PiecewisePoly {
     }
 }
 
+/// The least slope of the cubic between two knots of slopes `a` and `b` and secant `s`.
+fn least_slope(a: f64, b: f64, s: f64) -> f64 {
+    let (square, line) = (3.0 * (a + b - 2.0 * s), 6.0 * s - 4.0 * a - 2.0 * b);
+    let turn = -line / (2.0 * square);
+    let ends = a.min(b);
+    if square > 0.0 && turn > 0.0 && turn < 1.0 {
+        ends.min(a + 0.5 * line * turn)
+    } else {
+        ends
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,6 +286,70 @@ mod tests {
         for q in [0.0, 0.35, 0.9, 2.5, 4.0] {
             assert!((line.eval(q, 0) - (3.0 * q - 1.0)).abs() < 1e-14);
             assert!((pair.eval(q, 0) - 2.0 * q).abs() < 1e-14);
+        }
+    }
+
+    /// The least slope of `p` on a fine grid of every interval, its ends included.
+    fn least(p: &PiecewisePoly, x: &[f64]) -> f64 {
+        x.windows(2)
+            .flat_map(|w| (0..=400).map(|k| w[0] + (w[1] - w[0]) * f64::from(k) / 400.0))
+            .map(|q| p.eval(q, 1))
+            .fold(f64::INFINITY, f64::min)
+    }
+
+    #[test]
+    fn a_least_slope_is_kept_where_the_samples_hold_it_and_changes_no_other_curve() {
+        // Steep then barely over the line of slope 1: PCHIP's three-point end falls under it.
+        let x = [0.0, 1.0, 2.0, 4.0, 8.0];
+        let y = [0.0, 20.0, 32.0, 38.0, 42.4];
+        let free = PiecewisePoly::pchip(&x, &y);
+        assert!(least(&free, &x) < 1.0, "{}", least(&free, &x));
+        let held = PiecewisePoly::pchip_above(&x, &y, 1.0);
+        assert!(least(&held, &x) >= 1.0 - 1e-12, "{}", least(&held, &x));
+        for (xi, yi) in x.iter().zip(&y) {
+            assert!((held.eval(*xi, 0) - yi).abs() < 1e-13);
+        }
+        for i in 1..x.len() - 1 {
+            let (h, c) = (x[i] - x[i - 1], &held.c[i - 1]);
+            let left = (3.0 * c[0] * h + 2.0 * c[1]) * h + c[2];
+            assert!(
+                (left - held.eval(x[i], 1)).abs() < 1e-12,
+                "a kink at knot {i}"
+            );
+        }
+        // Only the intervals at the knots that were held move: the first two are PCHIP's own.
+        assert_eq!(held.c[..2], free.c[..2]);
+        // A curve that never falls under the slope is PCHIP's to the last bit.
+        let steeper = [0.0, 20.0, 32.0, 38.0, 52.0];
+        let free = PiecewisePoly::pchip(&x, &steeper);
+        assert!(least(&free, &x) > 1.0);
+        assert_eq!(PiecewisePoly::pchip_above(&x, &steeper, 1.0).c, free.c);
+    }
+
+    #[test]
+    fn samples_under_the_least_slope_are_joined_straight() {
+        let (x, y) = ([0.0, 1.0, 2.0, 3.0], [0.0, 5.0, 5.5, 8.0]);
+        let p = PiecewisePoly::pchip_above(&x, &y, 1.0);
+        for q in [1.0, 1.2, 1.7] {
+            assert!((p.eval(q, 1) - 0.5).abs() < 1e-14, "{}", p.eval(q, 1));
+        }
+        // Many uneven tables over the line: each keeps the slope, whatever interval an earlier one moved.
+        let mut seed = 7_u64;
+        let mut draw = || {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            f64::from(u32::try_from(seed >> 40).unwrap()) / f64::from(1_u32 << 24)
+        };
+        for _ in 0..500 {
+            let (mut x, mut y) = (vec![0.0], vec![0.0]);
+            for _ in 0..9 {
+                let (dx, over) = (0.1 + draw(), 10.0 * draw().powi(6));
+                x.push(x[x.len() - 1] + dx);
+                y.push(y[y.len() - 1] + dx * (1.0 + over));
+            }
+            let found = least(&PiecewisePoly::pchip_above(&x, &y, 1.0), &x);
+            assert!(found >= 1.0 - 1e-9, "{found} on {x:?} {y:?}");
         }
     }
 }
