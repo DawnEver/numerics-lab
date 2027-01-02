@@ -1,22 +1,24 @@
 //! Fourier projection, peak spectra, synthesis and sampled waveform reductions. Sample windows, sector policy,
 //! and conversion of coefficients to physical amplitudes belong to the caller.
 //!
-//! These are direct transforms; an FFT is a later, separately measured option.
+//! A short series and a few bins are summed directly, compensated; many bins of a long one come from a chirp transform
+//! in `O(N log N)` (`spectral/chirp.rs`).
 
 #![allow(clippy::cast_precision_loss)] // sample and grid counts are far below 2^52
 
+mod chirp;
 mod fourier;
 
 pub use fourier::{
     dft2_bins, dft_bins, synthesize_fourier_2d, synthesize_real_fourier_2d, DftError,
 };
-use fourier::{forward_bin, forward_bin_by, roots};
+use fourier::{forward_bin, forward_bin_by, forward_bins, roots};
 
 /// `X_k = sum_j x_j e^{-i 2 pi j k / N}` for `k` in `bins`, as `[re, im]`.
 fn dft(series: &[f64], bins: std::ops::RangeInclusive<usize>) -> Vec<[f64; 2]> {
-    let table = roots(series.len());
-    bins.map(|bin| forward_bin_by(&table, bin, series.iter().map(|&sample| [sample, 0.0])))
-        .collect()
+    let samples: Vec<_> = series.iter().map(|&sample| [sample, 0.0]).collect();
+    let bins: Vec<_> = bins.collect();
+    forward_bins(&samples, &bins)
 }
 
 /// Why a sampled waveform cannot define a time-weighted mean.
