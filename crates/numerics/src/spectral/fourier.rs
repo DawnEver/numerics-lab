@@ -5,6 +5,8 @@
 use std::f64::consts::TAU;
 use std::fmt;
 
+use super::chirp::chirp_bins;
+
 /// Refusals from a Fourier transform or synthesis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DftError {
@@ -182,6 +184,16 @@ fn projected(
     [sum[0] + correction[0], sum[1] + correction[1]]
 }
 
+/// The coefficients `bins` of `samples`, each below their count: [`chirp_bins`] where it pays, else each bin's own sum.
+pub(super) fn forward_bins(samples: &[[f64; 2]], bins: &[usize]) -> Vec<[f64; 2]> {
+    chirp_bins(samples, bins).unwrap_or_else(|| {
+        let table = roots(samples.len());
+        (bins.iter())
+            .map(|&bin| forward_bin_by(&table, bin, samples.iter().copied()))
+            .collect()
+    })
+}
+
 fn restore_scale(coefficient: [f64; 2], scale: f64) -> Result<[f64; 2], DftError> {
     let raw = coefficient.map(|part| part * scale);
     if raw.iter().all(|part| part.is_finite()) {
@@ -198,10 +210,6 @@ fn restore_scale(coefficient: [f64; 2], scale: f64) -> Result<[f64; 2], DftError
 pub fn dft_bins(samples: &[[f64; 2]], bins: &[usize]) -> Result<Vec<[f64; 2]>, DftError> {
     check_axis("sample", samples.len(), bins.iter().copied())?;
     let scale = sample_scale(samples.iter().copied())?;
-    let mut coefficients = Vec::new();
-    coefficients
-        .try_reserve_exact(bins.len())
-        .map_err(|_| DftError::ShapeOverflow)?;
     // If global scaling would erase a nonzero component, prefer a finite
     // unscaled projection. Keep the scaled route when the raw sum overflows.
     let loses_sample = scale > 1.0
@@ -209,21 +217,20 @@ pub fn dft_bins(samples: &[[f64; 2]], bins: &[usize]) -> Result<Vec<[f64; 2]>, D
             .iter()
             .flatten()
             .any(|&part| part != 0.0 && part / scale == 0.0);
-    for &bin in bins {
-        if loses_sample {
-            let raw = forward_bin(samples.len(), bin, samples.iter().copied());
-            if raw.iter().all(|part| part.is_finite()) {
-                coefficients.push(raw);
-                continue;
+    let normalized: Vec<_> = (samples.iter())
+        .map(|sample| sample.map(|part| part / scale))
+        .collect();
+    (bins.iter().zip(forward_bins(&normalized, bins)))
+        .map(|(&bin, coefficient)| {
+            if loses_sample {
+                let raw = forward_bin(samples.len(), bin, samples.iter().copied());
+                if raw.iter().all(|part| part.is_finite()) {
+                    return Ok(raw);
+                }
             }
-        }
-        let normalized = samples.iter().map(|sample| sample.map(|part| part / scale));
-        coefficients.push(restore_scale(
-            forward_bin(samples.len(), bin, normalized),
-            scale,
-        )?);
-    }
-    Ok(coefficients)
+            restore_scale(coefficient, scale)
+        })
+        .collect()
 }
 
 /// Selected forward DFT of a row-major real `time × space` grid. The row-major result uses
