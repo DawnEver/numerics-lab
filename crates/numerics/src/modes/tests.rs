@@ -470,3 +470,164 @@ fn roundoff_symmetry_is_admitted_and_real_asymmetry_is_not() {
     .unwrap();
     assert!(roundoff_symmetric(&b).unwrap().is_none());
 }
+
+/// A sparse request that cannot be certified names the binding check and its worst value across every attempt.
+fn uncertified(opts: &ModesOptions) -> Shortfall {
+    let n = 199;
+    match nearest(&chain(n, 1e10, 2.0), &diagonal(vec![1.0; n]), 4, 0.0, opts) {
+        Err(ModesError::Uncertified { shortfall, .. }) => shortfall,
+        other => panic!("expected Uncertified, got {other:?}"),
+    }
+}
+
+#[test]
+fn an_unreachable_residual_bound_is_named_with_its_worst_ratio() {
+    let opts = ModesOptions {
+        residual_rtol: 1e-300,
+        roundoff_factor: 0.0,
+        max_restarts: 2,
+        ..ModesOptions::default()
+    };
+    let shortfall = uncertified(&opts);
+    let error = ModesError::Uncertified {
+        count: 4,
+        shift: 0.0,
+        shortfall,
+    };
+    eprintln!("{error}");
+    assert!(shortfall.residual.is_some_and(|r| r > 1.0), "{shortfall:?}");
+    assert_eq!(shortfall.orthogonality, None);
+    assert_eq!(shortfall.fewest_candidates, None);
+    assert!(error.to_string().contains("residual/bound"), "{error}");
+}
+
+#[test]
+fn a_zero_orthogonality_tolerance_is_named_with_its_worst_deviation() {
+    let opts = ModesOptions {
+        orthogonality_tol: 0.0,
+        max_restarts: 2,
+        ..ModesOptions::default()
+    };
+    let shortfall = uncertified(&opts);
+    let error = ModesError::Uncertified {
+        count: 4,
+        shift: 0.0,
+        shortfall,
+    };
+    eprintln!("{error}");
+    assert!(
+        shortfall.orthogonality.is_some_and(|d| d > 0.0),
+        "{shortfall:?}"
+    );
+    assert_eq!(shortfall.orthogonality_tol, 0.0);
+    assert!(
+        error.to_string().contains("mass-orthogonality deviation"),
+        "{error}"
+    );
+}
+
+#[test]
+fn too_few_candidates_are_named_with_their_count() {
+    let m = diagonal(vec![1.0; 3]);
+    let k = diagonal(vec![1.0, 2.0, 3.0]);
+    let one = vec![Vector::new(vec![1.0, 0.0, 0.0], &m).unwrap()];
+    let mut shortfall = Shortfall::new(&ModesOptions::default());
+    let published = certify(&k, 3.0, &one, 2, &mut shortfall, &ModesOptions::default()).unwrap();
+    assert!(published.is_none());
+    assert_eq!(shortfall.fewest_candidates, Some(1));
+    let error = ModesError::Uncertified {
+        count: 2,
+        shift: 0.0,
+        shortfall,
+    };
+    eprintln!("{error}");
+    assert!(error.to_string().contains("only 1 candidate"), "{error}");
+}
+
+#[test]
+fn the_shortfall_keeps_the_worst_of_every_attempt() {
+    let mut shortfall = Shortfall::new(&ModesOptions::default());
+    shortfall.saw_residual(3.0);
+    shortfall.saw_residual(2.0);
+    shortfall.saw_deviation(1e-9);
+    shortfall.saw_deviation(1e-11);
+    shortfall.saw_candidates(5);
+    shortfall.saw_candidates(7);
+    assert_eq!(shortfall.residual, Some(3.0));
+    assert_eq!(shortfall.orthogonality, Some(1e-9));
+    assert_eq!(shortfall.fewest_candidates, Some(5));
+    shortfall.saw_residual(f64::NAN);
+    assert_eq!(shortfall.residual, Some(f64::INFINITY));
+}
+
+/// The Ritz vectors a projection publishes are M-orthonormal to roundoff of the published set itself, not to the
+/// roundoff of the combination: a wide, graded projection basis at a large order must not leak its Gram-Schmidt
+/// error into `X^T M X` (the x8 duct's 1.18e-12 against the 1e-12 tolerance).
+#[test]
+fn published_ritz_vectors_are_mass_orthonormal_at_a_large_order() {
+    let n = 200_000;
+    let mut seed = 7_u64;
+    let m = diagonal(
+        (0..n)
+            .map(|i| 1.0 + 1e4 * ((i * 7919) % n) as f64 / n as f64)
+            .collect(),
+    );
+    let k = chain(n, 1e6, 2.0);
+    let opts = ModesOptions::default();
+    // A graded candidate set: smooth modes plus scaled noise, the shape of a restarted shift-invert block.
+    let candidates: Vec<_> = (0..24)
+        .map(|j| {
+            let noise = probe(&mut seed, n);
+            let x = (0..n)
+                .map(|i| {
+                    (PI * (j + 1) as f64 * (i + 1) as f64 / (n + 1) as f64).sin()
+                        + 1e-6_f64.powi(j % 3) * noise[i]
+                })
+                .collect();
+            Vector::new(x, &m).unwrap()
+        })
+        .collect();
+    let published = physical_ritz(&k, &m, &candidates, 10, 0.0, &opts).unwrap();
+    let deviation = mass_deviation(&published);
+    eprintln!("n {n}: published X^T M X deviation {deviation:.3e}");
+    assert!(deviation <= 1e-14, "{deviation:.3e}");
+}
+
+/// A slow-converging pencil (an interior shift in a dense chain spectrum, a narrow basis) needs more restart cycles
+/// than a fixed budget gives; its residual ratio falls by about 5x per cycle, so the progress rule keeps restarting
+/// and certifies, with the tolerances untouched.
+#[test]
+fn a_progressing_extraction_outlives_a_fixed_restart_budget() {
+    let n = 400;
+    let k = chain(n, 1.0, 2.0);
+    let m = diagonal(vec![1.0; n]);
+    let lambda = |j: usize| 2.0 - 2.0 * (PI * j as f64 / (n + 1) as f64).cos();
+    let shift = f64::midpoint(lambda(100), lambda(101));
+    let narrow = ModesOptions {
+        min_capacity: 0,
+        capacity_factor: 3,
+        ..ModesOptions::default()
+    };
+    let fixed = ModesOptions {
+        max_restarts: 8,
+        stall_restarts: usize::MAX,
+        ..narrow
+    };
+    match nearest(&k, &m, 4, shift, &fixed) {
+        Err(ModesError::Uncertified { shortfall, .. }) => {
+            assert!(shortfall.residual.is_some_and(|r| r > 1.0), "{shortfall:?}");
+        }
+        other => panic!("a fixed budget of 8 cycles should run out, got {other:?}"),
+    }
+    let modes = nearest(&k, &m, 4, shift, &narrow).unwrap();
+    let mut reference: Vec<_> = (1..=n).map(lambda).collect();
+    reference.sort_by(|a, b| (a - shift).abs().total_cmp(&(b - shift).abs()));
+    reference.truncate(4);
+    reference.sort_by(f64::total_cmp);
+    for (value, exact) in modes.values.iter().zip(&reference) {
+        let error = (value - exact).abs() / exact;
+        eprintln!("lambda {value:.15e} exact {exact:.15e} rel {error:.1e}");
+        assert!(error < 1e-10, "{value} vs {exact}");
+    }
+    assert!(mass_orthonormal(&modes, &m) <= narrow.orthogonality_tol);
+}
